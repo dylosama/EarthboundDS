@@ -1,4 +1,5 @@
 #include "engine.h"
+#include <map>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -121,6 +122,93 @@ static uint32_t mostCommon(const std::vector<uint32_t>& v) {
   return best;
 }
 
+// ---------------------------------------------------------------------------------
+// Battles. Battlers live in a table at $9FAC, 0x4E bytes each: slots 0-7 the party,
+// 8 and up the enemies (+0 enemy id, +0x0C in play, +0x0E 1 = enemy side, +0x11 HP).
+// The command window's items sit in the menu item pool (0x2D bytes each, label at
+// +0x0A) in the game's index order, and $1E08 is the selected index.
+namespace {
+const uint32_t kBattlers = 0x9FAC, kBattlerSize = 0x4E;
+const int kCmdPos[6][2] = {{0, 0}, {1, 0}, {1, 1}, {2, 0}, {2, 1}, {0, 1}};   // index -> column, row
+}
+
+bool Engine::updateBattle() {
+  const Ppu* ppu = snes_->ppu;
+  // Battle screen layout: field tilemaps gone, battle background maps in place.
+  bool battle = !ppu->forcedBlank && ppu->mode == 1 && !ppu->bgLayer[0].tilemapWider &&
+                ppu->bgLayer[0].tilemapAdr == 0x5800 && ppu->bgLayer[1].tilemapAdr == 0x5c00;
+  if (!battle) { battleLabels_ = 0; battleMenu_ = false; return false; }
+  const uint8_t* ram = snes_->ram;
+  auto w = [&](uint32_t a) { return (int)(ram[a] | ram[a + 1] << 8); };
+  BattleView v;
+  std::map<std::string, int> count, seenSoFar;
+  std::vector<int> ids;
+  for (int s = 8; s < 32; s++) {
+    uint32_t b = kBattlers + s * kBattlerSize;
+    int id = w(b);
+    if (!ram[b + 0x0C] || ram[b + 0x0E] != 1 || !game_.enemyIsReal(id) || w(b + 0x11) == 0) continue;
+    ids.push_back(id);
+    count[game_.enemyName(id)]++;
+    if (!tracker_.enemiesSeen[id]) { tracker_.enemiesSeen[id] = true; tracker_.dirty = true; }
+  }
+  for (int id : ids) {   // the game tells look-alikes apart as A, B, C...
+    std::string n = game_.enemyName(id);
+    BattleView::Foe f;
+    f.id = id;
+    f.name = count[n] > 1 ? n + " " + (char)('A' + seenSoFar[n]++) : n;
+    v.foes.push_back(f);
+  }
+  // Command menu: find its items once per battle (every menu starts with "Bash").
+  static const uint8_t bash[5] = {0x72, 0x91, 0xa3, 0x98, 0x00};
+  auto isBash = [&](uint32_t a) { return memcmp(ram + a, bash, 5) == 0; };
+  if (!battleLabels_ || !isBash(battleLabels_)) {
+    battleLabels_ = 0;
+    for (uint32_t a = 0x8800; a < 0x9c00 && !battleLabels_; a++) if (isBash(a)) battleLabels_ = a;
+  }
+  static const char* fallback[6] = {"Bash", "Goods", "Defend", "Auto Fight", "Run Away", "PSI"};
+  for (int i = 0; i < 6; i++) {
+    std::string s;
+    if (battleLabels_) {
+      const uint8_t* p = ram + battleLabels_ + i * 0x2D;
+      for (int k = 0; k < 24 && p[k]; k++) if (p[k] >= 0x50 && p[k] <= 0xAF) s += (char)(p[k] - 0x30);
+    }
+    v.labels[i] = s.empty() ? fallback[i] : s;
+  }
+  // The command window (text layer, tiles 1-21 x 1-6) is waiting for a choice when it is
+  // fully shown (right border intact, nothing opened over it) and holds the cursor.
+  uint16_t map = ppu->bgLayer[2].tilemapAdr;
+  auto tile = [&](int x, int y) { return ppu->vram[(map + y * 32 + x) & 0x7fff]; };
+  bool frame = true;
+  for (int y = 2; y <= 5; y++) if (tile(21, y) != 0x7c12) frame = false;
+  bool cursor = false;
+  for (int y = 2; y <= 4 && frame; y += 2)
+    for (int x = 2; x <= 20; x++) {
+      int t = tile(x, y) & 0x3ff;
+      if (t == 0x041 || t == 0x28d) cursor = true;
+    }
+  v.menu = frame && cursor;
+  v.cursor = ram[0x1E08] < 6 ? ram[0x1E08] : 0;
+  battleMenu_ = v.menu;
+  ui_.setBattle(v);
+  return true;
+}
+
+void Engine::driveBattle() {
+  int tapped = ui_.takeBattleCommand();
+  if (tapped >= 0) { battleGoal_ = tapped; battleWait_ = 0; }
+  if (battleGoal_ < 0 || !keyQ_.empty()) return;   // one press at a time
+  if (!battleMenu_) {   // the menu closed (or never opened): give up after a moment
+    if (++battleWait_ > 30) battleGoal_ = -1;
+    return;
+  }
+  battleWait_ = 0;
+  int cur = snes_->ram[0x1E08];
+  if (cur > 5) { battleGoal_ = -1; return; }
+  if (cur == battleGoal_) { keyQ_.push_back({-1, kA}); battleGoal_ = -1; return; }
+  int dx = kCmdPos[battleGoal_][0] - kCmdPos[cur][0], dy = kCmdPos[battleGoal_][1] - kCmdPos[cur][1];
+  keyQ_.push_back({-1, dx > 0 ? kRight : dx < 0 ? kLeft : dy > 0 ? kDown : kUp});
+}
+
 void Engine::chooseBottomScreen() {
   bool kbLoop = patches_.keyboardActive();
   Ppu* ppu = snes_->ppu;
@@ -191,6 +279,15 @@ void Engine::chooseBottomScreen() {
     return;
   }
   kbPrev_ = false;
+  if (patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
+    // The bottom screen carries the command menu, so hide the game's copy up top while
+    // it waits for a choice (text layer, window tiles 1-21 x 1-6).
+    ppu->bg3Mask = battleMenu_;
+    ppu->bg3MaskX0 = 8; ppu->bg3MaskX1 = 176; ppu->bg3MaskY0 = 0; ppu->bg3MaskY1 = 56;
+    ui_.setScreen(Screen::Battle);
+    return;
+  }
+  battleMenu_ = false;
   // "Yep" on the summary fades the screen out into the opening cutscene (the party is
   // only filled in a few seconds later): end the naming screens the moment it fades.
   if (namingSeq_ && (ppu->forcedBlank || ppu->brightness < 15)) namingSeq_ = false;
@@ -313,6 +410,7 @@ void Engine::runFrame() {
   for (int b = 0; b < 12; b++)   // timed holds from the debug interface
     if (heldFrames_[b] > 0 && --heldFrames_[b] == 0) setButton(b, false);
   driveKeyboard();
+  driveBattle();
   auto t0 = std::chrono::steady_clock::now();
   snes_runFrame(snes_);
   auto t1 = std::chrono::steady_clock::now();

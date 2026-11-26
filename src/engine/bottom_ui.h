@@ -22,6 +22,16 @@ enum class Screen {
   Companion,   // Party / Adventure / Stats tabs (a game is loaded)
   Ambient,     // title, file select, cutscenes before a save is loaded: plain colour matching the top screen
   Keyboard,    // the game's name entry is open: touch keyboard (the top-screen one is hidden)
+  Battle,      // a battle is on: enemies, party meters and touch commands
+};
+
+// Live battle state, read from RAM and the screen by the engine.
+struct BattleView {
+  struct Foe { std::string name; int id = 0; };
+  std::vector<Foe> foes;          // enemies still standing, in the game's order (A, B, C...)
+  bool menu = false;              // a party member's command menu is waiting for a choice
+  int cursor = 0;                 // the game's selected command (index into labels)
+  std::string labels[6];          // command names in the game's index order
 };
 
 // Live state of the game's naming keyboard, read from RAM by the engine.
@@ -46,6 +56,9 @@ class BottomUI {
   void setAmbient(uint32_t colour, bool credits) { ambient_ = colour; credits_ = credits; }
   void setNameEntry(const NameEntryView& v) { entry_ = v; }
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
+  void setBattle(const BattleView& v) { battle_ = v; }
+  // Battle command the player tapped (index into BattleView::labels), -1 = none.
+  int takeBattleCommand() { int r = battleCmd_; battleCmd_ = -1; return r; }
   // Mission unlocks/completions: pop-up when the player is on another tab, badge on Adventure.
   void notify(const std::vector<GuideEvent>& ev);
   void setWorldMap(const WorldMap* m) { wmap_ = m; }
@@ -59,7 +72,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -80,6 +93,9 @@ class BottomUI {
   int heroSprite(int id) const;
   void drawAmbient(Canvas& c);
   void drawKeyboard(Canvas& c, uint64_t frame);
+  void drawBattle(Canvas& c, uint64_t frame);
+  BattleView battle_;
+  int battleCmd_ = -1;
   Screen screen_ = Screen::Ambient;
   uint32_t ambient_ = 0;
   uint32_t kbBgA_ = 0x6870d8, kbBgB_ = 0x78d090;   // checker sampled from the top screen

@@ -185,6 +185,7 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   c.resetClip();
   if (screen_ == Screen::Ambient) { drawAmbient(c); return; }
   if (screen_ == Screen::Keyboard) { drawKeyboard(c, frame); return; }
+  if (screen_ == Screen::Battle) { drawBattle(c, frame); return; }
   // checkerboard backdrop
   c.clear(col::bg);
   for (int y = 0; y < c.h(); y += 12)
@@ -266,6 +267,104 @@ void BottomUI::drawToast(Canvas& c, uint64_t frame) {
   c.resetClip();
   hit(x, y, w, h, HToast, 0);
   if (--t.timer <= 0) toasts_.erase(toasts_.begin());
+}
+
+// ---------------------------------------------------------------------------------
+// Battle: who you are fighting, the party's rolling meters, and the command menu as
+// big touch buttons. A tapped command is handed to the engine, which steers the game's
+// own cursor there and confirms, so the game runs the battle exactly as usual.
+
+static void arrow(Canvas& c, int cx, int cy, int dir, uint32_t col) {   // 0 left 1 up 2 down 3 right
+  for (int i = 0; i < 9; i++) {
+    int len = 2 * i + 1;
+    if (dir == 0) c.fill(cx - 4 + i, cy - i, 1, len, col);
+    if (dir == 3) c.fill(cx + 4 - i, cy - i, 1, len, col);
+    if (dir == 1) c.fill(cx - i, cy - 4 + i, len, 1, col);
+    if (dir == 2) c.fill(cx - i, cy + 4 - i, len, 1, col);
+  }
+}
+
+void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
+  const BattleView& b = battle_;
+  c.clear(0x0e0b1c);
+  for (int y = 0; y < c.h(); y += 12)
+    for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
+  if (pressedTimer_ > 0) pressedTimer_--;
+
+  // Enemies still standing
+  int n = (int)b.foes.size();
+  int ey = 4, eh = n ? 22 + (n + 1) / 2 * 16 : 36;
+  c.panel(4, ey, c.w() - 8, eh, kWin, kWinBorder);
+  c.text(12, ey + 4, n == 1 ? "Enemy" : n ? fmt("Enemies  (%d)", n) : "Enemies", 0xf89090);
+  if (!n) c.text(12, ey + 18, "...", col::dim);
+  for (int i = 0; i < n; i++) {
+    int x = 14 + (i % 2) * 198, y = ey + 20 + (i / 2) * 16;
+    c.fill(x, y + 4, 5, 5, 0xf06262);
+    c.text(x + 11, y, b.foes[i].name, kWinText);
+  }
+
+  // Party meters
+  int members[4], m = 0;
+  for (int s = 0; s < kMaxParty && m < 4; s++) {
+    int id = g_.partyMember(s);
+    if (id >= 1 && id <= 4) members[m++] = id;
+  }
+  int py = ey + eh + 6, ph = 64;
+  int pw = m ? (c.w() - 8 - (m - 1) * 4) / m : 0;
+  for (int i = 0; i < m; i++) {
+    int x = 4 + i * (pw + 4);
+    CharInfo ci = g_.character(members[i]);
+    bool down = ci.status[0] == 1;
+    bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
+    c.panel(x, py, pw, ph, down ? 0x2a1420 : low ? 0x2e1a24 : kWin, low && ((frame / 16) & 1) ? col::hpLow : kWinBorder);
+    const Image& sp = g_.sprite(heroSprite(members[i]), 2, down ? 0 : (int)((frame / 16) & 1));
+    c.blit(sp, x + 6, py + ph - 6 - sp.h, 1, down);
+    int tx = x + 26, bw = pw - 32;
+    c.text(tx, py + 4, ci.name, col::accent);
+    c.text(tx, py + 19, "HP", col::dim);
+    std::string hp = fmt("%d", ci.hp);
+    c.text(x + pw - 8 - c.textWidth(hp, 2), py + 14, hp, low ? col::hpLow : kWinText, 2);
+    c.bar(tx, py + 36, bw, 4, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, col::barBg);
+    c.text(tx, py + 44, "PP", col::dim);
+    std::string pp = fmt("%d", ci.pp);
+    c.text(x + pw - 8 - c.textWidth(pp), py + 44, pp, kWinText);
+    c.bar(tx, py + 57, bw, 3, ci.pp, ci.maxPp, col::pp, col::barBg);
+  }
+
+  // Command menu: the game's own labels, laid out like its window.
+  static const int pos[6][2] = {{0, 0}, {1, 0}, {1, 1}, {2, 0}, {2, 1}, {0, 1}};
+  int cy = py + ph + 8, bw = (c.w() - 8 - 8) / 3, bh = 46;
+  if (!b.menu) {
+    std::string hint = "Waiting for the battle...";
+    c.text((c.w() - c.textWidth(hint)) / 2, cy + 2 * bh + 14, hint, col::dim);
+  }
+  for (int i = 0; i < 6; i++) {
+    if (b.labels[i].empty()) continue;
+    int x = 4 + pos[i][0] * (bw + 4), y = cy + pos[i][1] * (bh + 4);
+    bool sel = b.menu && b.cursor == i;
+    bool pressed = pressedTimer_ > 0 && pressedKey_ == 2000 + i;
+    c.panel(x, y, bw, bh, pressed ? kCursor : sel ? kWinHi : kWin, b.menu ? (sel ? kCursor : kWinBorder) : 0x3a3458);
+    int sc = c.textWidth(b.labels[i], 2) <= bw - 12 ? 2 : 1;
+    int lw = c.textWidth(b.labels[i], sc);
+    uint32_t tc = !b.menu ? 0x4a4468 : pressed ? 0x101018 : sel ? kCursor : kWinText;
+    c.text(x + (bw - lw) / 2, y + (bh - 13 * sc) / 2, b.labels[i], tc, sc);
+    if (sel) arrow(c, x + 9, y + bh / 2, 3, kCursor);
+    if (b.menu) hit(x, y, bw, bh, HBattleCmd, i);
+  }
+
+  // Pad: the same buttons as the controller, for target choice, item lists and text.
+  struct PadKey { int button, w; const char* label; int arrowDir; };
+  static const PadKey pad[6] = {{6, 56, "", 0}, {4, 56, "", 1}, {5, 56, "", 2}, {7, 56, "", 3}, {0, 80, "Back", -1}, {8, 84, "OK", -1}};
+  int px = 4, padY = c.h() - 50;
+  for (const PadKey& k : pad) {
+    bool pressed = pressedTimer_ > 0 && pressedKey_ == 3000 + k.button;
+    c.panel(px, padY, k.w, 46, pressed ? kCursor : kWin, k.button == 8 ? kCursor : kWinBorder);
+    uint32_t fg = pressed ? 0x101018 : kWinText;
+    if (k.arrowDir >= 0) arrow(c, px + k.w / 2, padY + 23, k.arrowDir, fg);
+    else c.text(px + (k.w - c.textWidth(k.label, 2)) / 2, padY + 10, k.label, fg, 2);
+    hit(px, padY, k.w, 46, HPad, k.button);
+    px += k.w + 4;
+  }
 }
 
 void BottomUI::drawParty(Canvas& c, uint64_t frame) {
@@ -833,6 +932,8 @@ void BottomUI::tap(int x, int y) {
         t_.dirty = true;
         break;
       }
+      case HBattleCmd: battleCmd_ = h.arg; pressedKey_ = 2000 + h.arg; pressedTimer_ = 8; break;
+      case HPad: keyReq_.push_back({-1, h.arg}); pressedKey_ = 3000 + h.arg; pressedTimer_ = 8; break;
       case HToast: tab_ = TabAdventure; advChapter_ = -1; advScroll_ = 0; toasts_.clear(); break;
     }
     return;

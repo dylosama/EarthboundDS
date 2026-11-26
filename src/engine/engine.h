@@ -69,7 +69,12 @@ class Engine {
  private:
   void saveBattery();
   void driveKeyboard();        // feeds queued bottom-keyboard taps to the game
-  void chooseBottomScreen();   // companion / ambient / keyboard
+  void chooseBottomScreen();   // companion / ambient / keyboard / battle
+  bool updateBattle();         // battle on screen: fills the battle view, returns false otherwise
+  void driveBattle();          // steers the game's command cursor to a tapped command
+  int battleGoal_ = -1, battleWait_ = 0;
+  uint32_t battleLabels_ = 0;  // RAM address of the command menu's first item ("Bash")
+  bool battleMenu_ = false;
   std::vector<std::pair<int, int>> keyQ_;
   int keyPhase_ = 0, keyTimer_ = 0, keyIdle_ = 0;
   bool namingSeq_ = false;     // inside the new-game naming screens
