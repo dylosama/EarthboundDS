@@ -46,7 +46,8 @@ class Engine {
   const uint8_t* topFixed() const { return topFixed_.data(); }
   void setSmoothScroll(bool on) { smoothScroll_ = on; }
   // R1 held (modern controls): the frontend runs extra game frames per refresh.
-  bool fastForward() const { return fastForward_; }
+  // also while Equip / bicycle automation runs: its menus are hidden, so finish it fast
+  bool fastForward() const { return fastForward_ || !equipSteps_.empty(); }
   // Test builds: the last judder recorded (see watchJudder), once.
   std::string takeJudderNote() { std::string s = judderLog_; judderLog_.clear(); return s; }
   const uint32_t* bottomPixels() const { return canvas_.data(); }
@@ -85,7 +86,7 @@ class Engine {
   void driveEquip();           // runs an equipment change through the game's Equip menu
   std::vector<std::string> equipSteps_;
   size_t equipStep_ = 0;
-  int equipTimer_ = 0, equipWait_ = 0, equipIdle_ = 0, equipWho_ = -1, equipCloses_ = 0;
+  int equipTimer_ = 0, equipWait_ = 0, equipIdle_ = 0, equipWho_ = -1, equipCloses_ = 0, equipPickedIn_ = -1;
   bool equipOpened_ = false;
   int menuGoal_ = -1, menuSteps_ = 0, menuLinger_ = 0;
   int menuWho_ = 0;            // party member last picked in a "Who?" menu

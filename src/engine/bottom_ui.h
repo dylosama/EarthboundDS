@@ -145,6 +145,7 @@ class BottomUI {
   int menuChoice_ = -1, menuSel_ = -1;
   int goodsView_ = 0, equipSlotSel_ = -1;
   bool equipBusy_ = false;
+  int pendingMember_ = 0, pendingSlot_ = -1, pendingItem_ = 0;   // shown while the game applies it
   EquipRequest equipReq_;
   void drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memberId, int y0);
   void drawMenuScreen(Canvas& c, uint64_t frame);

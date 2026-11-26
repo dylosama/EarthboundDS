@@ -728,6 +728,9 @@ void BottomUI::drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memb
   for (int s = 0; s < 4; s++) {
     int y = y0 + s * (rowH + 3);
     int item = ci.equip[s] ? ci.items[ci.equip[s] - 1] : 0;
+    // the change just asked for shows at once; the game catches up a moment later
+    bool pending = equipBusy_ && pendingMember_ == memberId && pendingSlot_ == s;
+    if (pending) item = pendingItem_;
     bool sel = equipSlotSel_ == s;
     c.panel(2, y, c.w() - 4, rowH, sel ? col::panelHi : col::panel, sel ? col::accent : col::border);
     c.text(10, y + 8, slotName[s], col::dim);
@@ -1226,6 +1229,8 @@ void BottomUI::tap(int x, int y) {
           r.member = members[selMember_]; r.slot = equipSlotSel_;
           r.item = h.arg == 100 ? std::string("None") : g_.itemName(ci.items[h.arg]);
           equipReq_ = r;
+          pendingMember_ = r.member; pendingSlot_ = r.slot;
+          pendingItem_ = h.arg == 100 ? 0 : ci.items[h.arg];
         }
         break;
       }

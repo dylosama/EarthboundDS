@@ -171,7 +171,7 @@ void Engine::startBicycle() {
         if (game_.partyCount() > 1) equipSteps_.push_back("\x01who");
         equipSteps_.push_back(game_.itemName(kBicycle));
         equipSteps_.push_back("Use");
-        equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false;
+        equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false; equipPickedIn_ = -1;
         return;
       }
   }
@@ -336,7 +336,7 @@ void Engine::driveEquip() {
     if (game_.partyCount() > 1 && equipWho_ >= 0) equipSteps_.push_back("\x01who");
     equipSteps_.push_back(slots[r.slot]);
     equipSteps_.push_back(r.item);
-    equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false;
+    equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false; equipPickedIn_ = -1;
   }
   ui_.setEquipBusy(!equipSteps_.empty());
   if (equipSteps_.empty()) return;
@@ -348,8 +348,8 @@ void Engine::driveEquip() {
   if (equipStep_ >= equipSteps_.size()) {   // done: back out of the menus
     // Press B while any window is still up (the Who? step is a window but not a menu
     // the hook sees); stop once the field is clear, so B never reaches the field itself.
-    if (!fieldIdle() && equipCloses_ < 8) { keyQ_.push_back({-1, kB}); equipCloses_++; equipWait_ = 15; equipIdle_ = 0; }
-    else if (++equipIdle_ > 25) stop();
+    if (!fieldIdle() && equipCloses_ < 8) { keyQ_.push_back({-1, kB}); equipCloses_++; equipWait_ = 4; equipIdle_ = 0; }
+    else if (++equipIdle_ > 8) stop();
     return;
   }
   // "Who?" with more than one member: the Equip window flips between members with
@@ -357,11 +357,12 @@ void Engine::driveEquip() {
   if (equipSteps_[equipStep_] == "\x01who") {
     if (snes_->ram[0x89CA] == equipWho_) { if (!m.active) keyQ_.push_back({-1, kA}); equipStep_++; }
     else keyQ_.push_back({-1, kRight});
-    equipWait_ = 15;
+    equipWait_ = 6;
     return;
   }
   if (!m.active) {
-    if (equipStep_ == 0 && !equipOpened_ && fieldVisible()) { keyQ_.push_back({-1, kA}); equipOpened_ = true; equipWait_ = 20; }
+    if (equipStep_ == 0 && !equipOpened_ && fieldVisible()) { keyQ_.push_back({-1, kA}); equipOpened_ = true; equipWait_ = 6; }
+    else if (equipStep_ == 0 && equipOpened_ && ++equipIdle_ > 40) { equipOpened_ = false; equipIdle_ = 0; }   // the press was missed: again
     return;
   }
   auto matches = [](const std::string& label, const std::string& want) {
@@ -372,9 +373,13 @@ void Engine::driveEquip() {
       if (matches(it.label, equipSteps_[st])) {
         menuGoal_ = it.slot; menuSteps_ = 0; menuBad_ = 0; menuLastSlot_ = -1;
         equipStep_ = st + 1;
-        equipWait_ = 15;
+        equipWait_ = 4;
+        equipPickedIn_ = m.items[0].slot; equipIdle_ = 0;
         return;
       }
+  // Still in the menu where the last choice was made: its confirm was missed (the game
+  // ignores input for a moment after a window opens), so choose that step again.
+  if (equipStep_ > 0 && m.items[0].slot == equipPickedIn_ && ++equipIdle_ > 30) { equipStep_--; equipIdle_ = 0; }
 }
 void Engine::driveMenu() {
   int tapped = ui_.takeMenuChoice();
