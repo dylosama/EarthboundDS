@@ -39,7 +39,6 @@ static Settings readSettings(const std::string& path) {
     else if (k == "popups") s.popups = v;
     else if (k == "menus") s.menus = v;
     else if (k == "modernControls") s.modernControls = v;
-    else if (k == "noSlowdown") s.noSlowdown = v;
   }
   return s;
 }
@@ -47,13 +46,12 @@ static Settings readSettings(const std::string& path) {
 static void writeSettings(const std::string& path, const Settings& s) {
   std::ofstream f(path);
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
-    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nnoSlowdown " << s.noSlowdown << "\n";
+    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\n";
 }
 
 void Engine::applySettings() {
   const Settings& s = ui_.settings();
   smoothScroll_ = s.smooth;
-  if (snes_) snes_->overclock = s.noSlowdown;
 }
 
 bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDir) {
@@ -76,7 +74,8 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   snes_->ppu->snapAdr[0] = 0x9870; snes_->ppu->snapLen[0] = 16;
   snes_->ppu->snapAdr[1] = 0x0A60; snes_->ppu->snapLen[1] = 0x200;
   snes_->ppu->noStdOutput = true;
-  snes_->overclock = ui_.settings().noSlowdown;
+  // A faster emulated CPU: the game never drops a frame when busy (always on).
+  snes_->overclock = true;
   snes_->ppu->camAdrX = 0x0031; snes_->ppu->camAdrY = 0x0033;   // the field camera
   patches_.attach(snes_);
   patches_.setWidescreen((wideExtra_ + 7) / 8);

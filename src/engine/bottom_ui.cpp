@@ -1147,7 +1147,6 @@ void BottomUI::drawSettings(Canvas& c) {
   c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
   struct Opt { bool* v; const char* name; const char* desc; } opts[] = {
       {&settings_.smooth, "Smooth scrolling", "Glides the camera between pixels as you walk."},
-      {&settings_.noSlowdown, "No slowdown", "A faster CPU: busy places never stutter."},
       {&settings_.wide, "Widescreen", "More world on the top screen (from next start)."},
       {&settings_.battleUi, "Touch battles", "Commands, enemies and HP on this screen."},
       {&settings_.battleHideTop, "Clean battle view", "Hide the top command window in battles."},
@@ -1232,8 +1231,8 @@ void BottomUI::tap(int x, int y) {
       }
       case HEnemy: enemySel_ = enemySel_ == h.arg ? 0 : h.arg; break;
       case HToggle: {
-        bool* v[8] = {&settings_.smooth, &settings_.noSlowdown, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus};
-        if (h.arg >= 0 && h.arg < 8) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        bool* v[7] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus};
+        if (h.arg >= 0 && h.arg < 7) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
         break;
       }
       case HStateSave: stateReq_ = h.arg; break;
