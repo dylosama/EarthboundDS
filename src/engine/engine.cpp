@@ -1,5 +1,7 @@
 #include "engine.h"
 #include <map>
+#include <memory>
+#include <thread>
 #include <set>
 #include <chrono>
 #include <cmath>
@@ -37,6 +39,7 @@ static Settings readSettings(const std::string& path) {
     else if (k == "popups") s.popups = v;
     else if (k == "menus") s.menus = v;
     else if (k == "modernControls") s.modernControls = v;
+    else if (k == "noSlowdown") s.noSlowdown = v;
   }
   return s;
 }
@@ -44,12 +47,13 @@ static Settings readSettings(const std::string& path) {
 static void writeSettings(const std::string& path, const Settings& s) {
   std::ofstream f(path);
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
-    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\n";
+    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nnoSlowdown " << s.noSlowdown << "\n";
 }
 
 void Engine::applySettings() {
   const Settings& s = ui_.settings();
   smoothScroll_ = s.smooth;
+  if (snes_) snes_->overclock = s.noSlowdown;
 }
 
 bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDir) {
@@ -72,6 +76,7 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   snes_->ppu->snapAdr[0] = 0x9870; snes_->ppu->snapLen[0] = 16;
   snes_->ppu->snapAdr[1] = 0x0A60; snes_->ppu->snapLen[1] = 0x200;
   snes_->ppu->noStdOutput = true;
+  snes_->overclock = ui_.settings().noSlowdown;
   snes_->ppu->camAdrX = 0x0031; snes_->ppu->camAdrY = 0x0033;   // the field camera
   patches_.attach(snes_);
   patches_.setWidescreen((wideExtra_ + 7) / 8);
@@ -633,6 +638,36 @@ void Engine::holdButton(int button, int frames) {
   setButton(button, true);
 }
 
+// Test builds: watch the picture while Ness walks. When the camera follows him, the
+// picture must move exactly as far as he does (in quarter pixels); anything else is a
+// judder the player would see. Log where, and save a snapshot to reproduce it.
+void Engine::watchJudder(int px, int fx, int py, int fy, bool followX, bool followY) {
+  const Ppu* ppu = snes_->ppu;
+  long pos4x = (long)px * 4 + (fx * 4 + 128) / 256, pos4y = (long)py * 4 + (fy * 4 + 128) / 256;
+  long cam4x = (long)ppu->snapH * 4 + shiftX4_, cam4y = (long)ppu->snapV * 4 + shiftY4_;
+  auto wrap = [](long d) { d %= 4096; if (d > 2048) d -= 4096; if (d < -2048) d += 4096; return d; };
+  if (judderHave_) {
+    long mx = pos4x - judderPos4x_, my = pos4y - judderPos4y_;
+    long cx = wrap(cam4x - judderCam4x_), cy = wrap(cam4y - judderCam4y_);
+    bool moving = (mx || my) && std::labs(mx) < 64 && std::labs(my) < 64;   // walking, not a warp
+    std::string why;
+    if (moving && followX && judderFollowX_ && std::labs(cx - mx) > 1) why = "x";
+    if (moving && followY && judderFollowY_ && std::labs(cy - my) > 1) why += "y";
+    if (moving && (cx || cy) && !followX && !followY) why = "off-centre";
+    if (!why.empty() && frame_ - judderLast_ > 600 && judderCount_ < 5) {
+      judderLast_ = frame_;
+      judderCount_++;
+      std::string path = saveDir_ + "/judder" + std::to_string(judderCount_) + ".st";
+      saveState(path);
+      std::fprintf(stderr, "judder %s at %d,%d: moved %ld,%ld screen %ld,%ld -> %s\n", why.c_str(), px, py, mx, my, cx, cy, path.c_str());
+      judderLog_ = "judder " + why + " at " + std::to_string(px) + "," + std::to_string(py);
+    }
+  }
+  judderHave_ = true;
+  judderPos4x_ = pos4x; judderPos4y_ = pos4y; judderCam4x_ = cam4x; judderCam4y_ = cam4y;
+  judderFollowX_ = followX; judderFollowY_ = followY;
+}
+
 void Engine::computeSmoothScroll() {
   shiftX4_ = shiftY4_ = 0;
   const Ppu* ppu = snes_->ppu;
@@ -648,8 +683,11 @@ void Engine::computeSmoothScroll() {
   // moves; anywhere else it has no fraction to smooth.
   // The drawn frame may also be held a few pixels behind the camera (scrollFix, see
   // the PPU): the whole picture then moves by that much more.
-  if (((ppu->snapH + ppu->scrollFixX) & 0x3ff) == ((px - 128) & 0x3ff)) shiftX4_ = ppu->scrollFixX * 4 + ((fx * 4 + 128) >> 8);
-  if (((ppu->snapV + ppu->scrollFixY) & 0x3ff) == ((py - 112) & 0x3ff)) shiftY4_ = ppu->scrollFixY * 4 + ((fy * 4 + 128) >> 8);
+  bool followX = ((ppu->snapH + ppu->scrollFixX) & 0x3ff) == ((px - 128) & 0x3ff);
+  bool followY = ((ppu->snapV + ppu->scrollFixY) & 0x3ff) == ((py - 112) & 0x3ff);
+  if (followX) shiftX4_ = ppu->scrollFixX * 4 + ((fx * 4 + 128) >> 8);
+  if (followY) shiftY4_ = ppu->scrollFixY * 4 + ((fy * 4 + 128) >> 8);
+  if (ui_.debugTools()) watchJudder(px, fx, py, fy, followX, followY);
   if (!shiftX4_ && !shiftY4_) return;
   // Sprites belonging to the party (entity slots 24-29) move with the camera, so they
   // already sit where they should; only world-fixed things need the offset.
@@ -744,6 +782,14 @@ void Engine::runFrame(bool shown) {
   if (emu > timeEmu_) timeEmu_ = emu;
   if (ui > timeUi_) timeUi_ = ui;
   if (frame_ % 600 == 0) flush();
+  // Every minute of play, refresh the resume snapshot (copied here, written off-thread),
+  // so even a forced close loses at most a minute.
+  if (frame_ % 3600 == 0 && playing && !namingSeq_) {
+    auto st = std::make_shared<std::vector<uint8_t>>(4 << 20);
+    st->resize(snes_saveState(snes_, st->data()));
+    std::string path = saveDir_ + "/resume.st";
+    std::thread([st, path] { std::ofstream(path, std::ios::binary).write((const char*)st->data(), st->size()); }).detach();
+  }
 }
 
 void Engine::audio(int16_t* out, int frames) { if (snes_) snes_setSamples(snes_, out, frames); }

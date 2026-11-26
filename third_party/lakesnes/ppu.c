@@ -303,6 +303,7 @@ void ppu_runLine(Ppu* ppu, int line) {
     if(ppu->camAdrX && ppu->mode == 1 && ppu->bgLayer[0].tilemapWider) {
       int dx = ((ppu->camNextX - ppu->bgLayer[0].hScroll) & 0x3ff); if(dx >= 512) dx -= 1024;
       int dy = ((ppu->camNextY - ppu->bgLayer[0].vScroll) & 0x3ff); if(dy >= 512) dy -= 1024;
+      ppu->rawFixX = dx; ppu->rawFixY = dy;
       if(dx >= -4 && dx <= 4) ppu->scrollFixX = dx;
       if(dy >= -4 && dy <= 4) ppu->scrollFixY = dy;
     }

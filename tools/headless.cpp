@@ -140,7 +140,11 @@ int main(int argc, char** argv) {
       }
       uint32_t money = 9999999;
       for (int k = 0; k < 4; k++) { r[0x9831 + k] = (money >> (8 * k)) & 0xff; r[0x9835 + k] = (money >> (8 * k)) & 0xff; }
-    }    else if (cmd == "heardtext") printf("text: %s\n", eng.guide().recentText().c_str());
+    }    else if (cmd == "debug") { eng.ui().setDebugTools(true); }
+    else if (cmd == "judder") { std::string j = eng.takeJudderNote(); if (!j.empty()) printf("%s\n", j.c_str()); }
+    else if (cmd == "lag") { printf("lag %d %d\n", snes->ppu->rawFixX, snes->ppu->rawFixY); }
+    else if (cmd == "overclock") { int v; is >> v; snes->overclock = v != 0; }
+    else if (cmd == "heardtext") printf("text: %s\n", eng.guide().recentText().c_str());
     else if (cmd == "say") {   // feed text to the guide as if the game printed it
       std::string rest; std::getline(is, rest);
       for (unsigned char ch : rest) if (ch >= 0x20 && ch < 0x80) eng.guide().onTextChar((uint8_t)(ch + 0x30), eng.tracker());

@@ -1125,29 +1125,30 @@ void BottomUI::drawSettings(Canvas& c) {
   }
   c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
   struct Opt { bool* v; const char* name; const char* desc; } opts[] = {
-      {&settings_.smooth, "Smooth scrolling", "Glides the camera between pixels while you walk."},
-      {&settings_.wide, "Widescreen", "Shows more of the world on the top screen. Applies the next time you start the game."},
-      {&settings_.battleUi, "Touch battles", "Battle commands, enemies and HP on the bottom screen."},
-      {&settings_.battleHideTop, "Clean battle view", "Hides the command window on the top screen while the bottom screen shows it."},
-      {&settings_.popups, "Mission pop-ups", "Announces new and finished missions on other tabs."},
-      {&settings_.modernControls, "Modern controls", "Start: menu. A: talk, check. B: back, hold to run. Y: bicycle. X: map. L1: auto-run. R1: fast-forward. Off: the original controls."},
-      {&settings_.menus, "Touch menus", "Shows the game's menus (Goods, Equip, shops...) as buttons on the bottom screen."},
+      {&settings_.smooth, "Smooth scrolling", "Glides the camera between pixels as you walk."},
+      {&settings_.noSlowdown, "No slowdown", "A faster CPU: busy places never stutter."},
+      {&settings_.wide, "Widescreen", "More world on the top screen (from next start)."},
+      {&settings_.battleUi, "Touch battles", "Commands, enemies and HP on this screen."},
+      {&settings_.battleHideTop, "Clean battle view", "Hide the top command window in battles."},
+      {&settings_.popups, "Mission pop-ups", "Announce new and finished missions."},
+      {&settings_.modernControls, "Modern controls", "Start menu, A talk, B run, Y bike (see Controls)."},
+      {&settings_.menus, "Touch menus", "Game menus as buttons on this screen."},
   };
   int y = top + 6;
   for (int i = 0; i < (int)(sizeof opts / sizeof opts[0]); i++) {
     const Opt& o = opts[i];
     int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
-    int h = 22 + lines * 13;
+    int h = 18 + lines * 13;
     c.panel(6, y, c.w() - 12, h, col::bg2, col::dim);
-    c.text(14, y + 4, o.name, col::text);
-    c.textWrap(14, y + 18, c.w() - 110, o.desc, col::dim);
+    c.text(14, y + 2, o.name, col::text);
+    c.textWrap(14, y + 15, c.w() - 110, o.desc, col::dim);
     // switch
     int sx = c.w() - 70, sy = y + (h - 22) / 2;
     c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
     c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
     c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
     hit(6, y, c.w() - 12, h, HToggle, i);
-    y += h + 4;
+    y += h + 3;
   }
 }
 
@@ -1210,8 +1211,8 @@ void BottomUI::tap(int x, int y) {
       }
       case HEnemy: enemySel_ = enemySel_ == h.arg ? 0 : h.arg; break;
       case HToggle: {
-        bool* v[7] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus};
-        if (h.arg >= 0 && h.arg < 7) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        bool* v[8] = {&settings_.smooth, &settings_.noSlowdown, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus};
+        if (h.arg >= 0 && h.arg < 8) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
         break;
       }
       case HStateSave: stateReq_ = h.arg; break;

@@ -47,6 +47,8 @@ class Engine {
   void setSmoothScroll(bool on) { smoothScroll_ = on; }
   // R1 held (modern controls): the frontend runs extra game frames per refresh.
   bool fastForward() const { return fastForward_; }
+  // Test builds: the last judder recorded (see watchJudder), once.
+  std::string takeJudderNote() { std::string s = judderLog_; judderLog_.clear(); return s; }
   const uint32_t* bottomPixels() const { return canvas_.data(); }
   int bottomW() const { return kBottomW; }
   int bottomH() const { return kBottomH; }
@@ -116,6 +118,12 @@ class Engine {
   int shiftX4_ = 0, shiftY4_ = 0;
   bool smoothScroll_ = true;
   void computeSmoothScroll();
+  void watchJudder(int px, int fx, int py, int fy, bool followX, bool followY);
+  bool judderHave_ = false, judderFollowX_ = false, judderFollowY_ = false;
+  long judderPos4x_ = 0, judderPos4y_ = 0, judderCam4x_ = 0, judderCam4y_ = 0;
+  uint64_t judderLast_ = 0;
+  int judderCount_ = 0;
+  std::string judderLog_;
   void applySettings();
   bool fieldIdle() const;      // open field, nothing but the world on screen
   void updateRunning();        // hold-B running (modern controls)

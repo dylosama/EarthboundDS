@@ -290,6 +290,7 @@ void loop() {
       auto f0 = clock::now();
       gEngine->runFrame();
       gGameFrames++;
+      { std::string j = gEngine->takeJudderNote(); if (!j.empty()) LOGI("%s", j.c_str()); }
       frameMs = frameMs * 0.8 + ms(f0) * 0.2;
       gEngine->audio(samples.data(), n);
       std::lock_guard<std::mutex> f(gFrameLock);

@@ -58,6 +58,7 @@ struct Snes {
   uint16_t divideResult;
   // misc
   bool fastMem;
+  bool overclock;   // eb-thor: faster CPU, no game slowdown (not part of save states)
   uint8_t openBus;
   // eb-thor: optional debug/patch hooks (not part of save states)
   void (*writeHook)(Snes* snes, uint32_t adr, uint8_t val);            // CPU bus writes

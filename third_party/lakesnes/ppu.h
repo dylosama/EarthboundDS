@@ -175,6 +175,7 @@ struct Ppu {
   uint32_t camAdrX, camAdrY;
   int camNextX, camNextY;
   int scrollFixX, scrollFixY;
+  int rawFixX, rawFixY;      // how far the drawn frame lags the camera, unclamped (diagnostics)
 };
 
 enum { ppu_pixelOutputFormatXBGR = 0, ppu_pixelOutputFormatBGRX = 1 };

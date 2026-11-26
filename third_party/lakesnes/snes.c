@@ -29,6 +29,7 @@ static int snes_getAccessTime(Snes* snes, uint32_t adr);
 Snes* snes_init(void) {
   Snes* snes = malloc(sizeof(Snes));
   snes->cpu = cpu_init(snes, snes_cpuRead, snes_cpuWrite, snes_cpuIdle);
+  snes->overclock = false;
   snes->apu = apu_init(snes);
   snes->dma = dma_init(snes);
   snes->ppu = ppu_init(snes);
@@ -130,6 +131,10 @@ void snes_runFrame(Snes* snes) {
 }
 
 void snes_runCycles(Snes* snes, int cycles) {
+  // eb-thor: optional CPU overclock. Memory accesses cost fewer master cycles, so the
+  // CPU gets ~1.5x the work done per frame (no game slowdown); video, sound and IRQ
+  // timing stay on the real master clock.
+  if(snes->overclock) cycles = cycles == 6 ? 4 : cycles == 8 ? 6 : cycles == 12 ? 8 : cycles;
   if(snes->hPos + cycles >= 536 && snes->hPos < 536) {
     // if we go past 536, add 40 cycles for dram refersh
     cycles += 40;
