@@ -10,6 +10,9 @@ typedef struct Ppu Ppu;
 #include "snes.h"
 #include "statehandler.h"
 
+#define PPU_WIDE_MAX 96
+#define PPU_WIDE_W (256 + 2 * PPU_WIDE_MAX)
+
 typedef struct BgLayer {
   uint16_t hScroll;
   uint16_t vScroll;
@@ -128,6 +131,13 @@ struct Ppu {
   // times 2 for even and odd frame
   uint8_t pixelBuffer[512 * 4 * 239 * 2];
   uint8_t pixelOutputFormat;
+  // --- eb-thor widescreen extension (not part of save states) ---
+  // wideExtra > 0 renders that many extra columns on each side of every line
+  // into widePixels (0x00RRGGBB, PPU_WIDE_W per row, main screen only).
+  int wideExtra;
+  uint8_t wideObjPixel[PPU_WIDE_W];
+  uint8_t wideObjPriority[PPU_WIDE_W];
+  uint32_t widePixels[PPU_WIDE_W * 239];
 };
 
 enum { ppu_pixelOutputFormatXBGR = 0, ppu_pixelOutputFormatBGRX = 1 };

@@ -21,6 +21,9 @@ if(NOT ANDROID)
   target_include_directories(headless PRIVATE third_party/stb)
   target_link_libraries(headless ebengine)
 
+  add_executable(trace tools/trace.cpp)
+  target_link_libraries(trace ebengine)
+
   find_package(SDL2 QUIET)
   if(SDL2_FOUND)
     add_executable(ebthor src/platform/sdl_main.cpp)

@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "bottom_ui.h"
+#include "patches.h"
 
 struct Snes;
 
@@ -20,6 +21,9 @@ class Engine {
   // saveDir: where the battery save (.srm) and companion data (.ebt) live.
   bool loadRom(const uint8_t* data, size_t size, const std::string& saveDir);
   void setButton(int button, bool pressed);
+  // Extra columns rendered on each side of the 256-pixel picture (0 = 4:3 original, 72 = 16:9).
+  void setWidescreen(int extraColumns);
+  int widescreen() const { return wideExtra_; }
   void runFrame();                       // one 60 Hz game tick + UI redraw
   void flush();                          // write saves now (call on pause/exit)
 
@@ -51,14 +55,15 @@ class Engine {
   void saveBattery();
   Snes* snes_ = nullptr;
   std::vector<uint8_t> rom_;
-  std::vector<uint8_t> raw_;             // core framebuffer 512x480
   std::vector<uint32_t> top_;
-  int topW_ = 256;
+  int topW_ = 400;
+  int wideExtra_ = 72;   // 400x224, 16:9
   Canvas canvas_;
   GameData game_;
   Tracker tracker_;
   Guide guide_;
   BottomUI ui_;
+  Patches patches_;
   std::string srmPath_, trkPath_;
   std::vector<uint8_t> lastSram_;
   uint64_t frame_ = 0;

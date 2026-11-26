@@ -59,6 +59,10 @@ struct Snes {
   // misc
   bool fastMem;
   uint8_t openBus;
+  // eb-thor: optional debug/patch hooks (not part of save states)
+  void (*writeHook)(Snes* snes, uint32_t adr, uint8_t val);            // CPU bus writes
+  void (*dmaHook)(Snes* snes, uint32_t aAdr, uint8_t bAdr, uint8_t val); // DMA A->B transfers
+  void* hookUser;
 };
 
 Snes* snes_init(void);

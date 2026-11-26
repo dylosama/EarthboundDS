@@ -12,7 +12,7 @@ static std::vector<uint8_t> readFile(const std::string& p) {
   return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), {});
 }
 
-Engine::Engine() : raw_(512 * 480 * 4), top_(512 * 224), canvas_(kBottomW, kBottomH), ui_(game_, tracker_, guide_) {}
+Engine::Engine() : top_(512 * 224), canvas_(kBottomW, kBottomH), ui_(game_, tracker_, guide_) {}
 
 Engine::~Engine() {
   if (snes_) { flush(); snes_free(snes_); }
@@ -25,6 +25,9 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   snes_ = snes_init();
   if (!snes_loadRom(snes_, rom_.data(), (int)rom_.size())) return false;
   snes_setPixelFormat(snes_, pixelFormatXRGB);
+  snes_->ppu->wideExtra = wideExtra_;
+  patches_.attach(snes_);
+  patches_.setWidescreen((wideExtra_ + 7) / 8);
   if (!game_.attach(rom_.data(), rom_.size(), snes_->ram)) return false;
   srmPath_ = saveDir + "/earthbound.srm";
   trkPath_ = saveDir + "/earthbound.ebt";
@@ -35,18 +38,24 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   return true;
 }
 
+void Engine::setWidescreen(int extra) {
+  wideExtra_ = extra < 0 ? 0 : extra > PPU_WIDE_MAX ? PPU_WIDE_MAX : extra;
+  topW_ = 256 + 2 * wideExtra_;
+  if (snes_) snes_->ppu->wideExtra = wideExtra_;
+  patches_.setWidescreen((wideExtra_ + 7) / 8);
+}
+
 void Engine::setButton(int button, bool pressed) { if (snes_) snes_setButtonState(snes_, 1, button, pressed); }
 
 void Engine::runFrame() {
   if (!snes_) return;
   snes_runFrame(snes_);
   frame_++;
-  snes_setPixels(snes_, raw_.data());
-  for (int y = 0; y < 224; y++) {
-    const uint32_t* s = (const uint32_t*)&raw_[(y * 2 + 16) * 512 * 4];
-    uint32_t* d = &top_[y * topW_];
-    for (int x = 0; x < 256; x++) d[x] = s[x * 2] & 0xffffff;
-  }
+  // The core fills widePixels for every line; copy out the centred window we want.
+  const Ppu* ppu = snes_->ppu;
+  int off = PPU_WIDE_MAX - wideExtra_;
+  for (int y = 0; y < 224; y++)
+    memcpy(&top_[y * topW_], &ppu->widePixels[y * PPU_WIDE_W + off], topW_ * sizeof(uint32_t));
   if (game_.partyMember(0)) {   // only count time once a game is actually in progress
     tracker_.update(game_);
     if (frame_ % 30 == 0) guide_.evaluate(game_, tracker_);

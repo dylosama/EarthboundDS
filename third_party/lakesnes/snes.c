@@ -36,6 +36,9 @@ Snes* snes_init(void) {
   snes->input1 = input_init(snes);
   snes->input2 = input_init(snes);
   snes->palTiming = false;
+  snes->writeHook = NULL;
+  snes->dmaHook = NULL;
+  snes->hookUser = NULL;
   return snes;
 }
 
@@ -534,6 +537,7 @@ void snes_cpuWrite(void* mem, uint32_t adr, uint8_t val) {
   int cycles = snes_getAccessTime(snes, adr);
   dma_handleDma(snes->dma, cycles);
   snes_runCycles(snes, cycles);
+  if(snes->writeHook) snes->writeHook(snes, adr, val);
   snes_write(snes, adr, val);
 }
 

@@ -350,6 +350,7 @@ static void dma_transferByte(Dma* dma, uint16_t aAdr, uint8_t aBank, uint8_t bAd
     if(validA) snes_write(dma->snes, (aBank << 16) | aAdr, val);
   } else {
     uint8_t val = validA ? snes_read(dma->snes, (aBank << 16) | aAdr) : dma->snes->openBus;
+    if(validB && dma->snes->dmaHook) dma->snes->dmaHook(dma->snes, (aBank << 16) | aAdr, bAdr, val);
     if(validB) snes_writeBBus(dma->snes, bAdr, val);
   }
 }

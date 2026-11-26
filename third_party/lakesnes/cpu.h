@@ -46,6 +46,8 @@ struct Cpu {
   bool nmiWanted;
   bool intWanted;
   bool resetWanted;
+  // eb-thor: optional hook called before every opcode with the 24-bit PC
+  void (*execHook)(void* mem, uint32_t pc);
 };
 
 Cpu* cpu_init(void* mem, CpuReadHandler read, CpuWriteHandler write, CpuIdleHandler idle);

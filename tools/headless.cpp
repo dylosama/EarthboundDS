@@ -63,6 +63,8 @@ int main(int argc, char** argv) {
     else if (cmd == "release") { std::string b; is >> b; snes_setButtonState(snes, 1, btn.at(b), false); }
     else if (cmd == "shot") { std::string n; is >> n; shot(n); }
     else if (cmd == "bshot") { std::string n; is >> n; writePng(n, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 2); }
+    else if (cmd == "wide") { int e; is >> e; eng.setWidescreen(e); }
+    else if (cmd == "ppu") { Ppu* p = snes->ppu; printf("mode %d", p->mode); for (int i = 0; i < 4; i++) printf(" | bg%d h%d v%d map%04x %c%c tiles%04x main%d", i + 1, p->bgLayer[i].hScroll, p->bgLayer[i].vScroll, p->bgLayer[i].tilemapAdr, p->bgLayer[i].tilemapWider ? 'W' : '-', p->bgLayer[i].tilemapHigher ? 'H' : '-', p->bgLayer[i].tileAdr, p->layer[i].mainScreenEnabled); printf("\n"); }
     else if (cmd == "tab") { int t; is >> t; eng.ui().setTab(t); }
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
     else if (cmd == "ui") { int a; is >> a; eng.uiAction((ebt::UiAction)a); }

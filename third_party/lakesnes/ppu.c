@@ -75,6 +75,7 @@ static uint16_t ppu_getVramRemap(Ppu* ppu);
 Ppu* ppu_init(Snes* snes) {
   Ppu* ppu = malloc(sizeof(Ppu));
   ppu->snes = snes;
+  ppu->wideExtra = 0;
   ppu_setPixelOutputFormat(ppu, ppu_pixelOutputFormatBGRX);
   return ppu;
 }
@@ -264,11 +265,12 @@ void ppu_handleFrameStart(Ppu* ppu) {
 void ppu_runLine(Ppu* ppu, int line) {
   // called for lines 1-224/239
   // evaluate sprites
-  memset(ppu->objPixelBuffer, 0, sizeof(ppu->objPixelBuffer));
+  memset(ppu->wideObjPixel, 0, sizeof(ppu->wideObjPixel));
   if(!ppu->forcedBlank) ppu_evaluateSprites(ppu, line - 1);
   // actual line
   if(ppu->mode == 7) ppu_calculateMode7Starts(ppu, line);
-  for(int x = 0; x < 256; x++) {
+  int extra = ppu->wideExtra;
+  for(int x = -extra; x < 256 + extra; x++) {
     ppu_handlePixel(ppu, x, line);
   }
 }
@@ -330,6 +332,13 @@ static void ppu_handlePixel(Ppu* ppu, int x, int y) {
       r2 = r; g2 = g; b2 = b;
     }
   }
+  if(y >= 1 && y <= 239) {
+    ppu->widePixels[(y - 1) * PPU_WIDE_W + x + PPU_WIDE_MAX] =
+      ((((r << 3) | (r >> 2)) * ppu->brightness / 15) << 16) |
+      ((((g << 3) | (g >> 2)) * ppu->brightness / 15) << 8) |
+      (((b << 3) | (b >> 2)) * ppu->brightness / 15);
+  }
+  if(x < 0 || x > 255) return;
   int row = (y - 1) + (ppu->evenFrame ? 0 : 239);
   ppu->pixelBuffer[row * 2048 + x * 8 + 0 + ppu->pixelOutputFormat] = ((b2 << 3) | (b2 >> 2)) * ppu->brightness / 15;
   ppu->pixelBuffer[row * 2048 + x * 8 + 1 + ppu->pixelOutputFormat] = ((g2 << 3) | (g2 >> 2)) * ppu->brightness / 15;
@@ -359,6 +368,8 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
         !ppu->layer[curLayer].subScreenWindowed || !ppu_getWindowState(ppu, curLayer, x)
       );
     }
+    // widescreen: a 32-tile-wide BG3 is the game's fixed text/window layer; do not let it wrap into the margins
+    if(layerActive && curLayer == 2 && (x < 0 || x > 255) && !ppu->bgLayer[2].tilemapWider && ppu->mode == 1) layerActive = false;
     if(layerActive) {
       if(curLayer < 4) {
         // bg layer
@@ -392,7 +403,7 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
       } else {
         // get a pixel from the sprite buffer
         pixel = 0;
-        if(ppu->objPriorityBuffer[x] == curPriority) pixel = ppu->objPixelBuffer[x];
+        if(ppu->wideObjPriority[x + PPU_WIDE_MAX] == curPriority) pixel = ppu->wideObjPixel[x + PPU_WIDE_MAX];
       }
     }
     if(pixel > 0) {
@@ -560,6 +571,9 @@ static int ppu_getPixelForMode7(Ppu* ppu, int x, int layer, bool priority) {
 }
 
 static bool ppu_getWindowState(Ppu* ppu, int layer, int x) {
+  // widescreen margins inherit the window state of the nearest real column
+  if(x < 0) x = 0;
+  if(x > 255) x = 255;
   if(!ppu->windowLayer[layer].window1enabled && !ppu->windowLayer[layer].window2enabled) {
     return false;
   }
@@ -601,9 +615,9 @@ static void ppu_evaluateSprites(Ppu* ppu, int line) {
       // in y-range, get the x location, using the high bit as well
       int x = ppu->oam[index] & 0xff;
       x |= ((ppu->highOam[index >> 3] >> (index & 7)) & 1) << 8;
-      if(x > 255) x -= 512;
+      if(x > 255 + ppu->wideExtra) x -= 512;
       // if in x-range, record
-      if(x > -spriteSize) {
+      if(x > -spriteSize - ppu->wideExtra) {
         // break if we found 32 sprites already
         spritesFound++;
         if(spritesFound > 32) {
@@ -624,8 +638,8 @@ static void ppu_evaluateSprites(Ppu* ppu, int line) {
     int spriteSize = spriteSizes[ppu->objSize][(ppu->highOam[index >> 3] >> ((index & 7) + 1)) & 1];
     int x = ppu->oam[index] & 0xff;
     x |= ((ppu->highOam[index >> 3] >> (index & 7)) & 1) << 8;
-    if(x > 255) x -= 512;
-    if(x > -spriteSize) {
+    if(x > 255 + ppu->wideExtra) x -= 512;
+    if(x > -spriteSize - ppu->wideExtra) {
       // update row according to obj-interlace
       if(ppu->objInterlace) row = row * 2 + (ppu->evenFrame ? 0 : 1);
       // get some data for the sprite and y-flip row if needed
@@ -635,10 +649,10 @@ static void ppu_evaluateSprites(Ppu* ppu, int line) {
       if(ppu->oam[index + 1] & 0x8000) row = spriteSize - 1 - row;
       // fetch all tiles in x-range
       for(int col = 0; col < spriteSize; col += 8) {
-        if(col + x > -8 && col + x < 256) {
-          // break if we found > 34 8*1 slivers already
+        if(col + x > -8 - ppu->wideExtra && col + x < 256 + ppu->wideExtra) {
+          // break if we found > 34 8*1 slivers already (limit lifted for the wider line)
           tilesFound++;
-          if(tilesFound > 34) {
+          if(tilesFound > (ppu->wideExtra ? 60 : 34)) {
             ppu->timeOver = true;
             break;
           }
@@ -657,14 +671,14 @@ static void ppu_evaluateSprites(Ppu* ppu, int line) {
             pixel |= ((plane2 >> (8 + shift)) & 1) << 3;
             // draw it in the buffer if there is a pixel here
             int screenCol = col + x + px;
-            if(pixel > 0 && screenCol >= 0 && screenCol < 256) {
-              ppu->objPixelBuffer[screenCol] = 0x80 + 16 * palette + pixel;
-              ppu->objPriorityBuffer[screenCol] = (ppu->oam[index + 1] & 0x3000) >> 12;
+            if(pixel > 0 && screenCol >= -PPU_WIDE_MAX && screenCol < 256 + PPU_WIDE_MAX) {
+              ppu->wideObjPixel[screenCol + PPU_WIDE_MAX] = 0x80 + 16 * palette + pixel;
+              ppu->wideObjPriority[screenCol + PPU_WIDE_MAX] = (ppu->oam[index + 1] & 0x3000) >> 12;
             }
           }
         }
       }
-      if(tilesFound > 34) break; // break out of sprite-loop if max tiles found
+      if(tilesFound > (ppu->wideExtra ? 60 : 34)) break; // break out of sprite-loop if max tiles found
     }
   }
 }
