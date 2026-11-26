@@ -236,6 +236,61 @@ MenuView Engine::readMenu() {
   return v;
 }
 
+// Equip from the Goods tab: walk the game's own menus (menu, Equip, who, slot, item),
+// then close them, so the game makes the change itself. Each step waits for the menu it
+// needs; steps whose menu never appears (no "Who?" with one member) are skipped.
+void Engine::driveEquip() {
+  EquipRequest r = ui_.takeEquipRequest();
+  if (r.member && r.slot >= 0 && equipSteps_.empty()) {
+    static const char* slots[4] = {"Weapon", "Body", "Arms", "Other"};
+    equipSteps_ = {"Equip"};
+    equipWho_ = -1;
+    for (int s = 0; s < kMaxParty; s++) if (game_.partyMember(s) == r.member) equipWho_ = s;
+    if (game_.partyCount() > 1 && equipWho_ >= 0) equipSteps_.push_back("\x01who");
+    equipSteps_.push_back(slots[r.slot]);
+    equipSteps_.push_back(r.item);
+    equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false;
+  }
+  ui_.setEquipBusy(!equipSteps_.empty());
+  if (equipSteps_.empty()) return;
+  auto stop = [&] { equipSteps_.clear(); ui_.setEquipBusy(false); };
+  if (++equipTimer_ > 900) { stop(); return; }   // something else got in the way: leave it to the player
+  if (!keyQ_.empty() || menuGoal_ >= 0) return;
+  if (equipWait_ > 0) { equipWait_--; return; }
+  const MenuView& m = menuNow_;
+  if (equipStep_ >= equipSteps_.size()) {   // done: back out of the menus
+    // slots -> (Who? -> ) main menu -> field; the Who? step is not a menu the hook sees,
+    // so press B at least that many times (B on the open field does nothing).
+    int minCloses = game_.partyCount() > 1 ? 3 : 2;
+    if (m.active || equipCloses_ < minCloses) { keyQ_.push_back({-1, kB}); equipCloses_++; equipWait_ = 15; equipIdle_ = 0; }
+    else if (++equipIdle_ > 25) stop();
+    return;
+  }
+  // "Who?" with more than one member: the Equip window flips between members with
+  // left/right ($89CA = the member shown, by party order) and A picks one.
+  if (equipSteps_[equipStep_] == "\x01who") {
+    if (m.active) { equipStep_++; return; }   // the game went straight on to the slots
+    if (snes_->ram[0x89CA] == equipWho_) { keyQ_.push_back({-1, kA}); equipStep_++; }
+    else keyQ_.push_back({-1, kRight});
+    equipWait_ = 15;
+    return;
+  }
+  if (!m.active) {
+    if (equipStep_ == 0 && !equipOpened_ && fieldVisible()) { keyQ_.push_back({-1, kA}); equipOpened_ = true; equipWait_ = 20; }
+    return;
+  }
+  auto matches = [](const std::string& label, const std::string& want) {
+    return label == want || label.rfind(want + ":", 0) == 0;
+  };
+  for (size_t st = equipStep_; st < equipSteps_.size(); st++)
+    for (auto& it : m.items)
+      if (matches(it.label, equipSteps_[st])) {
+        menuGoal_ = it.slot; menuSteps_ = 0; menuBad_ = 0; menuLastSlot_ = -1;
+        equipStep_ = st + 1;
+        equipWait_ = 15;
+        return;
+      }
+}
 void Engine::driveMenu() {
   int tapped = ui_.takeMenuChoice();
   if (tapped >= 0) { menuGoal_ = tapped; menuSteps_ = 0; menuBad_ = 0; menuLastSlot_ = -1; }
@@ -432,7 +487,7 @@ void Engine::chooseBottomScreen() {
   menuNow_ = readMenu();
   if (menuNow_.active) { menuLinger_ = 20; ui_.setMenu(menuNow_); }
   else if (menuLinger_ > 0) menuLinger_--;
-  if (ui_.settings().menus && menuLinger_ > 0 && patches_.inGame() && party && (!newGame_ || tracker_.introDone)) {
+  if (ui_.settings().menus && menuLinger_ > 0 && equipSteps_.empty() && patches_.inGame() && party && (!newGame_ || tracker_.introDone)) {
     ui_.setScreen(Screen::Menu);
     return;
   }
@@ -549,6 +604,7 @@ void Engine::runFrame() {
     if (heldFrames_[b] > 0 && --heldFrames_[b] == 0) setButton(b, false);
   driveKeyboard();
   menuNow_ = readMenu();
+  driveEquip();
   driveMenu();
   if (ui_.takeSettingsChanged()) { applySettings(); writeSettings(setPath_, ui_.settings()); }
   auto t0 = std::chrono::steady_clock::now();

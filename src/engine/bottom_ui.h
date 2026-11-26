@@ -45,6 +45,13 @@ struct MenuView {
   bool goods = false;             // the items are things (Goods, Equip, shop lists)
 };
 
+// Equipment change the player asked for on the Goods tab (Equip view).
+struct EquipRequest {
+  int member = 0;      // character id
+  int slot = -1;       // 0 weapon, 1 body, 2 arms, 3 other
+  std::string item;    // item name, or "None" to take the slot off
+};
+
 // Live battle state, read from RAM and the screen by the engine.
 struct BattleView {
   struct Foe { std::string name; int id = 0; };
@@ -82,6 +89,8 @@ class BottomUI {
   void setMenu(const MenuView& v) { if (v.items.size() != menu_.items.size() || (!v.items.empty() && v.items[0].slot != menu_.items[0].slot)) menuSel_ = -1; menu_ = v; }
   // Menu item the player tapped (its pool slot), -1 = none.
   int takeMenuChoice() { int r = menuChoice_; menuChoice_ = -1; return r; }
+  EquipRequest takeEquipRequest() { EquipRequest r = equipReq_; equipReq_ = EquipRequest(); return r; }
+  void setEquipBusy(bool b) { equipBusy_ = b; }
   const Settings& settings() const { return settings_; }
   void setSettings(const Settings& s) { settings_ = s; }
   bool takeSettingsChanged() { bool r = settingsChanged_; settingsChanged_ = false; return r; }
@@ -102,7 +111,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -128,6 +137,10 @@ class BottomUI {
   BattleView battle_;
   MenuView menu_;
   int menuChoice_ = -1, menuSel_ = -1;
+  int goodsView_ = 0, equipSlotSel_ = -1;
+  bool equipBusy_ = false;
+  EquipRequest equipReq_;
+  void drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memberId, int y0);
   void drawMenuScreen(Canvas& c, uint64_t frame);
   void drawMenuItems(Canvas& c, int x0, int y0, int w, int h, uint64_t frame);
   void drawPad(Canvas& c, int y);

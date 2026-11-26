@@ -78,6 +78,11 @@ class Engine {
   MenuView readMenu();         // the open game menu (empty if none)
   void driveMenu();            // steers a game menu's cursor to a tapped item, then confirms
   MenuView menuNow_;
+  void driveEquip();           // runs an equipment change through the game's Equip menu
+  std::vector<std::string> equipSteps_;
+  size_t equipStep_ = 0;
+  int equipTimer_ = 0, equipWait_ = 0, equipIdle_ = 0, equipWho_ = -1, equipCloses_ = 0;
+  bool equipOpened_ = false;
   int menuGoal_ = -1, menuSteps_ = 0, menuLinger_ = 0;
   int menuWho_ = 0;            // party member last picked in a "Who?" menu
   int menuBad_ = 0, menuLastSlot_ = -1, menuLastBtn_ = -1;   // steering memory for the current choice

@@ -1,5 +1,6 @@
 // Headless script runner used for development/testing: runs the core without a
 // window, driven by a small command script, and can dump screenshots / RAM.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -119,7 +120,27 @@ int main(int argc, char** argv) {
     else if (cmd == "menu") { auto m = eng.menuDebug(); printf("menu active=%d hook=%d dp=%04x cur=%d n=%zu:", m.active, eng.menuDebugActive(), eng.menuDebugDp(), m.cur, m.items.size()); for (auto& it : m.items) printf(" [%d %s @%d,%d id%d]", it.slot, it.label.c_str(), it.x, it.y, it.itemId); printf("\n"); }
     else if (cmd == "sprites1") { const Ppu* p = snes->ppu; printf("spr h%d v%d sx%d sy%d:", p->snapH, p->snapV, eng.topShiftX4(), eng.topShiftY4()); for (int i = 0; i < 128; i++) if (p->sprCx[i] != -1000) printf(" %d:%d,%d", i, p->sprCx[i], p->sprCy[i]); printf("\n"); }
     else if (cmd == "fixedspr") { const Ppu* p = snes->ppu; int off = PPU_WIDE_MAX - eng.widescreen(); printf("fixed:"); for (int i = 0; i < 128; i++) { if (p->sprCx[i] == -1000) continue; int x = p->sprCx[i] + eng.widescreen(), y = p->sprCy[i]; if (x < 0 || x >= eng.topW() || y < 0 || y >= 224) continue; bool fx = false; for (int dy = -2; dy <= 2 && !fx; dy++) for (int dx = -2; dx <= 2 && !fx; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < 224 && xx >= 0 && xx < eng.topW() && (p->wideSource[yy * PPU_WIDE_W + off + xx] == (0x80 | i)) && eng.topFixed()[yy * eng.topW() + xx]) fx = true; } printf(" %d:%d,%d%s", i, p->sprCx[i], p->sprCy[i], fx ? "F" : ""); } printf("\n"); }
-    else if (cmd == "heardtext") printf("text: %s\n", eng.guide().recentText().c_str());
+    else if (cmd == "maxparty") {   // worst case for layouts: four members, max numbers, longest item names
+      uint8_t* r = snes->ram;
+      static const char* names[4] = {"Nessy", "Paula", "Jeffy", "Poooo"};
+      std::vector<int> ids;
+      for (int i = 1; i < ebt::kNumItems; i++) if (eng.game().itemIsReal(i)) ids.push_back(i);
+      std::sort(ids.begin(), ids.end(), [&](int a, int b) { return eng.game().itemName(a).size() > eng.game().itemName(b).size(); });
+      for (int m = 0; m < 4; m++) {
+        r[0x986F + m] = m + 1;
+        uint8_t* p = r + 0x99CE + 95 * m;
+        for (int k = 0; k < 5; k++) p[k] = names[m][k] + 0x30;
+        p[5] = 99;
+        uint32_t exp = 9999999; p[6] = exp & 0xff; p[7] = (exp >> 8) & 0xff; p[8] = exp >> 16;
+        p[10] = 999 & 0xff; p[11] = 999 >> 8; p[12] = 999 & 0xff; p[13] = 999 >> 8;
+        for (int k = 21; k <= 27; k++) p[k] = 255;
+        for (int k = 0; k < 14; k++) p[35 + k] = (uint8_t)ids[(m * 3 + k) % ids.size()];
+        p[69] = 999 & 0xff; p[70] = 999 >> 8; p[71] = 999 & 0xff; p[72] = 999 >> 8;
+        p[75] = 999 & 0xff; p[76] = 999 >> 8; p[77] = 999 & 0xff; p[78] = 999 >> 8;
+      }
+      uint32_t money = 9999999;
+      for (int k = 0; k < 4; k++) { r[0x9831 + k] = (money >> (8 * k)) & 0xff; r[0x9835 + k] = (money >> (8 * k)) & 0xff; }
+    }    else if (cmd == "heardtext") printf("text: %s\n", eng.guide().recentText().c_str());
     else if (cmd == "say") {   // feed text to the guide as if the game printed it
       std::string rest; std::getline(is, rest);
       for (unsigned char ch : rest) if (ch >= 0x20 && ch < 0x80) eng.guide().onTextChar((uint8_t)(ch + 0x30), eng.tracker());

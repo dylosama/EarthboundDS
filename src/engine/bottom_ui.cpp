@@ -616,8 +616,19 @@ void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
     hit(x, y, cw, chH, HMember, i);
   }
   CharInfo ci = g_.character(members[selMember_]);
+  // Items | Equip
+  int sy = kContentY + chH + 3;
+  static const char* views[2] = {"Items", "Equip"};
+  for (int i = 0; i < 2; i++) {
+    int x = 2 + i * 206;
+    bool sel = goodsView_ == i;
+    c.panel(x, sy, 202, 20, sel ? col::panelHi : col::panel, sel ? col::accent : col::dim);
+    c.text(x + (202 - c.textWidth(views[i])) / 2, sy + 2, views[i], sel ? col::accent : col::text);
+    hit(x, sy, 202, 22, HGoodsView, i);
+  }
+  if (goodsView_ == 1) { drawEquip(c, frame, ci, members[selMember_], sy + 24); return; }
   // slot grid, two columns of seven like the game's own Goods window
-  const int gy = kContentY + chH + 4, cellW = 202, cellH = 25;
+  const int gy = sy + 24, cellW = 202, cellH = 24;
   static const char* eqTag[4] = {"W", "B", "A", "O"};
   for (int k = 0; k < kInvSlots; k++) {
     int x = 2 + (k / 7) * (cellW + 4), y = gy + (k % 7) * cellH;
@@ -683,6 +694,75 @@ void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
   c.resetClip();
 }
 
+// Equip view: the four slots, and what in the bag fits the chosen one. Picking a piece
+// asks the engine to equip it through the game's own Equip menu, so the game applies
+// it (stats, sounds) exactly as if done by hand.
+void BottomUI::drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memberId, int y0) {
+  (void)frame;
+  static const char* slotName[4] = {"Weapon", "Body", "Arms", "Other"};
+  auto slotOf = [](const ItemInfo& it) {
+    return it.type == 0x10 || it.type == 0x11 ? 0 : it.type == 0x14 ? 1 : it.type == 0x18 ? 2 : it.type == 0x1C ? 3 : -1;
+  };
+  const int rowH = 30;
+  for (int s = 0; s < 4; s++) {
+    int y = y0 + s * (rowH + 3);
+    int item = ci.equip[s] ? ci.items[ci.equip[s] - 1] : 0;
+    bool sel = equipSlotSel_ == s;
+    c.panel(2, y, c.w() - 4, rowH, sel ? col::panelHi : col::panel, sel ? col::accent : col::border);
+    c.text(10, y + 8, slotName[s], col::dim);
+    if (item) {
+      ItemInfo it = g_.itemInfo(item);
+      c.blit(itemIcon(g_, item), 70, y + 7);
+      c.text(92, y + 8, g_.itemName(item), col::text);
+      std::string v = fmt("%s +%d", s == 0 ? "Offense" : "Defense", it.strength);
+      c.text(c.w() - 12 - c.textWidth(v), y + 8, v, col::ok);
+    } else {
+      c.text(92, y + 8, "(nothing)", col::dim);
+    }
+    hit(2, y, c.w() - 4, rowH, HEquipSlot, s);
+  }
+  int y = y0 + 4 * (rowH + 3) + 2;
+  c.text(10, y, fmt("Offense %d    Defense %d", ci.offense, ci.defense), col::text);
+  if (equipBusy_) c.text(c.w() - 12 - c.textWidth("Equipping..."), y, "Equipping...", col::accent);
+  y += 16;
+  int listH = c.h() - y - 2;
+  c.panel(2, y, c.w() - 4, listH, col::panel, col::border);
+  if (equipSlotSel_ < 0) {
+    std::string m = "Tap a slot to change what's in it.";
+    c.text((c.w() - c.textWidth(m)) / 2, y + listH / 2 - 7, m, col::dim);
+    return;
+  }
+  int s = equipSlotSel_;
+  int worn = ci.equip[s] ? ci.items[ci.equip[s] - 1] : 0;
+  int wornStr = worn ? g_.itemInfo(worn).strength : 0;
+  int ry = y + 4, n = 0;
+  for (int k = 0; k < kInvSlots; k++) {
+    int id = ci.items[k];
+    if (!id) continue;
+    ItemInfo it = g_.itemInfo(id);
+    if (slotOf(it) != s || !(it.who & (1 << (memberId - 1)))) continue;
+    bool isWorn = ci.equip[s] == k + 1;
+    if (ry + 24 > y + listH) break;
+    c.panel(6, ry, c.w() - 12, 24, isWorn ? col::bg2 : kWin, isWorn ? col::dim : kWinBorder);
+    c.blit(itemIcon(g_, id), 12, ry + 4);
+    c.text(34, ry + 5, g_.itemName(id), isWorn ? col::dim : kWinText);
+    int d = it.strength - wornStr;
+    std::string t = isWorn ? "worn" : d == 0 ? "same" : fmt("%+d", d);
+    c.text(c.w() - 16 - c.textWidth(t), ry + 5, t, isWorn ? col::dim : d > 0 ? col::ok : d < 0 ? col::hpLow : col::dim);
+    if (!isWorn && !equipBusy_) hit(6, ry, c.w() - 12, 24, HEquipPick, k);
+    ry += 27; n++;
+  }
+  if (worn && ry + 24 <= y + listH) {
+    c.panel(6, ry, c.w() - 12, 24, kWin, kWinBorder);
+    c.text(34, ry + 5, "Take it off", kWinText);
+    if (!equipBusy_) hit(6, ry, c.w() - 12, 24, HEquipPick, 100);
+    n++;
+  }
+  if (!n) {
+    std::string m = fmt("Nothing in %s's bag fits this slot.", ci.name.c_str());
+    c.text((c.w() - c.textWidth(m)) / 2, y + listH / 2 - 7, m, col::dim);
+  }
+}
 // The one control layout, shown on the device so it is always discoverable.
 void BottomUI::drawControls(Canvas& c) {
   int top = kContentY + 24;
@@ -1070,7 +1150,7 @@ void BottomUI::tap(int x, int y) {
     int cur = advChapter_ < 0 ? story : std::min(advChapter_, story);
     switch (h.kind) {
       case HTab: tab_ = h.arg; break;
-      case HMember: if (selMember_ != h.arg) goodsSel_ = -1; selMember_ = h.arg; break;
+      case HMember: if (selMember_ != h.arg) { goodsSel_ = -1; equipSlotSel_ = -1; } selMember_ = h.arg; break;
       case HSlot: goodsSel_ = goodsSel_ == h.arg ? -1 : h.arg; break;
       case HPin:
         if (h.arg < (int)pinIds_.size()) {   // select it and bring it into view
@@ -1099,6 +1179,20 @@ void BottomUI::tap(int x, int y) {
       case HChapAuto: advChapter_ = -1; advScroll_ = 0; break;
       case HStatsPage: statsPage_ = h.arg; break;
       case HSetPage: settingsPage_ = h.arg; break;
+      case HGoodsView: goodsView_ = h.arg; equipSlotSel_ = -1; break;
+      case HEquipSlot: equipSlotSel_ = equipSlotSel_ == h.arg ? -1 : h.arg; break;
+      case HEquipPick: {
+        int members[4], n = 0;
+        for (int s = 0; s < kMaxParty && n < 4; s++) { int id = g_.partyMember(s); if (id >= 1 && id <= 4) members[n++] = id; }
+        if (selMember_ < n && equipSlotSel_ >= 0) {
+          CharInfo ci = g_.character(members[selMember_]);
+          EquipRequest r;
+          r.member = members[selMember_]; r.slot = equipSlotSel_;
+          r.item = h.arg == 100 ? std::string("None") : g_.itemName(ci.items[h.arg]);
+          equipReq_ = r;
+        }
+        break;
+      }
       case HEnemy: enemySel_ = enemySel_ == h.arg ? 0 : h.arg; break;
       case HToggle: {
         bool* v[6] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.menus};
