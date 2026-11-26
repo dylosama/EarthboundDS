@@ -117,6 +117,8 @@ int main(int argc, char** argv) {
       }
     }    else if (cmd == "enemies") { for (int i = 0; i < ebt::kNumEnemies; i++) if (eng.game().enemyIsReal(i)) printf("enemy %d %s\n", i, eng.game().enemyName(i).c_str()); }
     else if (cmd == "menu") { auto m = eng.menuDebug(); printf("menu active=%d hook=%d dp=%04x cur=%d n=%zu:", m.active, eng.menuDebugActive(), eng.menuDebugDp(), m.cur, m.items.size()); for (auto& it : m.items) printf(" [%d %s @%d,%d id%d]", it.slot, it.label.c_str(), it.x, it.y, it.itemId); printf("\n"); }
+    else if (cmd == "sprites1") { const Ppu* p = snes->ppu; printf("spr h%d v%d sx%d sy%d:", p->snapH, p->snapV, eng.topShiftX4(), eng.topShiftY4()); for (int i = 0; i < 128; i++) if (p->sprCx[i] != -1000) printf(" %d:%d,%d", i, p->sprCx[i], p->sprCy[i]); printf("\n"); }
+    else if (cmd == "fixedspr") { const Ppu* p = snes->ppu; int off = PPU_WIDE_MAX - eng.widescreen(); printf("fixed:"); for (int i = 0; i < 128; i++) { if (p->sprCx[i] == -1000) continue; int x = p->sprCx[i] + eng.widescreen(), y = p->sprCy[i]; if (x < 0 || x >= eng.topW() || y < 0 || y >= 224) continue; bool fx = false; for (int dy = -2; dy <= 2 && !fx; dy++) for (int dx = -2; dx <= 2 && !fx; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < 224 && xx >= 0 && xx < eng.topW() && (p->wideSource[yy * PPU_WIDE_W + off + xx] == (0x80 | i)) && eng.topFixed()[yy * eng.topW() + xx]) fx = true; } printf(" %d:%d,%d%s", i, p->sprCx[i], p->sprCy[i], fx ? "F" : ""); } printf("\n"); }
     else if (cmd == "heardtext") printf("text: %s\n", eng.guide().recentText().c_str());
     else if (cmd == "say") {   // feed text to the guide as if the game printed it
       std::string rest; std::getline(is, rest);

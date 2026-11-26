@@ -70,26 +70,29 @@ void present(int which, ANativeWindow* win, const uint32_t* src, int w, int h, i
   thread_local std::vector<uint32_t> line;
   if ((int)line.size() < cw) line.resize(cw);
   auto rgbx = [](uint32_t p) { return 0xff000000u | ((p & 0xff) << 16) | (p & 0xff00) | ((p >> 16) & 0xff); };
-  if (fixed && (shiftX || shiftY) && shiftX <= scale && shiftY <= scale) {
+  if (fixed && (shiftX || shiftY)) {
     // Sub-pixel scrolling: scrolling layers are sampled `shift` screen pixels further
     // on; text windows and the party's sprites (fixed) stay put. Where the shifted
     // sample lands on a fixed pixel, the scenery under it is hidden, so the unshifted
     // scenery pixel stands in (at most one game pixel out).
     int lastF = -1, lastS = -1;
     for (int oy = 0; oy < chh; oy++) {
-      int fr = oy / scale, sr = (oy + shiftY) / scale;
+      int fr = oy / scale, sr = (oy + shiftY + scale * 64) / scale - 64;   // floor division, any sign
       if (sr >= h) sr = h - 1;
+      if (sr < 0) sr = 0;
       if (fr != lastF || sr != lastS) {
         const uint32_t* fp = src + fr * w; const uint8_t* ff = fixed + fr * w;
         const uint32_t* sp = src + sr * w; const uint8_t* sf = fixed + sr * w;
-        // Each game column covers `scale` screen pixels: the first scale-shiftX of them
-        // sample shifted column fc, the rest column fc+1 (shiftX < scale).
-        int split = scale - shiftX;
+        // Each game column covers `scale` screen pixels: the first scale-rem of them
+        // sample column fc+base, the rest fc+base+1 (base, rem: floor split of shiftX).
+        int base = (shiftX + scale * 64) / scale - 64, split = scale - (shiftX - base * scale);
+        auto clampc = [&](int v) { return v < 0 ? 0 : v >= w ? w - 1 : v; };
         for (int fc = 0, ox = 0; ox < cw; fc++) {
-          int s0 = fc < w ? fc : w - 1, s1 = fc + 1 < w ? fc + 1 : w - 1;
-          uint32_t keep = fp[s0];
-          uint32_t a = rgbx(ff[s0] || sf[s0] ? keep : sp[s0]);
-          uint32_t b = rgbx(ff[s0] || sf[s1] ? keep : sp[s1]);
+          int s0 = clampc(fc + base), s1 = clampc(fc + base + 1);
+          int f0 = clampc(fc);
+          uint32_t keep = fp[f0];
+          uint32_t a = rgbx(ff[f0] || sf[s0] ? keep : sp[s0]);
+          uint32_t b = rgbx(ff[f0] || sf[s1] ? keep : sp[s1]);
           for (int k = 0; k < scale && ox < cw; k++, ox++) line[ox] = k < split ? a : b;
         }
         lastF = fr; lastS = sr;

@@ -510,8 +510,10 @@ void Engine::computeSmoothScroll() {
   int px = w(p, 7), py = w(p, 11), fx = p[6], fy = p[10];
   // The camera follows the player only away from map edges and outside scripted
   // moves; anywhere else it has no fraction to smooth.
-  if (ppu->snapH == ((px - 128) & 0x3ff)) shiftX4_ = (fx * 4 + 128) >> 8;
-  if (ppu->snapV == ((py - 112) & 0x3ff)) shiftY4_ = (fy * 4 + 128) >> 8;
+  // The drawn frame may also be held a few pixels behind the camera (scrollFix, see
+  // the PPU): the whole picture then moves by that much more.
+  if (((ppu->snapH + ppu->scrollFixX) & 0x3ff) == ((px - 128) & 0x3ff)) shiftX4_ = ppu->scrollFixX * 4 + ((fx * 4 + 128) >> 8);
+  if (((ppu->snapV + ppu->scrollFixY) & 0x3ff) == ((py - 112) & 0x3ff)) shiftY4_ = ppu->scrollFixY * 4 + ((fy * 4 + 128) >> 8);
   if (!shiftX4_ && !shiftY4_) return;
   // Sprites belonging to the party (entity slots 24-29) move with the camera, so they
   // already sit where they should; only world-fixed things need the offset.
@@ -522,7 +524,8 @@ void Engine::computeSmoothScroll() {
     for (int slot = 24; slot < 30; slot++) {
       if (w(e, 2 + 2 * slot) == 0xffff) continue;
       int sx = (int16_t)w(e, 0xB6 + 2 * slot), sy = (int16_t)w(e, 0xF2 + 2 * slot);
-      if (cx >= sx - 14 && cx <= sx + 14 && cy >= sy - 30 && cy <= sy + 10) { partySprite[s] = true; break; }
+      // party members are drawn centred on their position, in pieces stacked above it
+      if (cx >= sx - 1 && cx <= sx + 1 && cy >= sy - 34 && cy <= sy + 2) { partySprite[s] = true; break; }
     }
   }
   int off = PPU_WIDE_MAX - wideExtra_;

@@ -32,7 +32,7 @@ void main() {
   ivec2 f = op / scale;
   vec3 c = texelFetch(img, f, 0).bgr;
   if (useMask == 1) {
-    ivec2 s = min((op + shift) / scale, size - 1);
+    ivec2 s = clamp((op + shift + scale * 64) / scale - 64, ivec2(0), size - 1);   // floor division, any sign
     if (texelFetch(mask, f, 0).r == 0.0 && texelFetch(mask, s, 0).r == 0.0) c = texelFetch(img, s, 0).bgr;
   }
   color = vec4(c, 1.0);

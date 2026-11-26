@@ -295,10 +295,9 @@ void ppu_runLine(Ppu* ppu, int line) {
     for(int i = 0; i < 128; i++) ppu->sprCx[i] = -1000;
 
     memcpy(ppu->snapBuf, ppu->snapNext, sizeof(ppu->snapBuf));
-    // Scroll hitch fix: the game holds BG1/BG2 scroll back a frame while it uploads a
-    // new tile column (walking right or down), though its camera has moved on. Draw
-    // the field layers at the camera instead; the held-back gap is a few pixels and the
-    // tilemap is already filled further out than the screen shows.
+    // Scroll hitch: the game holds the whole frame (scroll and sprites) back while it
+    // uploads a new tile row or column, though its camera has moved on. scrollFix is how
+    // far behind the drawn frame is; the frontend moves the finished picture by it.
     ppu->scrollFixX = ppu->scrollFixY = 0;
     if(ppu->camAdrX && ppu->mode == 1 && ppu->bgLayer[0].tilemapWider) {
       int dx = ((ppu->camNextX - ppu->bgLayer[0].hScroll) & 0x3ff); if(dx >= 512) dx -= 1024;
@@ -306,8 +305,8 @@ void ppu_runLine(Ppu* ppu, int line) {
       if(dx >= -4 && dx <= 4) ppu->scrollFixX = dx;
       if(dy >= -4 && dy <= 4) ppu->scrollFixY = dy;
     }
-    ppu->snapH = (ppu->bgLayer[0].hScroll + ppu->scrollFixX) & 0x3ff;
-    ppu->snapV = (ppu->bgLayer[0].vScroll + ppu->scrollFixY) & 0x3ff;
+    ppu->snapH = ppu->bgLayer[0].hScroll;
+    ppu->snapV = ppu->bgLayer[0].vScroll;
   }
   if(!ppu->forcedBlank) ppu_evaluateSprites(ppu, line - 1);
   // actual line
@@ -481,7 +480,7 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
         if(ppu->mode == 7) {
           pixel = ppu_getPixelForMode7(ppu, lx, curLayer, curPriority);
         } else {
-          lx += ppu->bgLayer[curLayer].hScroll + (curLayer < 2 ? ppu->scrollFixX : 0);
+          lx += ppu->bgLayer[curLayer].hScroll;
           if(ppu->mode == 5 || ppu->mode == 6) {
             lx *= 2;
             lx += (sub || ppu->bgLayer[curLayer].mosaicEnabled) ? 0 : 1;
@@ -490,7 +489,7 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
               ly += (ppu->evenFrame || ppu->bgLayer[curLayer].mosaicEnabled) ? 0 : 1;
             }
           }
-          ly += ppu->bgLayer[curLayer].vScroll + (curLayer < 2 ? ppu->scrollFixY : 0);
+          ly += ppu->bgLayer[curLayer].vScroll;
           if(ppu->mode == 2 || ppu->mode == 4 || ppu->mode == 6) {
             ppu_handleOPT(ppu, curLayer, &lx, &ly);
           }
@@ -649,8 +648,8 @@ static void ppu_prepareLine(Ppu* ppu, int y) {
       if(l < layers && (ppu->layer[l].mainScreenEnabled || ppu->layer[l].subScreenEnabled)) ppu->lineFast = false;
       continue;
     }
-    int hs = bl->hScroll + (l < 2 ? ppu->scrollFixX : 0);
-    int ly = (y + bl->vScroll + (l < 2 ? ppu->scrollFixY : 0)) & 0x3ff;
+    int hs = bl->hScroll;
+    int ly = (y + bl->vScroll) & 0x3ff;
     uint16_t* out = ppu->bgLine[l] + PPU_WIDE_MAX;
     for(int x = -extra; x < 256 + extra; x++) {
       if((x < 0 || x > 255) && !bl->tilemapWider) { out[x] = 0; continue; }

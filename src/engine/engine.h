@@ -36,7 +36,7 @@ class Engine {
   // Sub-pixel scrolling. When the camera is following the walking player, the game
   // can only scroll whole pixels, so the picture steps 1 or 2 pixels in turn. The
   // frontend instead draws the scrolling layers offset by the leftover fraction,
-  // in quarter pixels (0-4), toward +x/+y. Pixels flagged 1 in topFixed() (text
+  // in quarter pixels toward +x/+y (negative when the drawn frame is ahead). Pixels flagged 1 in topFixed() (text
   // windows and the party's own sprites) are drawn without the offset.
   MenuView menuDebug() { return readMenu(); }
   int menuDebugDp() const { return patches_.menuDp(); }
