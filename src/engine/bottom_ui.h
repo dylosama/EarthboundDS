@@ -21,6 +21,7 @@ struct Settings {
   bool battleUi = true;        // touch battle screen on the bottom
   bool battleHideTop = true;   // hide the game's command window up top while the bottom offers it
   bool popups = true;          // mission pop-ups on other tabs
+  bool menus = true;           // game menus as touch buttons on the bottom
 };
 enum class UiAction { NextTab, PrevTab, ScrollUp, ScrollDown, PageLeft, PageRight };
 enum { kTouchDown = 0, kTouchMove = 1, kTouchUp = 2 };
@@ -32,6 +33,16 @@ enum class Screen {
   Ambient,     // title, file select, cutscenes before a save is loaded: plain colour matching the top screen
   Keyboard,    // the game's name entry is open: touch keyboard (the top-screen one is hidden)
   Battle,      // a battle is on: enemies, party meters and touch commands
+  Menu,        // a game menu is open on the field: its choices as touch buttons
+};
+
+// A game menu waiting for a choice (any window with selectable items), read from RAM.
+struct MenuView {
+  struct Item { std::string label; int x = 0, y = 0, slot = 0, itemId = 0; };   // itemId: matching item, 0 = none
+  bool active = false;
+  std::vector<Item> items;
+  int cur = -1;                   // index into items of the game's cursor
+  bool goods = false;             // the items are things (Goods, Equip, shop lists)
 };
 
 // Live battle state, read from RAM and the screen by the engine.
@@ -41,6 +52,8 @@ struct BattleView {
   bool menu = false;              // a party member's command menu is waiting for a choice
   int cursor = 0;                 // the game's selected command (index into labels)
   std::string labels[6];          // command names in the game's index order
+  int slots[6] = {-1, -1, -1, -1, -1, -1};   // their menu items, for steering the cursor
+  MenuView list;                  // another menu open in battle (Goods, PSI...)
 };
 
 // Live state of the game's naming keyboard, read from RAM by the engine.
@@ -66,11 +79,13 @@ class BottomUI {
   void setNameEntry(const NameEntryView& v) { entry_ = v; }
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
   void setBattle(const BattleView& v) { battle_ = v; }
+  void setMenu(const MenuView& v) { if (v.items.size() != menu_.items.size() || (!v.items.empty() && v.items[0].slot != menu_.items[0].slot)) menuSel_ = -1; menu_ = v; }
+  // Menu item the player tapped (its pool slot), -1 = none.
+  int takeMenuChoice() { int r = menuChoice_; menuChoice_ = -1; return r; }
   const Settings& settings() const { return settings_; }
   void setSettings(const Settings& s) { settings_ = s; }
   bool takeSettingsChanged() { bool r = settingsChanged_; settingsChanged_ = false; return r; }
-  // Battle command the player tapped (index into BattleView::labels), -1 = none.
-  int takeBattleCommand() { int r = battleCmd_; battleCmd_ = -1; return r; }
+
   // Mission unlocks/completions: pop-up when the player is on another tab, badge on Adventure.
   void notify(const std::vector<GuideEvent>& ev);
   void setWorldMap(const WorldMap* m) { wmap_ = m; }
@@ -84,7 +99,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -107,12 +122,17 @@ class BottomUI {
   void drawKeyboard(Canvas& c, uint64_t frame);
   void drawBattle(Canvas& c, uint64_t frame);
   BattleView battle_;
+  MenuView menu_;
+  int menuChoice_ = -1, menuSel_ = -1;
+  void drawMenuScreen(Canvas& c, uint64_t frame);
+  void drawMenuItems(Canvas& c, int x0, int y0, int w, int h, uint64_t frame);
+  void drawPad(Canvas& c, int y);
+  void drawItemCard(Canvas& c, int x, int y, int w, int h, int itemId);
   Settings settings_;
   bool settingsChanged_ = false;
   int settingsPage_ = 0;
   int enemySel_ = 0;          // compendium entry shown in detail
   void drawSettings(Canvas& c);
-  int battleCmd_ = -1;
   Screen screen_ = Screen::Ambient;
   uint32_t ambient_ = 0;
   uint32_t kbBgA_ = 0x6870d8, kbBgB_ = 0x78d090;   // checker sampled from the top screen

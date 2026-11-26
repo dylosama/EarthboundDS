@@ -35,6 +35,7 @@ static Settings readSettings(const std::string& path) {
     else if (k == "battleUi") s.battleUi = v;
     else if (k == "battleHideTop") s.battleHideTop = v;
     else if (k == "popups") s.popups = v;
+    else if (k == "menus") s.menus = v;
   }
   return s;
 }
@@ -42,7 +43,7 @@ static Settings readSettings(const std::string& path) {
 static void writeSettings(const std::string& path, const Settings& s) {
   std::ofstream f(path);
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
-    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\n";
+    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\n";
 }
 
 void Engine::applySettings() {
@@ -157,6 +158,113 @@ static uint32_t mostCommon(const std::vector<uint32_t>& v) {
 }
 
 // ---------------------------------------------------------------------------------
+// Game menus. Every selectable item lives in a pool at $89D4, 0x2D bytes each:
+// +0 window, +2 next item, +4 previous item (0xFFFF = none), +8 column, +0x0A row,
+// +0x13 label. The menu routine keeps a pointer to the selected item at D+4.
+namespace {
+const uint32_t kMenuPool = 0x89D4, kMenuItemSize = 0x2D;
+const int kMenuPoolSlots = 70;
+}
+
+MenuView Engine::readMenu() {
+  MenuView v;
+  if (!patches_.menuActive()) return v;
+  const uint8_t* ram = snes_->ram;
+  auto w = [&](uint32_t a) { return (int)(ram[a & 0x1ffff] | ram[(a + 1) & 0x1ffff] << 8); };
+  int ptr = w(patches_.menuDp() + 4);
+  if (ptr < (int)kMenuPool || (ptr - (int)kMenuPool) % kMenuItemSize) return v;
+  int cur = (ptr - (int)kMenuPool) / kMenuItemSize;
+  if (cur >= kMenuPoolSlots) return v;
+  int head = cur;
+  for (int n = 0; n < kMenuPoolSlots; n++) {   // back to the first item of this window
+    int p = w(kMenuPool + head * kMenuItemSize + 4);
+    if (p == 0xffff || p >= kMenuPoolSlots) break;
+    head = p;
+  }
+  for (int s = head, n = 0; s != 0xffff && s < kMenuPoolSlots && n < kMenuPoolSlots; n++) {
+    uint32_t b = kMenuPool + s * kMenuItemSize;
+    MenuView::Item it;
+    it.slot = s;
+    it.x = w(b + 8);
+    it.y = w(b + 0x0A);
+    for (int k = 0; k < 25 && ram[b + 0x13 + k]; k++) {
+      uint8_t ch = ram[b + 0x13 + k];
+      if (ch >= 0x50 && ch <= 0xAF) it.label += (char)(ch - 0x30);
+    }
+    while (!it.label.empty() && it.label[0] == ' ') it.label.erase(0, 1);   // the game pads some labels
+    while (!it.label.empty() && it.label.back() == ' ') it.label.pop_back();
+    if (it.label.empty()) it.label = "?";
+    std::string name = it.label.substr(0, it.label.find('$'));   // shop lines may carry a price
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    int id = game_.findItem(name);
+    it.itemId = id > 0 ? id : 0;
+    if (s == cur) v.cur = (int)v.items.size();
+    v.items.push_back(it);
+    s = w(b + 2);
+  }
+  // "Who?" lists name party members: remember whose turn it is, for the Equip slots.
+  auto memberNamed = [&](const std::string& n) {
+    for (int s = 0; s < kMaxParty; s++) {
+      int id = game_.partyMember(s);
+      if (id >= 1 && id <= 4 && game_.character(id).name == n) return id;
+    }
+    return 0;
+  };
+  bool who = !v.items.empty();
+  for (auto& it : v.items) who = who && memberNamed(it.label);
+  if (who && v.cur >= 0) menuWho_ = memberNamed(v.items[v.cur].label);
+  // Equip slots: show what each slot holds now, like the game's own window.
+  static const char* kSlots[4] = {"Weapon", "Body", "Arms", "Other"};
+  if (v.items.size() == 4) {
+    bool slots = true;
+    for (int i = 0; i < 4; i++) slots = slots && v.items[i].label.rfind(kSlots[i], 0) == 0;
+    if (slots) {
+      int id = menuWho_ && memberNamed(game_.character(menuWho_).name) ? menuWho_ : game_.partyMember(0);
+      CharInfo ci = game_.character(id);
+      for (int i = 0; i < 4; i++) {
+        int item = ci.equip[i] ? ci.items[ci.equip[i] - 1] : 0;
+        v.items[i].label = std::string(kSlots[i]) + ":  " + (item ? game_.itemName(item) : std::string("(nothing)"));
+        v.items[i].itemId = item;
+      }
+    }
+  }
+  int things = 0;
+  for (auto& it : v.items) things += it.itemId != 0;
+  v.goods = things * 2 >= (int)v.items.size() && things > 0;
+  v.active = v.cur >= 0 && !v.items.empty();
+  return v;
+}
+
+void Engine::driveMenu() {
+  int tapped = ui_.takeMenuChoice();
+  if (tapped >= 0) { menuGoal_ = tapped; menuSteps_ = 0; menuBad_ = 0; menuLastSlot_ = -1; }
+  if (menuGoal_ < 0 || !keyQ_.empty()) return;   // one press at a time
+  const MenuView& m = menuNow_;
+  if (!m.active || ++menuSteps_ > 40) { menuGoal_ = -1; return; }
+  const MenuView::Item* goal = nullptr;
+  for (auto& it : m.items) if (it.slot == menuGoal_) goal = &it;
+  if (!goal) { menuGoal_ = -1; return; }   // a different menu is open now
+  const MenuView::Item& cur = m.items[m.cur];
+  if (cur.slot == menuGoal_) { keyQ_.push_back({-1, kA}); menuGoal_ = -1; return; }
+  // A press that left the cursor where it was, or further away, is not tried again
+  // for this choice (rows and columns in the game's menus are not always full).
+  auto dist = [&](const MenuView::Item& a) { return std::abs(a.x - goal->x) * 4 + std::abs(a.y - goal->y) * 16; };
+  if (menuLastSlot_ >= 0 && menuLastBtn_ >= 0) {
+    const MenuView::Item* last = nullptr;
+    for (auto& it : m.items) if (it.slot == menuLastSlot_) last = &it;
+    if (!last || dist(cur) >= dist(*last)) menuBad_ |= 1 << menuLastBtn_;
+  }
+  int want[4], n = 0;   // horizontal first: columns are usually complete, rows often are not
+  if (goal->x != cur.x) want[n++] = goal->x > cur.x ? kRight : kLeft;
+  if (goal->y != cur.y) want[n++] = goal->y > cur.y ? kDown : kUp;
+  if (goal->x == cur.x) { want[n++] = kRight; want[n++] = kLeft; }   // step aside around a gap
+  if (goal->y == cur.y) { want[n++] = kDown; want[n++] = kUp; }
+  int b = -1;
+  for (int i = 0; i < n && b < 0; i++) if (!(menuBad_ & (1 << want[i]))) b = want[i];
+  if (b < 0) { menuBad_ = 0; b = want[0]; }   // everything failed once: start over
+  menuLastSlot_ = cur.slot; menuLastBtn_ = b;
+  keyQ_.push_back({-1, b});
+}// ---------------------------------------------------------------------------------
 // Battles. Battlers live in a table at $9FAC, 0x4E bytes each: slots 0-7 the party,
 // 8 and up the enemies (+0 enemy id, +0x0C in play, +0x0E 1 = enemy side, +0x11 HP).
 // The command window's items sit in the menu item pool (0x2D bytes each, label at
@@ -172,8 +280,8 @@ bool Engine::updateBattle() {
   bool battle = !ppu->forcedBlank && ppu->mode == 1 && !ppu->bgLayer[0].tilemapWider &&
                 ppu->bgLayer[0].tilemapAdr == 0x5800 && ppu->bgLayer[1].tilemapAdr == 0x5c00;
   if (!battle) {
-    battleLabels_ = 0; battleMenu_ = false;
-    if (++battleGone_ > 120) battleCounted_ = false;   // a later battle is a new one
+    battleMenu_ = false;
+    if (++battleGone_ > 120) { battleCounted_ = false; for (auto& l : lastCmdLabels_) l.clear(); for (int& s : lastCmdSlots_) s = -1; }
     return false;
   }
   battleGone_ = 0;
@@ -203,55 +311,26 @@ bool Engine::updateBattle() {
     f.name = count[n] > 1 ? n + " " + (char)('A' + seenSoFar[n]++) : n;
     v.foes.push_back(f);
   }
-  // Command menu: find its items once per battle (every menu starts with "Bash").
-  static const uint8_t bash[5] = {0x72, 0x91, 0xa3, 0x98, 0x00};
-  auto isBash = [&](uint32_t a) { return memcmp(ram + a, bash, 5) == 0; };
-  if (!battleLabels_ || !isBash(battleLabels_)) {
-    battleLabels_ = 0;
-    for (uint32_t a = 0x8800; a < 0x9c00 && !battleLabels_; a++) if (isBash(a)) battleLabels_ = a;
+  // Command menu: the open menu whose first item is "Bash" (every member's menu starts so);
+  // any other open menu (Goods, PSI, targets with names) is shown as a touch list.
+  const MenuView& m = menuNow_;
+  bool cmd = m.active && m.items[0].label == "Bash";
+  if (cmd) {
+    for (int i = 0; i < 6; i++) {
+      lastCmdLabels_[i] = i < (int)m.items.size() ? m.items[i].label : std::string();
+      lastCmdSlots_[i] = i < (int)m.items.size() ? m.items[i].slot : -1;
+    }
   }
   static const char* fallback[6] = {"Bash", "Goods", "Defend", "Auto Fight", "Run Away", "PSI"};
   for (int i = 0; i < 6; i++) {
-    std::string s;
-    if (battleLabels_) {
-      const uint8_t* p = ram + battleLabels_ + i * 0x2D;
-      for (int k = 0; k < 24 && p[k]; k++) if (p[k] >= 0x50 && p[k] <= 0xAF) s += (char)(p[k] - 0x30);
-    }
-    v.labels[i] = s.empty() ? fallback[i] : s;
+    v.labels[i] = lastCmdLabels_[i].empty() && lastCmdSlots_[i] < 0 ? fallback[i] : lastCmdLabels_[i];
+    v.slots[i] = lastCmdSlots_[i];
   }
-  // The command window (text layer, tiles 1-21 x 1-6) is waiting for a choice when it is
-  // fully shown (right border intact, nothing opened over it) and holds the cursor.
-  uint16_t map = ppu->bgLayer[2].tilemapAdr;
-  auto tile = [&](int x, int y) { return ppu->vram[(map + y * 32 + x) & 0x7fff]; };
-  bool frame = true;
-  for (int y = 2; y <= 5; y++) if (tile(21, y) != 0x7c12) frame = false;
-  bool cursor = false;
-  for (int y = 2; y <= 4 && frame; y += 2)
-    for (int x = 2; x <= 20; x++) {
-      int t = tile(x, y) & 0x3ff;
-      if (t == 0x041 || t == 0x28d) cursor = true;
-    }
-  v.menu = frame && cursor;
-  v.cursor = ram[0x1E08] < 6 ? ram[0x1E08] : 0;
-  battleMenu_ = v.menu;
+  v.menu = cmd;
+  v.cursor = cmd ? m.cur : 0;
+  if (!cmd && m.active) v.list = m;  battleMenu_ = v.menu;
   ui_.setBattle(v);
   return true;
-}
-
-void Engine::driveBattle() {
-  int tapped = ui_.takeBattleCommand();
-  if (tapped >= 0) { battleGoal_ = tapped; battleWait_ = 0; }
-  if (battleGoal_ < 0 || !keyQ_.empty()) return;   // one press at a time
-  if (!battleMenu_) {   // the menu closed (or never opened): give up after a moment
-    if (++battleWait_ > 30) battleGoal_ = -1;
-    return;
-  }
-  battleWait_ = 0;
-  int cur = snes_->ram[0x1E08];
-  if (cur > 5) { battleGoal_ = -1; return; }
-  if (cur == battleGoal_) { keyQ_.push_back({-1, kA}); battleGoal_ = -1; return; }
-  int dx = kCmdPos[battleGoal_][0] - kCmdPos[cur][0], dy = kCmdPos[battleGoal_][1] - kCmdPos[cur][1];
-  keyQ_.push_back({-1, dx > 0 ? kRight : dx < 0 ? kLeft : dy > 0 ? kDown : kUp});
 }
 
 void Engine::chooseBottomScreen() {
@@ -347,6 +426,15 @@ void Engine::chooseBottomScreen() {
     return;
   }
   namingSeq_ = false;
+  // A game menu on the field: its choices as touch buttons. Held briefly while the game
+  // swaps one window for the next, so the screen does not flicker back to the tabs.
+  menuNow_ = readMenu();
+  if (menuNow_.active) { menuLinger_ = 20; ui_.setMenu(menuNow_); }
+  else if (menuLinger_ > 0) menuLinger_--;
+  if (ui_.settings().menus && menuLinger_ > 0 && patches_.inGame() && party && (!newGame_ || tracker_.introDone)) {
+    ui_.setScreen(Screen::Menu);
+    return;
+  }
   // A new game keeps the bottom screen plain through the opening cutscene, until the
   // player first walks Ness themselves.
   if (patches_.inGame() && party && (!newGame_ || tracker_.introDone)) { ui_.setScreen(Screen::Companion); return; }
@@ -455,7 +543,8 @@ void Engine::runFrame() {
   for (int b = 0; b < 12; b++)   // timed holds from the debug interface
     if (heldFrames_[b] > 0 && --heldFrames_[b] == 0) setButton(b, false);
   driveKeyboard();
-  driveBattle();
+  menuNow_ = readMenu();
+  driveMenu();
   if (ui_.takeSettingsChanged()) { applySettings(); writeSettings(setPath_, ui_.settings()); }
   auto t0 = std::chrono::steady_clock::now();
   snes_runFrame(snes_);

@@ -21,6 +21,9 @@ class Patches {
   // Naming keyboard: its input loop runs every frame while it is on screen.
   // Its locals sit at the direct page the routine uses (captured each frame).
   bool keyboardActive() const;
+  // Any game menu waiting for a choice: its selection loop runs every frame.
+  bool menuActive() const;
+  uint16_t menuDp() const { return menuDp_; }
   uint16_t keyboardDp() const { return kbDp_; }
   // Game text codes printed since the last call (every character the game draws in a window).
   std::vector<uint8_t> takeText() { std::vector<uint8_t> r; r.swap(text_); return r; }
@@ -33,6 +36,9 @@ class Patches {
   bool inGame_ = false;
   int fileSelects_ = 0;
   uint16_t kbDp_ = 0;
+  uint16_t menuDp_ = 0;
+  uint32_t menuFrame_ = 0;
+  bool menuSeen_ = false;
   uint32_t kbFrame_ = 0;
   bool kbSeen_ = false;
   std::vector<uint8_t> text_;

@@ -186,6 +186,7 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   if (screen_ == Screen::Ambient) { drawAmbient(c); return; }
   if (screen_ == Screen::Keyboard) { drawKeyboard(c, frame); return; }
   if (screen_ == Screen::Battle) { drawBattle(c, frame); return; }
+  if (screen_ == Screen::Menu) { drawMenuScreen(c, frame); return; }
   // checkerboard backdrop
   c.clear(col::bg);
   for (int y = 0; y < c.h(); y += 12)
@@ -353,10 +354,19 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     if (b.menu) hit(x, y, bw, bh, HBattleCmd, i);
   }
 
-  // Pad: the same buttons as the controller, for target choice, item lists and text.
+  // Another menu open (Goods, PSI...): its choices replace the command grid.
+  if (!b.menu && b.list.active) {
+    c.fill(2, cy - 4, c.w() - 4, c.h() - 54 - cy + 4, 0x0e0b1c);
+    drawMenuItems(c, 4, cy, c.w() - 8, c.h() - 58 - cy, frame);
+  }
+  drawPad(c, c.h() - 50);
+}
+
+// Pad: the same buttons as the controller, for targets, lists and text.
+void BottomUI::drawPad(Canvas& c, int padY) {
   struct PadKey { int button, w; const char* label; int arrowDir; };
   static const PadKey pad[6] = {{6, 56, "", 0}, {4, 56, "", 1}, {5, 56, "", 2}, {7, 56, "", 3}, {0, 80, "Back", -1}, {8, 84, "OK", -1}};
-  int px = 4, padY = c.h() - 50;
+  int px = 4;
   for (const PadKey& k : pad) {
     bool pressed = pressedTimer_ > 0 && pressedKey_ == 3000 + k.button;
     c.panel(px, padY, k.w, 46, pressed ? kCursor : kWin, k.button == 8 ? kCursor : kWinBorder);
@@ -368,6 +378,106 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   }
 }
 
+static const char* itemKind(const ItemInfo& it);
+
+// ---------------------------------------------------------------------------------
+// Game menus as touch buttons, in the game's own layout (columns and rows of the
+// window). A tapped choice goes to the engine, which moves the game's cursor there
+// and confirms, so the game does everything as usual (sounds, prompts, checks).
+
+void BottomUI::drawMenuItems(Canvas& c, int x0, int y0, int w, int h, uint64_t frame) {
+  (void)frame;
+  const MenuView& m = screen_ == Screen::Battle ? battle_.list : menu_;
+  std::vector<int> xs, ys;
+  for (auto& it : m.items) {
+    if (std::find(xs.begin(), xs.end(), it.x) == xs.end()) xs.push_back(it.x);
+    if (std::find(ys.begin(), ys.end(), it.y) == ys.end()) ys.push_back(it.y);
+  }
+  std::sort(xs.begin(), xs.end());
+  std::sort(ys.begin(), ys.end());
+  int cols = std::max(1, (int)xs.size()), rows = std::max(1, (int)ys.size());
+  int bw = (w - (cols - 1) * 4) / cols;
+  int bh = std::min(46, (h - (rows - 1) * 4) / rows);
+  if (bh < 18) bh = 18;
+  for (int i = 0; i < (int)m.items.size(); i++) {
+    const auto& it = m.items[i];
+    int cx = (int)(std::find(xs.begin(), xs.end(), it.x) - xs.begin());
+    int ry = (int)(std::find(ys.begin(), ys.end(), it.y) - ys.begin());
+    int x = x0 + cx * (bw + 4), y = y0 + ry * (bh + 4);
+    if (y + bh > y0 + h + 2) continue;
+    bool cur = i == m.cur;
+    bool pressed = pressedTimer_ > 0 && pressedKey_ == 4000 + it.slot;
+    c.panel(x, y, bw, bh, pressed ? kCursor : cur ? kWinHi : kWin, cur ? kCursor : kWinBorder);
+    int tx = x + 8;
+    if (it.itemId) {
+      int s = bh >= 40 ? 2 : 1;
+      c.blit(itemIcon(g_, it.itemId), x + 6, y + (bh - 16 * s) / 2, s);
+      tx = x + 10 + 16 * s;
+    }
+    int sc = bh >= 34 && c.textWidth(it.label, 2) <= bw - (tx - x) - 8 ? 2 : 1;
+    uint32_t tc = pressed ? 0x101018 : cur ? kCursor : kWinText;
+    int lw = c.textWidth(it.label, sc);
+    int lx = it.itemId ? tx : m.goods ? x + 12 + 16 * (bh >= 40 ? 2 : 1) : x + (bw - lw) / 2;
+    c.setClip(x, y, x + bw - 4, y + bh);
+    c.text(lx, y + (bh - 13 * sc) / 2, it.label, tc, sc);
+    c.resetClip();
+    hit(x, y, bw, bh, HMenuItem, it.slot);
+  }
+}
+
+void BottomUI::drawItemCard(Canvas& c, int x, int y, int w, int h, int id) {
+  c.panel(x, y, w, h, kWin, kWinBorder);
+  if (!id) return;
+  ItemInfo it = g_.itemInfo(id);
+  c.blit(itemIcon(g_, id), x + 8, y + 8, 2);
+  c.text(x + 48, y + 5, g_.itemName(id), kCursor);
+  int slot = it.type == 0x10 || it.type == 0x11 ? 0 : it.type == 0x14 ? 1 : it.type == 0x18 ? 2 : it.type == 0x1C ? 3 : -1;
+  std::string line = itemKind(it);
+  if (slot >= 0) line += fmt("  %s +%d", slot == 0 ? "Offense" : "Defense", it.strength);
+  if (it.cost) line += fmt("   $%d", it.cost);
+  c.text(x + 48, y + 20, line, kWinText);
+  // Who can use it, and for gear how it compares with what each of them wears now.
+  int px = x + 48, py = y + 36;
+  for (int s = 0; s < kMaxParty; s++) {
+    int mid = g_.partyMember(s);
+    if (mid < 1 || mid > 4) continue;
+    bool can = it.who & (1 << (mid - 1));
+    if (it.equippable() && !can) continue;
+    const Image& sp = g_.sprite(heroSprite(mid), 2, 0);
+    c.blit(sp, px, py - 4, 1, it.equippable() ? false : !can);
+    px += sp.w + 2;
+    if (slot >= 0) {
+      CharInfo ci = g_.character(mid);
+      int cur = ci.equip[slot] ? ci.items[ci.equip[slot] - 1] : 0;
+      int d = it.strength - (cur ? g_.itemInfo(cur).strength : 0);
+      std::string t = cur == id ? "worn" : d == 0 ? "=" : fmt("%+d", d);
+      px = c.text(px, py + 4, t, cur == id ? col::dim : d > 0 ? col::ok : d < 0 ? col::hpLow : col::dim) + 10;
+    } else px += 4;
+  }
+  std::string help = g_.itemHelp(id);
+  if (!help.empty()) {
+    c.setClip(x + 4, y, x + w - 4, y + h - 3);
+    c.textWrap(x + 10, y + 62, w - 20, help, 0xd8d0f0, true, 13);
+    c.resetClip();
+  }
+}
+
+void BottomUI::drawMenuScreen(Canvas& c, uint64_t frame) {
+  c.clear(0x0e0b1c);
+  for (int y = 0; y < c.h(); y += 12)
+    for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
+  if (pressedTimer_ > 0) pressedTimer_--;
+  int padY = c.h() - 50;
+  if (menu_.goods) {
+    int cardH = 104, cardY = padY - 6 - cardH;
+    drawMenuItems(c, 4, 4, c.w() - 8, cardY - 10, frame);
+    int id = menu_.cur >= 0 ? menu_.items[menu_.cur].itemId : 0;
+    drawItemCard(c, 4, cardY, c.w() - 8, cardH, id);
+  } else {
+    drawMenuItems(c, 4, 4, c.w() - 8, padY - 12, frame);
+  }
+  drawPad(c, padY);
+}
 void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   int members[4], n = 0;
   for (int s = 0; inGame_ && s < kMaxParty && n < 4; s++) {
@@ -917,6 +1027,7 @@ void BottomUI::drawSettings(Canvas& c) {
       {&settings_.battleUi, "Touch battles", "Battle commands, enemies and HP on the bottom screen."},
       {&settings_.battleHideTop, "Clean battle view", "Hides the command window on the top screen while the bottom screen shows it."},
       {&settings_.popups, "Mission pop-ups", "Announces new and finished missions on other tabs."},
+      {&settings_.menus, "Touch menus", "Shows the game's menus (Goods, Equip, shops...) as buttons on the bottom screen."},
   };
   int y = top + 6;
   for (int i = 0; i < (int)(sizeof opts / sizeof opts[0]); i++) {
@@ -981,8 +1092,8 @@ void BottomUI::tap(int x, int y) {
       case HSetPage: settingsPage_ = h.arg; break;
       case HEnemy: enemySel_ = enemySel_ == h.arg ? 0 : h.arg; break;
       case HToggle: {
-        bool* v[5] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups};
-        if (h.arg >= 0 && h.arg < 5) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        bool* v[6] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.menus};
+        if (h.arg >= 0 && h.arg < 6) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
         break;
       }
       case HStateSave: stateReq_ = h.arg; break;
@@ -1014,7 +1125,8 @@ void BottomUI::tap(int x, int y) {
         t_.dirty = true;
         break;
       }
-      case HBattleCmd: battleCmd_ = h.arg; pressedKey_ = 2000 + h.arg; pressedTimer_ = 8; break;
+      case HBattleCmd: if (battle_.slots[h.arg] >= 0) menuChoice_ = battle_.slots[h.arg]; pressedKey_ = 2000 + h.arg; pressedTimer_ = 8; break;
+      case HMenuItem: menuChoice_ = h.arg; menuSel_ = h.arg; pressedKey_ = 4000 + h.arg; pressedTimer_ = 8; break;
       case HPad: keyReq_.push_back({-1, h.arg}); pressedKey_ = 3000 + h.arg; pressedTimer_ = 8; break;
       case HToast: tab_ = TabAdventure; advChapter_ = -1; advScroll_ = 0; toasts_.clear(); break;
     }

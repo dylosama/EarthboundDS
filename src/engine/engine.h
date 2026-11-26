@@ -37,6 +37,9 @@ class Engine {
   // frontend instead draws the scrolling layers offset by the leftover fraction,
   // in quarter pixels (0-4), toward +x/+y. Pixels flagged 1 in topFixed() (text
   // windows and the party's own sprites) are drawn without the offset.
+  MenuView menuDebug() { return readMenu(); }
+  int menuDebugDp() const { return patches_.menuDp(); }
+  bool menuDebugActive() const { return patches_.menuActive(); }
   int topShiftX4() const { return shiftX4_; }
   int topShiftY4() const { return shiftY4_; }
   const uint8_t* topFixed() const { return topFixed_.data(); }
@@ -71,9 +74,14 @@ class Engine {
   void driveKeyboard();        // feeds queued bottom-keyboard taps to the game
   void chooseBottomScreen();   // companion / ambient / keyboard / battle
   bool updateBattle();         // battle on screen: fills the battle view, returns false otherwise
-  void driveBattle();          // steers the game's command cursor to a tapped command
-  int battleGoal_ = -1, battleWait_ = 0;
-  uint32_t battleLabels_ = 0;  // RAM address of the command menu's first item ("Bash")
+  MenuView readMenu();         // the open game menu (empty if none)
+  void driveMenu();            // steers a game menu's cursor to a tapped item, then confirms
+  MenuView menuNow_;
+  int menuGoal_ = -1, menuSteps_ = 0, menuLinger_ = 0;
+  int menuWho_ = 0;            // party member last picked in a "Who?" menu
+  int menuBad_ = 0, menuLastSlot_ = -1, menuLastBtn_ = -1;   // steering memory for the current choice
+  std::string lastCmdLabels_[6];   // the command menu as last seen this battle
+  int lastCmdSlots_[6] = {-1, -1, -1, -1, -1, -1};
   bool battleMenu_ = false;
   bool battleCounted_ = false; // this battle's enemies have been counted in the compendium
   int battleGone_ = 0;
