@@ -156,6 +156,7 @@ struct Ppu {
   uint8_t winLine[6][PPU_WIDE_W];
   bool winAny[6];
   bool lineFast;
+  bool skipRender;   // draw nothing (frames that are never shown)
   uint8_t briLut[32];
   int briLutFor;
   bool noStdOutput;   // skip pixelBuffer (only widePixels is used by the eb-thor engine)

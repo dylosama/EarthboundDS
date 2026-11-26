@@ -25,7 +25,7 @@ class Engine {
   // Extra columns rendered on each side of the 256-pixel picture (0 = 4:3 original, 72 = 16:9).
   void setWidescreen(int extraColumns);
   int widescreen() const { return wideExtra_; }
-  void runFrame();                       // one 60 Hz game tick + UI redraw
+  void runFrame(bool shown = true);      // one 60 Hz game tick + UI redraw (shown = false: no drawing)
   void flush();                          // write saves now (call on pause/exit)
   void suspend();                        // flush, plus a resume snapshot if a game is under way
 
@@ -45,6 +45,8 @@ class Engine {
   int topShiftY4() const { return shiftY4_; }
   const uint8_t* topFixed() const { return topFixed_.data(); }
   void setSmoothScroll(bool on) { smoothScroll_ = on; }
+  // R1 held (modern controls): the frontend runs extra game frames per refresh.
+  bool fastForward() const { return fastForward_; }
   const uint32_t* bottomPixels() const { return canvas_.data(); }
   int bottomW() const { return kBottomW; }
   int bottomH() const { return kBottomH; }
@@ -118,7 +120,8 @@ class Engine {
   bool fieldIdle() const;      // open field, nothing but the world on screen
   void updateRunning();        // hold-B running (modern controls)
   int pressedAs_[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};   // what each held button was sent as
-  bool running_ = false, runSet_ = false;
+  bool running_ = false, runSet_ = false, autoRun_ = false, fastForward_ = false;
+  void startBicycle();         // Y: get on / off the bicycle through the game's Goods menu
   std::string setPath_;
   int topW_ = 400;
   int wideExtra_ = 72;   // 400x224, 16:9

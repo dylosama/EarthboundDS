@@ -124,6 +124,16 @@ void Engine::setButton(int button, bool pressed) {
       if (button == kStart) target = idle ? kA : patches_.menuActive() ? kB : kStart;
       else if (button == kA) target = idle ? kL : kA;
       else if (button == kB && idle) target = -1;   // no stats window: hold to run instead
+      else if (button == kX) { target = -1; ui_.setTab(TabMap); }
+      else if (button == kL) {
+        target = -1;
+        autoRun_ = !autoRun_;
+        ui_.toast(autoRun_ ? "Auto-run on" : "Auto-run off", autoRun_ ? "Ness runs everywhere. L1 again to walk." : "Hold B to run.");
+      }
+      else if (button == kR) { target = -1; fastForward_ = true; }
+      else if (button == kY) { target = -1; if (idle) startBicycle(); }
+    } else if (button == kY) {
+      target = kL;   // original layout: Y also talks / checks
     }
     pressedAs_[button] = target;
     if (button == kB) running_ = target < 0;
@@ -131,8 +141,37 @@ void Engine::setButton(int button, bool pressed) {
     target = pressedAs_[button];
     pressedAs_[button] = button;
     if (button == kB) running_ = false;
+    if (button == kR) fastForward_ = false;
   }
   if (target >= 0) snes_setButtonState(snes_, 1, target, pressed);
+}
+
+// Y (modern controls): get on the bicycle, or off it. Getting on uses it from the Goods
+// menu of whoever carries it, through the same menu automation as the Equip view.
+void Engine::startBicycle() {
+  if (!equipSteps_.empty()) return;
+  if (snes_->ram[0x9883] == 3) { keyQ_.push_back({-1, kA}); return; }   // riding ($9883): A gets off
+  static const int kBicycle = 176;
+  if (game_.partyCount() > 1) {   // the game only lets Ness ride when he is on his own
+    ui_.toast("The bicycle is just for Ness", "He can ride it when he's travelling alone.");
+    return;
+  }
+  for (int s = 0; s < kMaxParty; s++) {
+    int id = game_.partyMember(s);
+    if (id < 1 || id > 4) continue;
+    CharInfo ci = game_.character(id);
+    for (uint8_t it : ci.items)
+      if (it == kBicycle) {
+        equipSteps_ = {"Goods"};
+        equipWho_ = s;
+        if (game_.partyCount() > 1) equipSteps_.push_back("\x01who");
+        equipSteps_.push_back(game_.itemName(kBicycle));
+        equipSteps_.push_back("Use");
+        equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false;
+        return;
+      }
+  }
+  ui_.toast("No bicycle yet", "Y will ride it once someone in the party carries one.");
 }
 
 // Running: the game's own faster walk (the Skip Sandwich's, $9840 = 3) while B is held
@@ -140,7 +179,7 @@ void Engine::setButton(int button, bool pressed) {
 void Engine::updateRunning() {
   uint8_t* ram = snes_->ram;
   bool sandwich = ram[0x9E3C] | ram[0x9E3D];
-  if (running_ && ui_.settings().modernControls && fieldVisible() && !sandwich) {
+  if ((running_ || autoRun_) && ui_.settings().modernControls && fieldVisible() && !sandwich) {
     if (ram[0x9840] == 0) { ram[0x9840] = 3; runSet_ = true; }
   } else if (runSet_) {
     if (ram[0x9840] == 3 && !sandwich) ram[0x9840] = 0;
@@ -303,18 +342,16 @@ void Engine::driveEquip() {
   if (equipWait_ > 0) { equipWait_--; return; }
   const MenuView& m = menuNow_;
   if (equipStep_ >= equipSteps_.size()) {   // done: back out of the menus
-    // slots -> (Who? -> ) main menu -> field; the Who? step is not a menu the hook sees,
-    // so press B at least that many times (B on the open field does nothing).
-    int minCloses = game_.partyCount() > 1 ? 3 : 2;
-    if (m.active || equipCloses_ < minCloses) { keyQ_.push_back({-1, kB}); equipCloses_++; equipWait_ = 15; equipIdle_ = 0; }
+    // Press B while any window is still up (the Who? step is a window but not a menu
+    // the hook sees); stop once the field is clear, so B never reaches the field itself.
+    if (!fieldIdle() && equipCloses_ < 8) { keyQ_.push_back({-1, kB}); equipCloses_++; equipWait_ = 15; equipIdle_ = 0; }
     else if (++equipIdle_ > 25) stop();
     return;
   }
   // "Who?" with more than one member: the Equip window flips between members with
   // left/right ($89CA = the member shown, by party order) and A picks one.
   if (equipSteps_[equipStep_] == "\x01who") {
-    if (m.active) { equipStep_++; return; }   // the game went straight on to the slots
-    if (snes_->ram[0x89CA] == equipWho_) { keyQ_.push_back({-1, kA}); equipStep_++; }
+    if (snes_->ram[0x89CA] == equipWho_) { if (!m.active) keyQ_.push_back({-1, kA}); equipStep_++; }
     else keyQ_.push_back({-1, kRight});
     equipWait_ = 15;
     return;
@@ -638,7 +675,7 @@ void Engine::computeSmoothScroll() {
   }
 }
 
-void Engine::runFrame() {
+void Engine::runFrame(bool shown) {
   if (!snes_) return;
   int req = ui_.takeStateRequest();   // between frames, never mid-frame
   if (req > 0) { saveState(statePath(req)); refreshStateSlots(); }
@@ -653,9 +690,17 @@ void Engine::runFrame() {
   driveMenu();
   if (ui_.takeSettingsChanged()) { applySettings(); writeSettings(setPath_, ui_.settings()); }
   auto t0 = std::chrono::steady_clock::now();
+  snes_->ppu->skipRender = !shown;   // fast-forward frames nobody sees: no drawing
   snes_runFrame(snes_);
+  snes_->ppu->skipRender = false;
   auto t1 = std::chrono::steady_clock::now();
   frame_++;
+  if (!shown) {   // keep the game state and companion data current, skip all drawing
+    std::vector<uint8_t> printed = patches_.takeText();
+    bool playing = patches_.inGame() && game_.partyMember(0) && !startFlow_;
+    if (playing) { for (uint8_t ch : printed) guide_.onTextChar(ch, tracker_); tracker_.update(game_); }
+    return;
+  }
   // The core fills widePixels for every line; copy out the centred window we want.
   const Ppu* ppu = snes_->ppu;
   int off = PPU_WIDE_MAX - wideExtra_;

@@ -78,6 +78,7 @@ Ppu* ppu_init(Snes* snes) {
   ppu->snes = snes;
   ppu->wideExtra = 0;
   ppu->snapSrc = NULL;
+  ppu->skipRender = false;
   ppu->lineFast = false;
   ppu->noStdOutput = false;
   ppu->briLutFor = -1;
@@ -308,6 +309,7 @@ void ppu_runLine(Ppu* ppu, int line) {
     ppu->snapH = ppu->bgLayer[0].hScroll;
     ppu->snapV = ppu->bgLayer[0].vScroll;
   }
+  if(ppu->skipRender) return;   // frame not shown (fast-forward): game state only
   if(!ppu->forcedBlank) ppu_evaluateSprites(ppu, line - 1);
   // actual line
   if(ppu->mode == 7) ppu_calculateMode7Starts(ppu, line);

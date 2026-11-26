@@ -272,11 +272,11 @@ void BottomUI::drawToast(Canvas& c, uint64_t frame) {
   c.fill(x + 3, y + 3, 4, h - 6, t.colour);
   c.text(x + 12, y + 4, t.head, t.colour);
   std::string tap = "Tap to view";
-  if (t.head != "Mission complete!") c.text(x + w - 10 - c.textWidth(tap), y + 4, tap, col::dim);
+  if (t.mission && t.head != "Mission complete!") c.text(x + w - 10 - c.textWidth(tap), y + 4, tap, col::dim);
   c.setClip(x, y, x + w, y + h - 3);
   c.textWrap(x + 12, y + 20, w - 24, t.body, col::text);
   c.resetClip();
-  hit(x, y, w, h, HToast, 0);
+  if (t.mission) hit(x, y, w, h, HToast, 0);
   if (--t.timer <= 0) toasts_.erase(toasts_.begin());
 }
 
@@ -773,9 +773,10 @@ void BottomUI::drawControls(Canvas& c) {
       {"A", "Talk, check, read signs; confirm"},
       {"B", "Cancel, go back; hold to run"},
       {"Start", "Open / close the menu"},
-      {"Y  or  L1", "Talk to / Check"},
-      {"X", "Town map"},
-      {"R1", "Bicycle bell"},
+      {"Y", "Get on / off the bicycle"},
+      {"X", "Map tab on this screen"},
+      {"L1", "Auto-run on / off"},
+      {"R1 (hold)", "Fast-forward"},
       {"Select", "Party HP and money"},
   }, classic[] = {
       {"D-pad / Left stick", "Move, and move cursors"},
@@ -787,7 +788,7 @@ void BottomUI::drawControls(Canvas& c) {
       {"Start / Select", "As on the original controller"},
   };
   const Row* game = settings_.modernControls ? modern : classic;
-  int gameN = settings_.modernControls ? 8 : 7;
+  int gameN = settings_.modernControls ? (int)(sizeof modern / sizeof modern[0]) : (int)(sizeof classic / sizeof classic[0]);
   static const Row comp[] = {
       {"L2 / R2", "Previous / next tab"},
       {"Right stick", "Scroll the list"},
@@ -1129,7 +1130,7 @@ void BottomUI::drawSettings(Canvas& c) {
       {&settings_.battleUi, "Touch battles", "Battle commands, enemies and HP on the bottom screen."},
       {&settings_.battleHideTop, "Clean battle view", "Hides the command window on the top screen while the bottom screen shows it."},
       {&settings_.popups, "Mission pop-ups", "Announces new and finished missions on other tabs."},
-      {&settings_.modernControls, "Modern controls", "Start opens the menu, A talks and checks, hold B to run. Off: the original controls."},
+      {&settings_.modernControls, "Modern controls", "Start: menu. A: talk, check. B: back, hold to run. Y: bicycle. X: map. L1: auto-run. R1: fast-forward. Off: the original controls."},
       {&settings_.menus, "Touch menus", "Shows the game's menus (Goods, Equip, shops...) as buttons on the bottom screen."},
   };
   int y = top + 6;

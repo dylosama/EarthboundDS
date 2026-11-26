@@ -52,9 +52,10 @@ Modern controls (default; switch off in Settings for the original layout):
 | A | Talk, check, read signs on the field; confirm in menus |
 | B | Cancel, back; hold on the field to run |
 | Start | Open / close the menu |
-| Y or L1 | Talk to / Check |
-| X | Town map |
-| R1 | Bicycle bell |
+| Y | Get on / off the bicycle (Ness alone, as in the game) |
+| X | Map tab on the bottom screen |
+| L1 | Auto-run on / off |
+| R1 (hold) | Fast-forward |
 | Select | Party HP and money |
 
 Running uses the game's own faster walk (the Skip Sandwich's), so collisions and

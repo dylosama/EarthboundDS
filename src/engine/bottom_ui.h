@@ -80,6 +80,8 @@ class BottomUI {
   void touch(int x, int y, int action);
   void action(UiAction a);
   void setTab(int t) { tab_ = t; }
+  // A short message on the companion screen (control feedback).
+  void toast(const std::string& head, const std::string& body) { toasts_.push_back({head, body, 0xf8cf4a, 120, false}); }
   void setInGame(bool v) { inGame_ = v; }
   void setScreen(Screen s) { if (s != screen_) { down_ = false; } screen_ = s; }
   Screen screen() const { return screen_; }
@@ -126,7 +128,7 @@ class BottomUI {
   std::vector<std::string> pinIds_;
   std::vector<std::pair<int, int>> pinPos_;
   std::map<std::string, std::vector<std::vector<std::pair<int, int>>>> destCache_;   // routes per mission
-  struct Toast { std::string head, body; uint32_t colour; int timer; };
+  struct Toast { std::string head, body; uint32_t colour; int timer; bool mission = true; };
   std::vector<Toast> toasts_;
   std::set<std::string> visitFresh_;   // NEW tags kept while the player stays on Adventure
   void drawToast(Canvas& c, uint64_t frame);

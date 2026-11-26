@@ -258,7 +258,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         if (code == FACE_RIGHT) return Native.A;
         if (code == FACE_BOTTOM) return Native.B;
         if (code == FACE_TOP) return Native.X;
-        if (code == FACE_LEFT) return Native.L;
+        if (code == FACE_LEFT) return Native.Y;   // the engine routes it (bicycle, or talk in classic controls)
         switch (code) {
             case KeyEvent.KEYCODE_BUTTON_L1: return Native.L;
             case KeyEvent.KEYCODE_BUTTON_R1: return Native.R;

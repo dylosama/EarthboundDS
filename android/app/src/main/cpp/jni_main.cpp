@@ -39,6 +39,7 @@ void pinToCores(int first, int last);
 // Integer-upscale src into the window buffer (nearest), letting the compositor
 // do the final fit. Keeps pixels crisp without a GL dependency.
 std::atomic<int> gPresentOk[2], gPresentFail[2], gBufW[2], gBufH[2];
+std::atomic<int> gGameFrames{0};   // game frames run (fast-forward runs more than one per refresh)
 std::atomic<int> gPresentMaxUs{0}, gLatencyMaxUs{0}, gLateFrames{0};   // worst copy-to-screen time; worst vsync-to-shown time
 
 void present(int which, ANativeWindow* win, const uint32_t* src, int w, int h, int scale,
@@ -270,7 +271,26 @@ void loop() {
     }
     {
       std::lock_guard<std::mutex> g(gLock);
+      // Fast-forward (R1 held): extra game frames before the shown one, as many as fit in
+      // the refresh (up to 3 more); their sound is dropped so the music never piles up.
+      static double frameMs = 8.0;   // recent cost of one game frame
+      auto ms = [&](clock::time_point a) { return std::chrono::duration<double, std::milli>(clock::now() - a).count(); };
+      if (gEngine->fastForward()) {
+        static std::vector<int16_t> skip((kFramesPerTick + 16) * 2);
+        // room for this extra frame and the shown one before the next refresh
+        static double hiddenMs = 3.0;   // an unseen frame skips all drawing
+        for (int extra = 0; extra < 3 && ms(t0) + hiddenMs + frameMs < 14.0; extra++) {
+          auto h0 = clock::now();
+          gEngine->runFrame(false);
+          gGameFrames++;
+          gEngine->audio(skip.data(), kFramesPerTick);
+          hiddenMs = hiddenMs * 0.8 + ms(h0) * 0.2;
+        }
+      }
+      auto f0 = clock::now();
       gEngine->runFrame();
+      gGameFrames++;
+      frameMs = frameMs * 0.8 + ms(f0) * 0.2;
       gEngine->audio(samples.data(), n);
       std::lock_guard<std::mutex> f(gFrameLock);
       publish(0, gEngine->topPixels(), gEngine->topW(), gEngine->topH());
@@ -291,6 +311,7 @@ void loop() {
       { std::lock_guard<std::mutex> g(gLock); gEngine->takeTimes(te, tc, tu); }
       LOGI("worst parts: emulation %.2f ms, map capture %.2f ms, bottom screen %.2f ms, copy to screens %.2f ms | refresh to ready worst %.2f ms, late frames %d", te, tc, tu,
            gPresentMaxUs.exchange(0) / 1000.0, gLatencyMaxUs.exchange(0) / 1000.0, gLateFrames.exchange(0));
+      LOGI("game frames in the last stretch: %d", gGameFrames.exchange(0));
       LOGI("frame cpu avg %.2f ms, max %.2f ms, over 14 ms: %d of %d | presents top %d (fail %d, %dx%d) bottom %d (fail %d, %dx%d)", sumMs / statN, maxMs, statLate, statN,
            gPresentOk[0].exchange(0), gPresentFail[0].exchange(0), gBufW[0].load(), gBufH[0].load(),
            gPresentOk[1].exchange(0), gPresentFail[1].exchange(0), gBufW[1].load(), gBufH[1].load());
