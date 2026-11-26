@@ -88,6 +88,7 @@ nothing extra):
 
 ## Credits and licences
 
-Made with Claude, prompted by dylosama. Third-party code and its licences are listed
+Made with Claude, prompted by dylosama. The Earthbound DS code is released under the
+[MIT licence](LICENSE); it covers this project's code only, not the game. Third-party code and its licences are listed
 in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). EarthBound is a trademark of its
 owners; this project is not affiliated with or endorsed by them.
