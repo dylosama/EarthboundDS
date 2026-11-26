@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(ebthor_android C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../..)
+add_subdirectory(${ROOT} ebthor_core)
+add_library(ebthor SHARED jni_main.cpp)
+target_link_libraries(ebthor ebengine android aaudio log)

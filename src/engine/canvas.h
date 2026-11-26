@@ -1,0 +1,51 @@
+// Tiny software canvas used for the bottom-screen UI. Pixels are 0x00RRGGBB.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace ebt {
+
+struct Font {            // variable-width 16x16 1bpp font, loaded from the ROM at runtime
+  uint8_t width[96] = {};
+  uint8_t glyph[96][32] = {};
+  bool loaded = false;
+};
+
+struct Image {           // small RGBA-less sprite: 0 = transparent, else 0x01RRGGBB
+  int w = 0, h = 0;
+  std::vector<uint32_t> px;
+};
+
+class Canvas {
+ public:
+  Canvas(int w, int h) : w_(w), h_(h), px_(w * h) {}
+  int w() const { return w_; }
+  int h() const { return h_; }
+  const uint32_t* data() const { return px_.data(); }
+  void setFont(const Font* f) { font_ = f; }
+  void setClip(int x0, int y0, int x1, int y1) { cx0_ = x0; cy0_ = y0; cx1_ = x1; cy1_ = y1; }
+  void resetClip() { cx0_ = 0; cy0_ = 0; cx1_ = w_; cy1_ = h_; }
+
+  void clear(uint32_t c);
+  void fill(int x, int y, int w, int h, uint32_t c);
+  void frame(int x, int y, int w, int h, uint32_t c);            // 1px outline
+  void panel(int x, int y, int w, int h, uint32_t bg, uint32_t border); // rounded window
+  void bar(int x, int y, int w, int h, int val, int max, uint32_t fg, uint32_t bg);
+  int text(int x, int y, const std::string& s, uint32_t c, int scale = 1); // returns end x
+  int textWidth(const std::string& s, int scale = 1) const;
+  // word-wraps into maxW; returns number of lines drawn (draws nothing if !draw)
+  int textWrap(int x, int y, int maxW, const std::string& s, uint32_t c, bool draw = true, int lineH = 13);
+  void blit(const Image& im, int x, int y, int scale = 1, bool dim = false);
+
+ private:
+  void put(int x, int y, uint32_t c) {
+    if (x >= cx0_ && x < cx1_ && y >= cy0_ && y < cy1_) px_[y * w_ + x] = c;
+  }
+  int w_, h_;
+  int cx0_ = 0, cy0_ = 0, cx1_ = 1 << 30, cy1_ = 1 << 30;
+  std::vector<uint32_t> px_;
+  const Font* font_ = nullptr;
+};
+
+}  // namespace ebt

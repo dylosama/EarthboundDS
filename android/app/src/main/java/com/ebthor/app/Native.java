@@ -1,0 +1,23 @@
+package com.ebthor.app;
+
+import android.view.Surface;
+
+final class Native {
+    static { System.loadLibrary("ebthor"); }
+    // SNES pad bit order, matching ebt::Button.
+    static final int B = 0, Y = 1, SELECT = 2, START = 3, UP = 4, DOWN = 5, LEFT = 6, RIGHT = 7, A = 8, X = 9, L = 10, R = 11;
+    // Matches ebt::UiAction.
+    static final int UI_NEXT_TAB = 0, UI_PREV_TAB = 1, UI_SCROLL_UP = 2, UI_SCROLL_DOWN = 3, UI_PAGE_LEFT = 4, UI_PAGE_RIGHT = 5;
+
+    static native boolean start(String romPath, String saveDir);
+    static native void setSurface(int which, Surface surface);
+    static native void button(int button, boolean down);
+    static native void touch(int x, int y, int action);
+    static native void uiAction(int action);
+    static native void setPaused(boolean paused);
+    static native int topWidth();
+    static native int topHeight();
+    static native int bottomWidth();
+    static native int bottomHeight();
+    private Native() {}
+}

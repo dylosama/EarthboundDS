@@ -1,0 +1,60 @@
+#include "tracker.h"
+#include <fstream>
+#include <sstream>
+
+namespace ebt {
+
+void Tracker::update(const GameData& g) {
+  playFrames++;
+  if (playFrames % 30) return;  // scan twice a second
+  for (int s = 0; s < kMaxParty; s++) {
+    int id = g.partyMember(s);
+    if (id < 1 || id > 4) continue;
+    if (!membersJoined[id]) { membersJoined[id] = true; dirty = true; }
+    CharInfo c = g.character(id);
+    if (c.level > maxLevel && c.level <= 99) { maxLevel = c.level; dirty = true; }
+    for (uint8_t it : c.items)
+      if (g.itemIsReal(it) && !itemsHeld[it]) { itemsHeld[it] = true; dirty = true; }
+  }
+}
+
+int Tracker::itemsHeldCount(const GameData& g) const {
+  int n = 0;
+  for (int i = 1; i < kNumItems; i++) if (itemsHeld[i] && g.itemIsReal(i)) n++;
+  return n;
+}
+int Tracker::enemiesSeenCount(const GameData& g) const {
+  int n = 0;
+  for (int i = 1; i < kNumEnemies; i++) if (enemiesSeen[i] && g.enemyIsReal(i)) n++;
+  return n;
+}
+
+bool Tracker::save(const std::string& path) {
+  std::ofstream f(path);
+  if (!f) return false;
+  f << "ebthor 1\n" << "frames " << playFrames << "\nmaxlevel " << maxLevel << "\n";
+  f << "items " << itemsHeld.to_string() << "\nenemies " << enemiesSeen.to_string() << "\n";
+  f << "members " << membersJoined.to_string() << "\n";
+  for (auto& d : done) f << "done " << d << "\n";
+  dirty = false;
+  return true;
+}
+
+bool Tracker::load(const std::string& path) {
+  std::ifstream f(path);
+  if (!f) return false;
+  std::string k;
+  while (f >> k) {
+    std::string v;
+    f >> v;
+    if (k == "frames") playFrames = std::stoull(v);
+    else if (k == "maxlevel") maxLevel = std::stoi(v);
+    else if (k == "items" && v.size() == 256) itemsHeld = std::bitset<256>(v);
+    else if (k == "enemies" && v.size() == 256) enemiesSeen = std::bitset<256>(v);
+    else if (k == "members" && v.size() == 8) membersJoined = std::bitset<8>(v);
+    else if (k == "done") done.insert(v);
+  }
+  return true;
+}
+
+}  // namespace ebt

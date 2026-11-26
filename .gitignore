@@ -1,0 +1,7 @@
+rom/
+build/
+*.sfc
+*.smc
+*.srm
+*.state
+out/
