@@ -22,6 +22,10 @@ enum : uint32_t {
   // Sprite table writer: 8-bit A holds the high byte of a sprite piece's
   // 16-bit screen x; the game keeps the piece only for $00 or $FF (-256..255).
   kSpriteXHighCheck = 0xC08D47,
+  // NPC draw range: LDA $0B16,X / CMP #$0140 / BCC / CMP #$FFC0 / BCC hide. The game
+  // draws an entity only for screen x in -64..319; widen both ends by the margin.
+  kEntityRightImm = 0xC0DB4A,   // operand of CMP #$0140 (320)
+  kEntityLeftImm = 0xC0DB4F,    // operand of CMP #$FFC0 (-64)
   // Game-state markers (found with tools/trace on the device):
   kFileSelectOpen = 0xC1F050,      // file-select menu opens; never runs in the attract demo
   kAttractSeqLo = 0xC4DC40,        // attract-demo scene sequencer; each scene loads a demo
@@ -58,6 +62,9 @@ void Patches::setWidescreen(int extraTiles) {
   tiles_ = extraTiles < 0 ? 0 : extraTiles > 12 ? 12 : extraTiles;
   if (!snes_) return;
   poke(kRowCountImm, (uint8_t)(0x22 + 2 * tiles_));
+  int right = 320 + 8 * tiles_, left = (-64 - 8 * tiles_) & 0xffff;
+  poke(kEntityRightImm, right & 0xff); poke(kEntityRightImm + 1, right >> 8);
+  poke(kEntityLeftImm, left & 0xff); poke(kEntityLeftImm + 1, left >> 8);
   snes_->cpu->execHook = &Patches::onExec;   // always on: also tracks game state
 }
 
