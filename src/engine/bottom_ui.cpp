@@ -567,7 +567,10 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
     bool eq = false;
     for (uint8_t e : ci.equip) if (e == i + 1) eq = true;
     if (eq) c.text(cx, cy, "E", col::ok);
-    c.text(cx + 10, cy, g_.itemName(ci.items[i]), col::text);
+    c.blit(itemIcon(g_, ci.items[i]), cx + 9, cy - 2);
+    c.setClip(0, 0, cx + 144, c.h());   // long names stay inside their column
+    c.text(cx + 28, cy, g_.itemName(ci.items[i]), col::text);
+    c.resetClip();
     count++;
   }
   if (!count) c.text(124, y0 + 52, "(empty)", col::dim);
