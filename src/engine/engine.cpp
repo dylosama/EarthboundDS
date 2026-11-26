@@ -545,6 +545,7 @@ void Engine::chooseBottomScreen() {
     return;
   }
   kbPrev_ = false;
+  if (powerOff_) { ui_.setScreen(Screen::PowerOff); return; }
   if (ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
     // The bottom screen carries the command menu, so hide the game's copy up top while
     // it waits for a choice (text layer, window tiles 1-21 x 1-6).
@@ -717,6 +718,7 @@ void Engine::runFrame(bool shown) {
   if (!snes_) return;
   int req = ui_.takeStateRequest();   // between frames, never mid-frame
   if (req > 0) { saveState(statePath(req)); refreshStateSlots(); }
+  if (req == -BottomUI::kResetSlot) { flush(); snes_reset(snes_, false); patches_.setInGame(false); powerOff_ = false; startFlow_ = namingSeq_ = newGame_ = false; }
   if (req == -BottomUI::kResumeSlot) { if (loadState(saveDir_ + "/resume.st")) ui_.setResume(false); }
   else if (req < 0) loadState(statePath(-req));
   for (int b = 0; b < 12; b++)   // timed holds from the debug interface
@@ -756,6 +758,13 @@ void Engine::runFrame(bool shown) {
   // Every character the game prints feeds the guide's dialogue triggers.
   std::vector<uint8_t> printed = patches_.takeText();
   if (playing) for (uint8_t ch : printed) guide_.onTextChar(ch, tracker_);
+  // After saving, "End" makes the game ask for the power to be switched off, and it then
+  // waits forever. Offer the console's reset instead (the save is already written).
+  if (!printed.empty()) {
+    const std::string& t = guide_.recentText();
+    size_t at = t.rfind("poweroffinsteadofjustpressingreset");
+    if (at != std::string::npos && t.size() - at < 60) powerOff_ = true;
+  }
   if (playing) {
     tracker_.update(game_);
     if (frame_ % 30 == 0) {
@@ -800,8 +809,19 @@ void Engine::saveBattery() {
   if (n <= 0) return;
   buf.resize(n);
   if (buf == lastSram_) return;
-  std::ofstream(srmPath_, std::ios::binary).write((const char*)buf.data(), n);
-  lastSram_ = buf;
+  // Write a new file and swap it in, so a failed or interrupted write never damages
+  // the save; only a save that really reached storage counts as written (else retry).
+  std::string tmp = srmPath_ + ".new";
+  bool ok;
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    ok = f && f.write((const char*)buf.data(), n) && f.flush();
+  }
+  if (ok) {
+    std::remove(srmPath_.c_str());   // also clears a file this app may not overwrite
+    ok = std::rename(tmp.c_str(), srmPath_.c_str()) == 0;
+  }
+  if (ok) lastSram_ = buf;
 }
 
 // The app is going to the background or closing: if a game is under way, keep an
@@ -832,6 +852,7 @@ bool Engine::loadState(const std::string& path) {
     patches_.setInGame(game_.partyMember(0) != 0);
     // a snapshot starts mid-game: no naming flow, no opening in progress
     startFlow_ = namingSeq_ = newGame_ = kbSigValid_ = false;
+    powerOff_ = false;
     lastFileSelects_ = patches_.fileSelectCount();
   }
   return ok;

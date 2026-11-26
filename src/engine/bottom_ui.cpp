@@ -196,6 +196,7 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   if (screen_ == Screen::Keyboard) { drawKeyboard(c, frame); return; }
   if (screen_ == Screen::Battle) { drawBattle(c, frame); return; }
   if (screen_ == Screen::Menu) { drawMenuScreen(c, frame); return; }
+  if (screen_ == Screen::PowerOff) { drawPowerOff(c); return; }
   // checkerboard backdrop
   c.clear(col::bg);
   for (int y = 0; y < c.h(); y += 12)
@@ -487,6 +488,23 @@ void BottomUI::drawMenuScreen(Canvas& c, uint64_t frame) {
   }
   drawPad(c, padY);
 }
+// After "End" on the phone: the original wants the console switched off. Offer the reset.
+void BottomUI::drawPowerOff(Canvas& c) {
+  c.clear(0x0e0b1c);
+  for (int y = 0; y < c.h(); y += 12)
+    for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
+  std::string a = "Your game is saved.", b = "The original game waits here for the power switch.";
+  c.text((c.w() - c.textWidth(a, 2)) / 2, 70, a, kCursor, 2);
+  c.text((c.w() - c.textWidth(b)) / 2, 110, b, kWinText);
+  int w = 300, h = 70, x = (c.w() - w) / 2, y = 160;
+  c.panel(x, y, w, h, kWin, kCursor);
+  std::string t = "Back to the title screen";
+  c.text(x + (w - c.textWidth(t)) / 2, y + (h - 13) / 2, t, kCursor);
+  hit(x, y, w, h, HStateLoad, kResetSlot);
+  std::string q = "Or close the app: Continue on the title will be your save.";
+  c.text((c.w() - c.textWidth(q)) / 2, y + h + 20, q, col::dim);
+}
+
 void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   int members[4], n = 0;
   for (int s = 0; inGame_ && s < kMaxParty && n < 4; s++) {

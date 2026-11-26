@@ -36,6 +36,7 @@ enum class Screen {
   Keyboard,    // the game's name entry is open: touch keyboard (the top-screen one is hidden)
   Battle,      // a battle is on: enemies, party meters and touch commands
   Menu,        // a game menu is open on the field: its choices as touch buttons
+  PowerOff,    // after saving and choosing End: the game waits for the power switch
 };
 
 // A game menu waiting for a choice (any window with selectable items), read from RAM.
@@ -108,6 +109,7 @@ class BottomUI {
   void setStateSlots(int mask) { stateSlots_ = mask; }
   // A snapshot from when the app was last closed mid-game (offered on the title screen).
   static const int kResumeSlot = 99;
+  static const int kResetSlot = 98;     // soft reset back to the title screen
   void setResume(bool available) { resume_ = available; }
   int takeStateRequest() { int r = stateReq_; stateReq_ = 0; return r; }
   // Keyboard cells the player tapped, as game cursor positions (x, y); the engine
@@ -147,6 +149,7 @@ class BottomUI {
   EquipRequest equipReq_;
   void drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memberId, int y0);
   void drawMenuScreen(Canvas& c, uint64_t frame);
+  void drawPowerOff(Canvas& c);
   void drawMenuItems(Canvas& c, int x0, int y0, int w, int h, uint64_t frame);
   void drawPad(Canvas& c, int y);
   void drawItemCard(Canvas& c, int x, int y, int w, int h, int itemId);

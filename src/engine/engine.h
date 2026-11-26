@@ -128,6 +128,7 @@ class Engine {
   bool fieldIdle() const;      // open field, nothing but the world on screen
   void updateRunning();        // hold-B running (modern controls)
   int pressedAs_[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};   // what each held button was sent as
+  bool powerOff_ = false;      // the game is waiting for the power to be switched off
   bool running_ = false, runSet_ = false, autoRun_ = false, fastForward_ = false;
   void startBicycle();         // Y: get on / off the bicycle through the game's Goods menu
   std::string setPath_;
