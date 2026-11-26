@@ -100,7 +100,22 @@ int main(int argc, char** argv) {
     }
     else if (cmd == "times") { double e, cp, u; eng.takeTimes(e, cp, u); printf("worst: emu %.2f capture %.2f ui %.2f ms\n", e, cp, u); }
     else if (cmd == "smooth") { const Ppu* p = snes->ppu; int fixedN = 0; for (int i = 0; i < eng.topW() * 224; i++) fixedN += eng.topFixed()[i]; printf("smooth h%d v%d sx%d sy%d fixed%d\n", p->snapH, p->snapV, eng.topShiftX4(), eng.topShiftY4(), fixedN); }
-    else if (cmd == "heardtext") printf("text: %s\n", eng.guide().recentText().c_str());
+    else if (cmd == "romw") {   // romw fileoffset b0 b1 ...: patch the ROM copy (tests only)
+      unsigned a, v; is >> std::hex >> a; while (is >> v) snes->cart->rom[(a++) % snes->cart->romSize] = (uint8_t)v; }
+    else if (cmd == "npcs") {   // NPCs placed in the 3x3 areas around the player, with text pointers
+      const uint8_t* rom = snes->cart->rom; const uint8_t* ram = snes->ram;
+      int px = ram[0x9877] | ram[0x9878] << 8, py = ram[0x987B] | ram[0x987C] << 8;
+      for (int ay = py / 256 - 1; ay <= py / 256 + 1; ay++) for (int ax = px / 256 - 1; ax <= px / 256 + 1; ax++) {
+        if (ax < 0 || ay < 0 || ax >= 32 || ay >= 40) continue;
+        int p = 0x0F61E7 + 2 * (ay * 32 + ax); int lst = 0x0F0000 | rom[p] | rom[p + 1] << 8;
+        int n = rom[lst] | rom[lst + 1] << 8;
+        for (int i = 0; i < n && i < 64; i++) {
+          const uint8_t* e = rom + lst + 2 + i * 4; int id = e[0] | e[1] << 8;
+          int cfg = 0x0F8985 + id * 17; uint32_t tp = rom[cfg + 9] | rom[cfg + 10] << 8 | rom[cfg + 11] << 16;
+          printf("npc %4d at %5d,%5d (dist %d,%d) cfg %06x text %06x\n", id, ax * 256 + e[3], ay * 256 + e[2], ax * 256 + e[3] - px, ay * 256 + e[2] - py, cfg, tp);
+        }
+      }
+    }    else if (cmd == "heardtext") printf("text: %s\n", eng.guide().recentText().c_str());
     else if (cmd == "say") {   // feed text to the guide as if the game printed it
       std::string rest; std::getline(is, rest);
       for (unsigned char ch : rest) if (ch >= 0x20 && ch < 0x80) eng.guide().onTextChar((uint8_t)(ch + 0x30), eng.tracker());

@@ -19,6 +19,7 @@
 #include <unistd.h>
 #include <vector>
 #include "engine.h"
+#include "gl_present.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "ebthor", __VA_ARGS__)
 
@@ -69,7 +70,7 @@ void present(int which, ANativeWindow* win, const uint32_t* src, int w, int h, i
   thread_local std::vector<uint32_t> line;
   if ((int)line.size() < cw) line.resize(cw);
   auto rgbx = [](uint32_t p) { return 0xff000000u | ((p & 0xff) << 16) | (p & 0xff00) | ((p >> 16) & 0xff); };
-  if (fixed && (shiftX || shiftY)) {
+  if (fixed && (shiftX || shiftY) && shiftX <= scale && shiftY <= scale) {
     // Sub-pixel scrolling: scrolling layers are sampled `shift` screen pixels further
     // on; text windows and the party's sprites (fixed) stay put. Where the shifted
     // sample lands on a fixed pixel, the scenery under it is hidden, so the unshifted
@@ -81,10 +82,15 @@ void present(int which, ANativeWindow* win, const uint32_t* src, int w, int h, i
       if (fr != lastF || sr != lastS) {
         const uint32_t* fp = src + fr * w; const uint8_t* ff = fixed + fr * w;
         const uint32_t* sp = src + sr * w; const uint8_t* sf = fixed + sr * w;
-        for (int ox = 0; ox < cw; ox++) {
-          int fc = ox / scale, sc = (ox + shiftX) / scale;
-          if (sc >= w) sc = w - 1;
-          line[ox] = rgbx(ff[fc] || sf[sc] ? fp[fc] : sp[sc]);
+        // Each game column covers `scale` screen pixels: the first scale-shiftX of them
+        // sample shifted column fc, the rest column fc+1 (shiftX < scale).
+        int split = scale - shiftX;
+        for (int fc = 0, ox = 0; ox < cw; fc++) {
+          int s0 = fc < w ? fc : w - 1, s1 = fc + 1 < w ? fc + 1 : w - 1;
+          uint32_t keep = fp[s0];
+          uint32_t a = rgbx(ff[s0] || sf[s0] ? keep : sp[s0]);
+          uint32_t b = rgbx(ff[s0] || sf[s1] ? keep : sp[s1]);
+          for (int k = 0; k < scale && ox < cw; k++, ox++) line[ox] = k < split ? a : b;
         }
         lastF = fr; lastS = sr;
       }
@@ -148,12 +154,16 @@ void renderLoop() {
     }
     std::lock_guard<std::mutex> g(gWinLock);
     auto p0 = std::chrono::steady_clock::now();
-    present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy);
+    // GPU scaling when available (far cheaper), the CPU copy otherwise.
+    static GlPresenter gl;
+    if (gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy)) { if (gWin[0]) gPresentOk[0]++; }
+    else present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy);
     // The bottom screen often does not change between frames: skip identical ones.
     static std::vector<uint32_t> lastBottom;
     static ANativeWindow* lastBottomWin = nullptr;
     if (gWin[1] != lastBottomWin || local[1].px != lastBottom) {
-      present(1, gWin[1], local[1].px.data(), local[1].w, local[1].h, 3);
+      if (gl.present(1, gWin[1], local[1].px.data(), local[1].w, local[1].h, 3, nullptr, 0, 0)) { if (gWin[1]) gPresentOk[1]++; }
+      else present(1, gWin[1], local[1].px.data(), local[1].w, local[1].h, 3);
       lastBottom = local[1].px;
       lastBottomWin = gWin[1];
     }
@@ -202,7 +212,7 @@ void pinToCores(int first, int last) {
 
 void loop() {
   raisePriority();
-  pinToCores(3, 7);
+  pinToCores(3, 6);
   using clock = std::chrono::steady_clock;
   const int64_t kFrameNs = 1000000000LL / 60;
   std::vector<int16_t> samples((kFramesPerTick + 16) * 2);

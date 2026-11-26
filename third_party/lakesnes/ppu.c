@@ -69,6 +69,7 @@ static void ppu_handleOPT(Ppu* ppu, int layer, int* lx, int* ly);
 static void ppu_calculateMode7Starts(Ppu* ppu, int y);
 static int ppu_getPixelForMode7(Ppu* ppu, int x, int layer, bool priority);
 static bool ppu_getWindowState(Ppu* ppu, int layer, int x);
+static void ppu_prepareLine(Ppu* ppu, int y);
 static void ppu_evaluateSprites(Ppu* ppu, int line);
 static uint16_t ppu_getVramRemap(Ppu* ppu);
 
@@ -77,6 +78,13 @@ Ppu* ppu_init(Snes* snes) {
   ppu->snes = snes;
   ppu->wideExtra = 0;
   ppu->snapSrc = NULL;
+  ppu->lineFast = false;
+  ppu->noStdOutput = false;
+  ppu->briLutFor = -1;
+  ppu->bgCacheGen = 1;
+  memset(ppu->bgCache, 0, sizeof(ppu->bgCache));
+  ppu->camAdrX = ppu->camAdrY = 0;
+  ppu->scrollFixX = ppu->scrollFixY = 0;
   ppu->snapLen[0] = ppu->snapLen[1] = 0;
   ppu->bg3Mask = false;
   ppu->bg3MaskX0 = ppu->bg3MaskX1 = ppu->bg3MaskY0 = ppu->bg3MaskY1 = 0;
@@ -250,6 +258,18 @@ bool ppu_checkOverscan(Ppu* ppu) {
 
 void ppu_handleVblank(Ppu* ppu) {
   // called either right after ppu_checkOverscan at (0,225), or at (0,240)
+  // The game's logic for the next frame has finished by now and the NMI that follows
+  // writes the scroll computed from it, so RAM read here matches the next frame drawn.
+  if(ppu->snapSrc) {
+    for(int i = 0; i < 2; i++) {
+      int n = ppu->snapLen[i] > 512 ? 512 : ppu->snapLen[i];
+      memcpy(ppu->snapNext[i], ppu->snapSrc + ppu->snapAdr[i], n);
+    }
+    if(ppu->camAdrX) {
+      ppu->camNextX = ppu->snapSrc[ppu->camAdrX] | ppu->snapSrc[ppu->camAdrX + 1] << 8;
+      ppu->camNextY = ppu->snapSrc[ppu->camAdrY] | ppu->snapSrc[ppu->camAdrY + 1] << 8;
+    }
+  }
   if(!ppu->forcedBlank) {
     ppu->oamAdr = ppu->oamAdrWritten;
     ppu->oamInHigh = ppu->oamInHighWritten;
@@ -270,20 +290,33 @@ void ppu_runLine(Ppu* ppu, int line) {
   // called for lines 1-224/239
   // evaluate sprites
   memset(ppu->wideObjPixel, 0, sizeof(ppu->wideObjPixel));
+  ppu->bgCacheGen++;
   if(line == 1) {
     for(int i = 0; i < 128; i++) ppu->sprCx[i] = -1000;
-    ppu->snapH = ppu->bgLayer[0].hScroll;
-    ppu->snapV = ppu->bgLayer[0].vScroll;
-    if(ppu->snapSrc) {
-      for(int i = 0; i < 2; i++) {
-        int n = ppu->snapLen[i] > 512 ? 512 : ppu->snapLen[i];
-        memcpy(ppu->snapBuf[i], ppu->snapSrc + ppu->snapAdr[i], n);
-      }
+
+    memcpy(ppu->snapBuf, ppu->snapNext, sizeof(ppu->snapBuf));
+    // Scroll hitch fix: the game holds BG1/BG2 scroll back a frame while it uploads a
+    // new tile column (walking right or down), though its camera has moved on. Draw
+    // the field layers at the camera instead; the held-back gap is a few pixels and the
+    // tilemap is already filled further out than the screen shows.
+    ppu->scrollFixX = ppu->scrollFixY = 0;
+    if(ppu->camAdrX && ppu->mode == 1 && ppu->bgLayer[0].tilemapWider) {
+      int dx = ((ppu->camNextX - ppu->bgLayer[0].hScroll) & 0x3ff); if(dx >= 512) dx -= 1024;
+      int dy = ((ppu->camNextY - ppu->bgLayer[0].vScroll) & 0x3ff); if(dy >= 512) dy -= 1024;
+      if(dx >= -4 && dx <= 4) ppu->scrollFixX = dx;
+      if(dy >= -4 && dy <= 4) ppu->scrollFixY = dy;
     }
+    ppu->snapH = (ppu->bgLayer[0].hScroll + ppu->scrollFixX) & 0x3ff;
+    ppu->snapV = (ppu->bgLayer[0].vScroll + ppu->scrollFixY) & 0x3ff;
   }
   if(!ppu->forcedBlank) ppu_evaluateSprites(ppu, line - 1);
   // actual line
   if(ppu->mode == 7) ppu_calculateMode7Starts(ppu, line);
+  if(!ppu->forcedBlank) ppu_prepareLine(ppu, line);
+  if(ppu->briLutFor != ppu->brightness) {   // 5-bit colour -> 8-bit at the current brightness
+    for(int v = 0; v < 32; v++) ppu->briLut[v] = ((v << 3) | (v >> 2)) * ppu->brightness / 15;
+    ppu->briLutFor = ppu->brightness;
+  }
   int extra = ppu->wideExtra;
   for(int x = -extra; x < 256 + extra; x++) {
     ppu_handlePixel(ppu, x, line);
@@ -304,7 +337,7 @@ static void ppu_handlePixel(Ppu* ppu, int x, int y) {
     // widescreen margins with nothing drawn in them stay black: the original game never
     // shows its backdrop colour there, and on fixed screens it is often a bright one
     if((x < 0 || x > 255) && mainLayer == 5) { r = g = b = 0; }
-    bool colorWindowState = ppu_getWindowState(ppu, 5, x);
+    bool colorWindowState = ppu->winAny[5] && ppu->winLine[5][x + PPU_WIDE_MAX];
     if(
       ppu->clipMode == 3 ||
       (ppu->clipMode == 2 && colorWindowState) ||
@@ -355,12 +388,10 @@ static void ppu_handlePixel(Ppu* ppu, int x, int y) {
     int main = ppu->forcedBlank ? 5 : ppu->lastMainLayer;
     ppu->wideSource[(y - 1) * PPU_WIDE_W + x + PPU_WIDE_MAX] =
       main == 2 ? 1 : (main == 4 || main == 6) ? (0x80 | ppu->wideObjIndex[x + PPU_WIDE_MAX]) : 0;
-    ppu->widePixels[(y - 1) * PPU_WIDE_W + x + PPU_WIDE_MAX] =
-      ((((r << 3) | (r >> 2)) * ppu->brightness / 15) << 16) |
-      ((((g << 3) | (g >> 2)) * ppu->brightness / 15) << 8) |
-      (((b << 3) | (b >> 2)) * ppu->brightness / 15);
+    const uint8_t* lut = ppu->briLut;
+    ppu->widePixels[(y - 1) * PPU_WIDE_W + x + PPU_WIDE_MAX] = lut[r] << 16 | lut[g] << 8 | lut[b];
   }
-  if(x < 0 || x > 255) return;
+  if(x < 0 || x > 255 || ppu->noStdOutput) return;
   int row = (y - 1) + (ppu->evenFrame ? 0 : 239);
   ppu->pixelBuffer[row * 2048 + x * 8 + 0 + ppu->pixelOutputFormat] = ((b2 << 3) | (b2 >> 2)) * ppu->brightness / 15;
   ppu->pixelBuffer[row * 2048 + x * 8 + 1 + ppu->pixelOutputFormat] = ((g2 << 3) | (g2 >> 2)) * ppu->brightness / 15;
@@ -370,7 +401,46 @@ static void ppu_handlePixel(Ppu* ppu, int x, int y) {
   ppu->pixelBuffer[row * 2048 + x * 8 + 6 + ppu->pixelOutputFormat] = ((r << 3) | (r >> 2)) * ppu->brightness / 15;
 }
 
+// Same result as ppu_getPixel for lines ppu_prepareLine fully covered (lineFast): every
+// enabled BG layer comes from its line buffer, so each layer test is a couple of lookups.
+static int ppu_getPixelFast(Ppu* ppu, int x, bool sub, int* r, int* g, int* b) {
+  int actMode = ppu->mode == 1 && ppu->bg3priority ? 8 : ppu->mode;
+  int xi = x + PPU_WIDE_MAX;
+  int layer = 5, pixel = 0;
+  int n = layerCountPerMode[actMode];
+  for(int i = 0; i < n; i++) {
+    int curLayer = layersPerMode[actMode][i];
+    Layer* ly = &ppu->layer[curLayer];
+    if(!(sub ? ly->subScreenEnabled : ly->mainScreenEnabled)) continue;
+    if((sub ? ly->subScreenWindowed : ly->mainScreenWindowed) && ppu->winAny[curLayer] && ppu->winLine[curLayer][xi]) continue;
+    int curPriority = prioritysPerMode[actMode][i];
+    int v;
+    if(curLayer < 4) {
+      v = ppu->bgLine[curLayer][xi];
+      if((v >> 15) != curPriority) continue;
+      v &= 0x7fff;
+    } else {
+      if(ppu->wideObjPriority[xi] != curPriority) continue;
+      v = ppu->wideObjPixel[xi];
+    }
+    if(v > 0) { pixel = v; layer = curLayer; break; }
+  }
+  if(ppu->directColor && layer < 4 && bitDepthsPerMode[actMode][layer] == 8) {
+    *r = ((pixel & 0x7) << 2) | ((pixel & 0x100) >> 7);
+    *g = ((pixel & 0x38) >> 1) | ((pixel & 0x200) >> 8);
+    *b = ((pixel & 0xc0) >> 3) | ((pixel & 0x400) >> 8);
+  } else {
+    uint16_t color = ppu->cgram[pixel & 0xff];
+    *r = color & 0x1f;
+    *g = (color >> 5) & 0x1f;
+    *b = (color >> 10) & 0x1f;
+  }
+  if(layer == 4 && pixel < 0xc0) layer = 6;
+  return layer;
+}
+
 static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b) {
+  if(ppu->lineFast) return ppu_getPixelFast(ppu, x, sub, r, g, b);
   // figure out which color is on this location on main- or subscreen, sets it in r, g, b
   // returns which layer it is: 0-3 for bg layer, 4 or 6 for sprites (depending on palette), 5 for backdrop
   int actMode = ppu->mode == 1 && ppu->bg3priority ? 8 : ppu->mode;
@@ -383,11 +453,11 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
     bool layerActive = false;
     if(!sub) {
       layerActive = ppu->layer[curLayer].mainScreenEnabled && (
-        !ppu->layer[curLayer].mainScreenWindowed || !ppu_getWindowState(ppu, curLayer, x)
+        !ppu->layer[curLayer].mainScreenWindowed || !(ppu->winAny[curLayer] && ppu->winLine[curLayer][x + PPU_WIDE_MAX])
       );
     } else {
       layerActive = ppu->layer[curLayer].subScreenEnabled && (
-        !ppu->layer[curLayer].subScreenWindowed || !ppu_getWindowState(ppu, curLayer, x)
+        !ppu->layer[curLayer].subScreenWindowed || !(ppu->winAny[curLayer] && ppu->winLine[curLayer][x + PPU_WIDE_MAX])
       );
     }
     // widescreen: only the field map uses a 64-tile-wide tilemap that the runtime patches fill.
@@ -396,7 +466,10 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
     if(layerActive && curLayer < 4 && (x < 0 || x > 255) && !ppu->bgLayer[curLayer].tilemapWider && ppu->mode != 7) layerActive = false;
     if(layerActive && curLayer == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
        y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) layerActive = false;
-    if(layerActive) {
+    if(layerActive && curLayer < 4 && ppu->bgLineOk[curLayer]) {
+      int v = ppu->bgLine[curLayer][x + PPU_WIDE_MAX];
+      pixel = (v >> 15) == curPriority ? (v & 0x7fff) : 0;
+    } else if(layerActive) {
       if(curLayer < 4) {
         // bg layer
         int lx = x;
@@ -408,7 +481,7 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
         if(ppu->mode == 7) {
           pixel = ppu_getPixelForMode7(ppu, lx, curLayer, curPriority);
         } else {
-          lx += ppu->bgLayer[curLayer].hScroll;
+          lx += ppu->bgLayer[curLayer].hScroll + (curLayer < 2 ? ppu->scrollFixX : 0);
           if(ppu->mode == 5 || ppu->mode == 6) {
             lx *= 2;
             lx += (sub || ppu->bgLayer[curLayer].mosaicEnabled) ? 0 : 1;
@@ -417,7 +490,7 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
               ly += (ppu->evenFrame || ppu->bgLayer[curLayer].mosaicEnabled) ? 0 : 1;
             }
           }
-          ly += ppu->bgLayer[curLayer].vScroll;
+          ly += ppu->bgLayer[curLayer].vScroll + (curLayer < 2 ? ppu->scrollFixY : 0);
           if(ppu->mode == 2 || ppu->mode == 4 || ppu->mode == 6) {
             ppu_handleOPT(ppu, curLayer, &lx, &ly);
           }
@@ -495,7 +568,100 @@ static uint16_t ppu_getOffsetValue(Ppu* ppu, int col, int row) {
   return ppu->vram[tilemapAdr & 0x7fff];
 }
 
+static int ppu_getPixelForBgLayerUncached(Ppu* ppu, int x, int y, int layer, bool priority);
+
+// Speed-up (eb-thor): the original decoded the tile for every pixel and every priority
+// pass. Neighbouring pixels share a tile row, so decode its 8 pixels once and serve the
+// rest from a small per-layer cache, cleared every line (VRAM and registers only change
+// between lines in practice; any VRAM write clears it too).
 static int ppu_getPixelForBgLayer(Ppu* ppu, int x, int y, int layer, bool priority) {
+  struct BgCache* bc = &ppu->bgCache[layer];
+  int kx = x >> 3;
+  if(bc->gen != ppu->bgCacheGen || bc->kx != kx || bc->ky != y) {
+    bc->gen = ppu->bgCacheGen; bc->kx = kx; bc->ky = y;
+    // Same address logic as the per-pixel version, done once for the 8-pixel span
+    // (an 8-aligned span never crosses a tile, also with 16-wide tiles).
+    int x0 = x & ~7;
+    bool wideTiles = ppu->bgLayer[layer].bigTiles || ppu->mode == 5 || ppu->mode == 6;
+    int tileBitsX = wideTiles ? 4 : 3;
+    int tileHighBitX = wideTiles ? 0x200 : 0x100;
+    int tileBitsY = ppu->bgLayer[layer].bigTiles ? 4 : 3;
+    int tileHighBitY = ppu->bgLayer[layer].bigTiles ? 0x200 : 0x100;
+    uint16_t tilemapAdr = ppu->bgLayer[layer].tilemapAdr + (((y >> tileBitsY) & 0x1f) << 5 | ((x0 >> tileBitsX) & 0x1f));
+    if((x0 & tileHighBitX) && ppu->bgLayer[layer].tilemapWider) tilemapAdr += 0x400;
+    if((y & tileHighBitY) && ppu->bgLayer[layer].tilemapHigher) tilemapAdr += ppu->bgLayer[layer].tilemapWider ? 0x800 : 0x400;
+    uint16_t tile = ppu->vram[tilemapAdr & 0x7fff];
+    bc->prio = (tile & 0x2000) ? 1 : 0;
+    int paletteNum = (tile & 0x1c00) >> 10;
+    int row = (tile & 0x8000) ? 7 - (y & 0x7) : (y & 0x7);
+    bool hflip = tile & 0x4000;
+    int tileNum = tile & 0x3ff;
+    if(wideTiles && (((bool) (x0 & 8)) ^ hflip)) tileNum += 1;
+    if(ppu->bgLayer[layer].bigTiles && (((bool) (y & 8)) ^ ((bool) (tile & 0x8000)))) tileNum += 0x10;
+    int bitDepth = bitDepthsPerMode[ppu->mode][layer];
+    if(ppu->mode == 0) paletteNum += 8 * layer;
+    int base = ppu->bgLayer[layer].tileAdr + ((tileNum & 0x3ff) * 4 * bitDepth) + row;
+    uint16_t p1 = ppu->vram[base & 0x7fff];
+    uint16_t p2 = bitDepth > 2 ? ppu->vram[(base + 8) & 0x7fff] : 0;
+    uint16_t p3 = bitDepth > 4 ? ppu->vram[(base + 16) & 0x7fff] : 0;
+    uint16_t p4 = bitDepth > 4 ? ppu->vram[(base + 24) & 0x7fff] : 0;
+    int paletteSize = bitDepth > 4 ? 256 : bitDepth > 2 ? 16 : 4;
+    for(int i = 0; i < 8; i++) {
+      int col = hflip ? i : 7 - i;
+      int pixel = ((p1 >> col) & 1) | (((p1 >> (8 + col)) & 1) << 1)
+                | (((p2 >> col) & 1) << 2) | (((p2 >> (8 + col)) & 1) << 3)
+                | (((p3 >> col) & 1) << 4) | (((p3 >> (8 + col)) & 1) << 5)
+                | (((p4 >> col) & 1) << 6) | (((p4 >> (8 + col)) & 1) << 7);
+      bc->pix[i] = pixel == 0 ? 0 : paletteSize * paletteNum + pixel;
+    }
+  }
+  if(bc->prio != (priority ? 1 : 0)) return 0;
+  return bc->pix[x & 7];
+}
+
+// Pixel of a BG layer at VRAM-space (x, y) with its tile priority in bit 15.
+static inline int ppu_bgFetch(Ppu* ppu, int x, int y, int layer) {
+  struct BgCache* bc = &ppu->bgCache[layer];
+  if(bc->gen != ppu->bgCacheGen || bc->kx != (x >> 3) || bc->ky != y) ppu_getPixelForBgLayer(ppu, x, y, layer, false);
+  return bc->pix[x & 7] | (bc->prio << 15);
+}
+
+// Per-line precomputation (eb-thor speed-up): each layer's pixels and every window mask
+// for the whole line, so the per-pixel compositing loop only does lookups.
+static void ppu_prepareLine(Ppu* ppu, int y) {
+  int extra = ppu->wideExtra;
+  for(int l = 0; l < 6; l++) {
+    WindowLayer* wl = &ppu->windowLayer[l];
+    ppu->winAny[l] = wl->window1enabled || wl->window2enabled;
+    if(!ppu->winAny[l]) continue;
+    for(int x = -extra; x < 256 + extra; x++) ppu->winLine[l][x + PPU_WIDE_MAX] = ppu_getWindowState(ppu, l, x);
+  }
+  int m = ppu->mode;
+  bool simpleMode = m == 0 || m == 1 || m == 3;
+  int layers = m == 0 ? 4 : m == 1 ? 3 : 2;
+  ppu->lineFast = simpleMode;
+  for(int l = 0; l < 4; l++) {
+    BgLayer* bl = &ppu->bgLayer[l];
+    ppu->bgLineOk[l] = simpleMode && l < layers && !(bl->mosaicEnabled && ppu->mosaicSize > 1) &&
+      (ppu->layer[l].mainScreenEnabled || ppu->layer[l].subScreenEnabled);
+    if(!ppu->bgLineOk[l]) {
+      // a layer this mode draws that is enabled but not buffered (mosaic) needs the slow path
+      if(l < layers && (ppu->layer[l].mainScreenEnabled || ppu->layer[l].subScreenEnabled)) ppu->lineFast = false;
+      continue;
+    }
+    int hs = bl->hScroll + (l < 2 ? ppu->scrollFixX : 0);
+    int ly = (y + bl->vScroll + (l < 2 ? ppu->scrollFixY : 0)) & 0x3ff;
+    uint16_t* out = ppu->bgLine[l] + PPU_WIDE_MAX;
+    for(int x = -extra; x < 256 + extra; x++) {
+      if((x < 0 || x > 255) && !bl->tilemapWider) { out[x] = 0; continue; }
+      if(l == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
+         y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) { out[x] = 0; continue; }
+      out[x] = (uint16_t)ppu_bgFetch(ppu, (x + hs) & 0x3ff, ly, l);
+    }
+  }
+}
+
+static int ppu_getPixelForBgLayerUncached(Ppu* ppu, int x, int y, int layer, bool priority) {
   // figure out address of tilemap word and read it
   bool wideTiles = ppu->bgLayer[layer].bigTiles || ppu->mode == 5 || ppu->mode == 6;
   int tileBitsX = wideTiles ? 4 : 3;
@@ -507,7 +673,7 @@ static int ppu_getPixelForBgLayer(Ppu* ppu, int x, int y, int layer, bool priori
   if((y & tileHighBitY) && ppu->bgLayer[layer].tilemapHigher) tilemapAdr += ppu->bgLayer[layer].tilemapWider ? 0x800 : 0x400;
   uint16_t tile = ppu->vram[tilemapAdr & 0x7fff];
   // check priority, get palette
-  if(((bool) (tile & 0x2000)) != priority) return 0; // wrong priority
+  if(((bool) (tile & 0x2000)) != priority) return -1; // wrong priority (caller tries the other)
   int paletteNum = (tile & 0x1c00) >> 10;
   // figure out position within tile
   int row = (tile & 0x8000) ? 7 - (y & 0x7) : (y & 0x7);
@@ -984,12 +1150,14 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
       // TODO: vram access during rendering (also cgram and oam)
       uint16_t vramAdr = ppu_getVramRemap(ppu);
       ppu->vram[vramAdr & 0x7fff] = (ppu->vram[vramAdr & 0x7fff] & 0xff00) | val;
+      ppu->bgCacheGen++;
       if(!ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
       break;
     }
     case 0x19: {
       uint16_t vramAdr = ppu_getVramRemap(ppu);
       ppu->vram[vramAdr & 0x7fff] = (ppu->vram[vramAdr & 0x7fff] & 0x00ff) | (val << 8);
+      ppu->bgCacheGen++;
       if(ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
       break;
     }

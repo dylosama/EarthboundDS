@@ -34,6 +34,8 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   snes_->ppu->snapSrc = snes_->ram;
   snes_->ppu->snapAdr[0] = 0x9870; snes_->ppu->snapLen[0] = 16;
   snes_->ppu->snapAdr[1] = 0x0A60; snes_->ppu->snapLen[1] = 0x200;
+  snes_->ppu->noStdOutput = true;
+  snes_->ppu->camAdrX = 0x0031; snes_->ppu->camAdrY = 0x0033;   // the field camera
   patches_.attach(snes_);
   patches_.setWidescreen((wideExtra_ + 7) / 8);
   if (!game_.attach(rom_.data(), rom_.size(), snes_->ram)) return false;

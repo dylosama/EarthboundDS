@@ -1,0 +1,33 @@
+// GPU presenter: uploads each frame at its own size and lets the GPU scale it up
+// (nearest neighbour, whole-number factor), instead of the CPU writing every enlarged
+// pixel. Same picture as the CPU path, including sub-pixel scrolling, at a fraction of
+// the CPU time and memory traffic. All calls must come from one thread.
+#pragma once
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#include <android/native_window.h>
+#include <cstdint>
+
+class GlPresenter {
+ public:
+  // false: GL is unavailable for this window, use the CPU path for it instead.
+  bool present(int which, ANativeWindow* win, const uint32_t* px, int w, int h, int scale,
+               const uint8_t* fixed, int shiftX, int shiftY);
+  void shutdown();
+
+ private:
+  bool init();
+  bool program();
+  void dropSurface(int which);
+  bool failed_ = false;
+  EGLDisplay dpy_ = EGL_NO_DISPLAY;
+  EGLConfig cfg_ = nullptr;
+  EGLContext ctx_ = EGL_NO_CONTEXT;
+  EGLint visual_ = 0;
+  EGLSurface surf_[2] = {EGL_NO_SURFACE, EGL_NO_SURFACE};
+  ANativeWindow* surfWin_[2] = {nullptr, nullptr};
+  ANativeWindow* badWin_[2] = {nullptr, nullptr};   // windows GL could not take
+  GLuint prog_ = 0, tex_[2] = {0, 0}, mask_[2] = {0, 0};
+  int texW_[2] = {0, 0}, texH_[2] = {0, 0}, maskW_[2] = {0, 0}, maskH_[2] = {0, 0};
+  GLint uScale_ = -1, uShift_ = -1, uSize_ = -1, uUseMask_ = -1, uImg_ = -1, uMask_ = -1;
+};

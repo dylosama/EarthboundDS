@@ -147,15 +147,33 @@ struct Ppu {
   uint8_t wideSource[PPU_WIDE_W * 239];
   uint8_t wideObjIndex[PPU_WIDE_W];
   int lastMainLayer;
+  // decoded 8-pixel tile row per BG layer (see ppu_getPixelForBgLayer)
+  struct BgCache { uint32_t gen; int kx, ky, prio; uint16_t pix[8]; } bgCache[4];
+  uint32_t bgCacheGen;
+  // per-line buffers (see ppu_prepareLine)
+  uint16_t bgLine[4][PPU_WIDE_W];
+  bool bgLineOk[4];
+  uint8_t winLine[6][PPU_WIDE_W];
+  bool winAny[6];
+  bool lineFast;
+  uint8_t briLut[32];
+  int briLutFor;
+  bool noStdOutput;   // skip pixelBuffer (only widePixels is used by the eb-thor engine)
   // Screen centre of every sprite drawn this frame (sprCx = -1000 if not drawn).
   int16_t sprCx[128], sprCy[128];
-  // RAM snapshot taken when line 1 starts, with the BG1 scroll used to draw it,
+  // RAM snapshot for the frame being drawn, with the BG1 scroll used to draw it,
   // so frontend code sees game state that matches the drawn frame.
   const uint8_t* snapSrc;
   uint32_t snapAdr[2];
   uint16_t snapLen[2];
   uint8_t snapBuf[2][512];
-  uint16_t snapH, snapV;
+  uint8_t snapNext[2][512];   // taken at vblank, becomes snapBuf when the next frame starts
+  uint16_t snapH, snapV;      // BG1 scroll the frame was drawn with (after scrollFix)
+  // Game camera position in RAM (0 = unused), sampled at vblank, and the correction
+  // applied to BG1/BG2 scroll for the frame being drawn.
+  uint32_t camAdrX, camAdrY;
+  int camNextX, camNextY;
+  int scrollFixX, scrollFixY;
 };
 
 enum { ppu_pixelOutputFormatXBGR = 0, ppu_pixelOutputFormatBGRX = 1 };
