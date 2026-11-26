@@ -191,7 +191,7 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   for (int y = 0; y < c.h(); y += 12)
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, col::bg2);
 
-  static const char* names[TabCount] = {"Party", "Goods", "Map", "Adventure", "Stats"};
+  static const char* names[TabCount] = {"Party", "Goods", "Map", "Adventure", "Stats", "Settings"};
   int tw = c.w() / TabCount;
   for (int i = 0; i < TabCount; i++) {
     int x = i * tw + 1, w = tw - 2;
@@ -203,7 +203,7 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
             sel || badge ? col::accent : col::dim);
     int lw = c.textWidth(names[i]);
     c.text(x + (w - lw) / 2, 5, names[i], sel || badge ? col::accent : col::text);
-    if (badge) { c.fill(x + w - 14, 7, 7, 7, col::mainC); c.fill(x + w - 13, 6, 5, 9, col::mainC); }
+    if (badge) { c.fill(x + w - 7, 3, 5, 5, col::mainC); c.fill(x + w - 6, 2, 3, 7, col::mainC); }
     hit(x, 0, w, kTabH + 2, HTab, i);
   }
   if (tab_ != TabAdventure) visitFresh_.clear();
@@ -211,7 +211,8 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   else if (tab_ == TabGoods) drawGoods(c, frame);
   else if (tab_ == TabMap) drawMap(c, frame);
   else if (tab_ == TabAdventure) drawAdventure(c);
-  else drawStats(c);
+  else if (tab_ == TabStats) drawStats(c);
+  else drawSettings(c);
   c.resetClip();
   drawToast(c, frame);
 }
@@ -229,7 +230,7 @@ bool BottomUI::anyUnseen() const {
 }
 
 void BottomUI::notify(const std::vector<GuideEvent>& ev) {
-  if (ev.empty()) return;
+  if (ev.empty() || !settings_.popups) return;
   // A save loaded mid-story settles many missions at once: one summary, not a flood.
   if (ev.size() > 3) {
     toasts_.push_back({"Adventure updated", "Your missions have caught up with your story.", col::accent, 240});
@@ -776,6 +777,28 @@ void BottomUI::drawAdventure(Canvas& c) {
 void BottomUI::drawList(Canvas& c, bool items) {
   int idx = items ? 0 : 1;
   int top = kContentY + 24, bottom = c.h() - 2;
+  // Enemies: a card for the selected (met) enemy under the list.
+  if (!items && enemySel_ > 0 && t_.enemiesSeen[enemySel_]) {
+    int ch = 92, cy = bottom - ch;
+    bottom = cy - 3;
+    EnemyInfo e = g_.enemyInfo(enemySel_);
+    c.panel(2, cy, c.w() - 4, ch, col::panelHi, col::accent);
+    c.text(12, cy + 5, g_.enemyName(enemySel_), col::accent);
+    auto f = t_.fought.find(enemySel_);
+    int times = f == t_.fought.end() ? 0 : f->second;
+    std::string tf = times == 1 ? "Fought once" : fmt("Fought %d times", times);
+    c.text(c.w() - 12 - c.textWidth(tf), cy + 5, tf, col::dim);
+    struct S { const char* k; long v; } st[] = {{"HP", e.hp}, {"PP", e.pp}, {"Offense", e.offense}, {"Defense", e.defense},
+                                                {"Speed", e.speed}, {"EXP", (long)e.exp}, {"Money", e.money}};
+    for (int i = 0; i < 7; i++) {
+      int x = 12 + (i % 4) * 98, y = cy + 24 + (i / 4) * 18;
+      c.text(x, y, st[i].k, col::dim);
+      std::string v = i == 6 ? fmt("$%ld", st[i].v) : fmt("%ld", st[i].v);
+      c.text(x + 88 - c.textWidth(v), y, v, col::text);
+    }
+    std::string drop = g_.itemIsReal(e.drop) ? "May drop:  " + g_.itemName(e.drop) : std::string("Drops nothing");
+    c.text(12, cy + 66, drop, g_.itemIsReal(e.drop) ? col::text : col::dim);
+  }
   c.panel(2, top, c.w() - 4, bottom - top, col::panel, col::border);
   c.setClip(4, top + 2, c.w() - 4, bottom - 2);
   int n = 0, total = items ? kNumItems : kNumEnemies;
@@ -787,7 +810,10 @@ void BottomUI::drawList(Canvas& c, bool items) {
     int x = 10 + (n & 1) * 200, y = top + 5 + (n >> 1) * 14 - sc;
     if (y > top - 16 && y < bottom) {
       c.text(x, y, fmt("%03d", n + 1), col::dim);
-      c.text(x + 26, y, have ? (items ? g_.itemName(i) : g_.enemyName(i)) : std::string("- - - - -"), have ? col::text : 0x5a547a);
+      bool sel = !items && i == enemySel_;
+      if (sel) c.fill(x + 22, y - 1, 170, 14, col::panelHi);
+      c.text(x + 26, y, have ? (items ? g_.itemName(i) : g_.enemyName(i)) : std::string("- - - - -"), have ? (sel ? col::accent : col::text) : 0x5a547a);
+      if (!items && have && y >= top && y < bottom - 12) hit(x - 4, y - 1, 196, 14, HEnemy, i);
     }
     n++;
   }
@@ -797,8 +823,8 @@ void BottomUI::drawList(Canvas& c, bool items) {
 }
 
 void BottomUI::drawStats(Canvas& c) {
-  static const char* pages[5] = {"Overview", "Items", "Enemies", "Controls", "Testing"};
-  int np = debugTools_ ? 5 : 4;
+  static const char* pages[3] = {"Overview", "Items", "Enemies"};
+  int np = 3;
   if (statsPage_ >= np) statsPage_ = 0;
   for (int i = 0; i < np; i++) {
     int w = (c.w() - 4) / np - 3, x = 2 + i * (w + 3), y = kContentY;
@@ -809,15 +835,7 @@ void BottomUI::drawStats(Canvas& c) {
   }
   if (statsPage_ == 1) { drawList(c, true); return; }
   if (statsPage_ == 2) { drawList(c, false); return; }
-  if (statsPage_ == 3) { drawControls(c); return; }
-  if (statsPage_ == 4) {   // development builds only
-    int top = kContentY + 24;
-    c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
-    c.text(12, top + 8, "Test save states", col::accent);
-    c.textWrap(12, top + 26, c.w() - 24, "Snapshots of the whole game for testing. Load one from here, or from the title screen to skip the opening. They do not replace your real save.", col::dim);
-    drawStateButtons(c, top + 80, true);
-    return;
-  }
+
   int top = kContentY + 24;
   c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
   uint64_t secs = t_.playFrames / 60;
@@ -861,9 +879,55 @@ void BottomUI::drawStats(Canvas& c) {
   c.text(200, y, fmt("ATM  $%u", g_.bank()), col::text);
 }
 
+void BottomUI::drawSettings(Canvas& c) {
+  static const char* pages[3] = {"Options", "Controls", "Testing"};
+  int np = debugTools_ ? 3 : 2;
+  if (settingsPage_ >= np) settingsPage_ = 0;
+  for (int i = 0; i < np; i++) {
+    int w = (c.w() - 4) / np - 3, x = 2 + i * (w + 3), y = kContentY;
+    bool sel = i == settingsPage_;
+    c.panel(x, y, w, 20, sel ? col::panelHi : col::panel, sel ? col::accent : col::dim);
+    c.text(x + (w - c.textWidth(pages[i])) / 2, y + 2, pages[i], sel ? col::accent : col::text);
+    hit(x, y, w, 22, HSetPage, i);
+  }
+  int top = kContentY + 24;
+  if (settingsPage_ == 1) { drawControls(c); return; }
+  if (settingsPage_ == 2) {   // development builds only
+    c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
+    c.text(12, top + 8, "Test save states", col::accent);
+    c.textWrap(12, top + 26, c.w() - 24, "Snapshots of the whole game for testing. Load one from here, or from the title screen to skip the opening. They do not replace your real save.", col::dim);
+    drawStateButtons(c, top + 80, true);
+    return;
+  }
+  c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
+  struct Opt { bool* v; const char* name; const char* desc; } opts[] = {
+      {&settings_.smooth, "Smooth scrolling", "Glides the camera between pixels while you walk."},
+      {&settings_.wide, "Widescreen", "Shows more of the world on the top screen. Applies the next time you start the game."},
+      {&settings_.battleUi, "Touch battles", "Battle commands, enemies and HP on the bottom screen."},
+      {&settings_.battleHideTop, "Clean battle view", "Hides the command window on the top screen while the bottom screen shows it."},
+      {&settings_.popups, "Mission pop-ups", "Announces new and finished missions on other tabs."},
+  };
+  int y = top + 6;
+  for (int i = 0; i < (int)(sizeof opts / sizeof opts[0]); i++) {
+    const Opt& o = opts[i];
+    int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
+    int h = 22 + lines * 13;
+    c.panel(6, y, c.w() - 12, h, col::bg2, col::dim);
+    c.text(14, y + 4, o.name, col::text);
+    c.textWrap(14, y + 18, c.w() - 110, o.desc, col::dim);
+    // switch
+    int sx = c.w() - 70, sy = y + (h - 22) / 2;
+    c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
+    c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
+    c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
+    hit(6, y, c.w() - 12, h, HToggle, i);
+    y += h + 4;
+  }
+}
+
 int* BottomUI::scrollVar() {
   if (tab_ == TabAdventure) return &advScroll_;
-  if (tab_ == TabStats && statsPage_ > 0) return &listScroll_[statsPage_ - 1];
+  if (tab_ == TabStats && statsPage_ > 0 && statsPage_ < 3) return &listScroll_[statsPage_ - 1];
   return nullptr;
 }
 
@@ -903,6 +967,13 @@ void BottomUI::tap(int x, int y) {
       case HChapNext: advChapter_ = std::min(story, cur + 1); advScroll_ = 0; break;
       case HChapAuto: advChapter_ = -1; advScroll_ = 0; break;
       case HStatsPage: statsPage_ = h.arg; break;
+      case HSetPage: settingsPage_ = h.arg; break;
+      case HEnemy: enemySel_ = enemySel_ == h.arg ? 0 : h.arg; break;
+      case HToggle: {
+        bool* v[5] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups};
+        if (h.arg >= 0 && h.arg < 5) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        break;
+      }
       case HStateSave: stateReq_ = h.arg; break;
       case HStateLoad: stateReq_ = -h.arg; break;
       case HKey: {
@@ -968,13 +1039,15 @@ void BottomUI::action(UiAction a) {
       if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 3) % 4; goodsSel_ = -1; }
       else if (tab_ == TabMap) mapZoom_ = std::max(0, mapZoom_ - 1);
       else if (tab_ == TabAdventure) { if (guide_.chapterVisible(cur - 1, t_)) advChapter_ = cur - 1; advScroll_ = 0; }
-      else statsPage_ = (statsPage_ + (debugTools_ ? 4 : 3)) % (debugTools_ ? 5 : 4);
+      else if (tab_ == TabStats) statsPage_ = (statsPage_ + 2) % 3;
+      else settingsPage_ = (settingsPage_ + (debugTools_ ? 2 : 1)) % (debugTools_ ? 3 : 2);
       break;
     case UiAction::PageRight:
       if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 1) % 4; goodsSel_ = -1; }
       else if (tab_ == TabMap) mapZoom_ = std::min(3, mapZoom_ + 1);
       else if (tab_ == TabAdventure) { advChapter_ = std::min(story, cur + 1); advScroll_ = 0; }
-      else statsPage_ = (statsPage_ + 1) % (debugTools_ ? 5 : 4);
+      else if (tab_ == TabStats) statsPage_ = (statsPage_ + 1) % 3;
+      else settingsPage_ = (settingsPage_ + 1) % (debugTools_ ? 3 : 2);
       break;
   }
 }

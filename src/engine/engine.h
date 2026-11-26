@@ -75,6 +75,8 @@ class Engine {
   int battleGoal_ = -1, battleWait_ = 0;
   uint32_t battleLabels_ = 0;  // RAM address of the command menu's first item ("Bash")
   bool battleMenu_ = false;
+  bool battleCounted_ = false; // this battle's enemies have been counted in the compendium
+  int battleGone_ = 0;
   std::vector<std::pair<int, int>> keyQ_;
   int keyPhase_ = 0, keyTimer_ = 0, keyIdle_ = 0;
   bool namingSeq_ = false;     // inside the new-game naming screens
@@ -98,6 +100,8 @@ class Engine {
   int shiftX4_ = 0, shiftY4_ = 0;
   bool smoothScroll_ = true;
   void computeSmoothScroll();
+  void applySettings();
+  std::string setPath_;
   int topW_ = 400;
   int wideExtra_ = 72;   // 400x224, 16:9
   Canvas canvas_;

@@ -1,5 +1,6 @@
 #include "engine.h"
 #include <map>
+#include <set>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -22,15 +23,48 @@ Engine::~Engine() {
   if (snes_) { flush(); snes_free(snes_); }
 }
 
+// Settings file: one "name 0|1" per line.
+static Settings readSettings(const std::string& path) {
+  Settings s;
+  std::ifstream f(path);
+  std::string k;
+  int v;
+  while (f >> k >> v) {
+    if (k == "smooth") s.smooth = v;
+    else if (k == "wide") s.wide = v;
+    else if (k == "battleUi") s.battleUi = v;
+    else if (k == "battleHideTop") s.battleHideTop = v;
+    else if (k == "popups") s.popups = v;
+  }
+  return s;
+}
+
+static void writeSettings(const std::string& path, const Settings& s) {
+  std::ofstream f(path);
+  f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
+    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\n";
+}
+
+void Engine::applySettings() {
+  const Settings& s = ui_.settings();
+  smoothScroll_ = s.smooth;
+}
+
 bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDir) {
   if (size & 0x200) { data += 0x200; size -= 0x200; }  // copier header
+  setPath_ = saveDir + "/settings.txt";
+  ui_.setSettings(readSettings(setPath_));
+  applySettings();
+  // Widescreen is fixed for the session: the screens are laid out for it at start.
+  wideExtra_ = ui_.settings().wide ? 72 : 0;
+  topW_ = 256 + 2 * wideExtra_;
   rom_.assign(data, data + size);
   if (snes_) snes_free(snes_);
   snes_ = snes_init();
   if (!snes_loadRom(snes_, rom_.data(), (int)rom_.size())) return false;
   snes_setPixelFormat(snes_, pixelFormatXRGB);
   snes_->ppu->wideExtra = wideExtra_;
-  // RAM the sub-pixel scroll reads, captured as each frame starts drawing:
+  // RAM the sub-pixel scroll reads, captured at vblank for the frame drawn next:
   // the player position block and the entity tables.
   snes_->ppu->snapSrc = snes_->ram;
   snes_->ppu->snapAdr[0] = 0x9870; snes_->ppu->snapLen[0] = 16;
@@ -137,7 +171,12 @@ bool Engine::updateBattle() {
   // Battle screen layout: field tilemaps gone, battle background maps in place.
   bool battle = !ppu->forcedBlank && ppu->mode == 1 && !ppu->bgLayer[0].tilemapWider &&
                 ppu->bgLayer[0].tilemapAdr == 0x5800 && ppu->bgLayer[1].tilemapAdr == 0x5c00;
-  if (!battle) { battleLabels_ = 0; battleMenu_ = false; return false; }
+  if (!battle) {
+    battleLabels_ = 0; battleMenu_ = false;
+    if (++battleGone_ > 120) battleCounted_ = false;   // a later battle is a new one
+    return false;
+  }
+  battleGone_ = 0;
   const uint8_t* ram = snes_->ram;
   auto w = [&](uint32_t a) { return (int)(ram[a] | ram[a + 1] << 8); };
   BattleView v;
@@ -150,6 +189,12 @@ bool Engine::updateBattle() {
     ids.push_back(id);
     count[game_.enemyName(id)]++;
     if (!tracker_.enemiesSeen[id]) { tracker_.enemiesSeen[id] = true; tracker_.dirty = true; }
+  }
+  if (!battleCounted_ && !ids.empty()) {   // one more fight against each kind of enemy here
+    std::set<int> kinds(ids.begin(), ids.end());
+    for (int id : kinds) tracker_.fought[id]++;
+    tracker_.dirty = true;
+    battleCounted_ = true;
   }
   for (int id : ids) {   // the game tells look-alikes apart as A, B, C...
     std::string n = game_.enemyName(id);
@@ -279,10 +324,10 @@ void Engine::chooseBottomScreen() {
     return;
   }
   kbPrev_ = false;
-  if (patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
+  if (ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
     // The bottom screen carries the command menu, so hide the game's copy up top while
     // it waits for a choice (text layer, window tiles 1-21 x 1-6).
-    ppu->bg3Mask = battleMenu_;
+    ppu->bg3Mask = battleMenu_ && ui_.settings().battleHideTop;
     ppu->bg3MaskX0 = 8; ppu->bg3MaskX1 = 176; ppu->bg3MaskY0 = 0; ppu->bg3MaskY1 = 56;
     ui_.setScreen(Screen::Battle);
     return;
@@ -411,6 +456,7 @@ void Engine::runFrame() {
     if (heldFrames_[b] > 0 && --heldFrames_[b] == 0) setButton(b, false);
   driveKeyboard();
   driveBattle();
+  if (ui_.takeSettingsChanged()) { applySettings(); writeSettings(setPath_, ui_.settings()); }
   auto t0 = std::chrono::steady_clock::now();
   snes_runFrame(snes_);
   auto t1 = std::chrono::steady_clock::now();

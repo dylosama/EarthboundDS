@@ -32,6 +32,12 @@ struct ItemInfo {
   bool equippable() const { return type >= 0x10 && type < 0x20; }
 };
 
+// An enemy's entry in the ROM's enemy table.
+struct EnemyInfo {
+  int hp = 0, pp = 0, offense = 0, defense = 0, speed = 0, money = 0, drop = 0;
+  uint32_t exp = 0;
+};
+
 class GameData {
  public:
   bool attach(const uint8_t* rom, size_t romSize, const uint8_t* ram);
@@ -39,6 +45,7 @@ class GameData {
 
   // ROM tables
   const std::string& itemName(int id) const { return itemNames_[id < kNumItems && id >= 0 ? id : 0]; }
+  EnemyInfo enemyInfo(int id) const;
   const std::string& enemyName(int id) const { return enemyNames_[id < kNumEnemies && id >= 0 ? id : 0]; }
   int findItem(const std::string& name) const;   // -1 if absent
   ItemInfo itemInfo(int id) const;

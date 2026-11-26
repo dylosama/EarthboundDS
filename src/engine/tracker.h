@@ -14,6 +14,7 @@ struct Tracker {
   uint64_t playFrames = 0;
   std::bitset<256> itemsHeld;
   std::bitset<256> enemiesSeen;
+  std::map<int, int> fought;         // battles fought against each enemy id
   std::bitset<8> membersJoined;      // by character id
   int maxLevel = 0;
   bool introDone = false;            // the player has walked Ness themselves after the opening

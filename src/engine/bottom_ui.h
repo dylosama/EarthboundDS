@@ -12,7 +12,16 @@
 
 namespace ebt {
 
-enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabCount };
+enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabSettings, TabCount };
+
+// Player options (Settings tab), saved next to the game save.
+struct Settings {
+  bool smooth = true;          // sub-pixel scrolling
+  bool wide = true;            // 16:9 top screen (applies on the next start)
+  bool battleUi = true;        // touch battle screen on the bottom
+  bool battleHideTop = true;   // hide the game's command window up top while the bottom offers it
+  bool popups = true;          // mission pop-ups on other tabs
+};
 enum class UiAction { NextTab, PrevTab, ScrollUp, ScrollDown, PageLeft, PageRight };
 enum { kTouchDown = 0, kTouchMove = 1, kTouchUp = 2 };
 enum { kBottomW = 412, kBottomH = 360 };
@@ -57,6 +66,9 @@ class BottomUI {
   void setNameEntry(const NameEntryView& v) { entry_ = v; }
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
   void setBattle(const BattleView& v) { battle_ = v; }
+  const Settings& settings() const { return settings_; }
+  void setSettings(const Settings& s) { settings_ = s; }
+  bool takeSettingsChanged() { bool r = settingsChanged_; settingsChanged_ = false; return r; }
   // Battle command the player tapped (index into BattleView::labels), -1 = none.
   int takeBattleCommand() { int r = battleCmd_; battleCmd_ = -1; return r; }
   // Mission unlocks/completions: pop-up when the player is on another tab, badge on Adventure.
@@ -72,7 +84,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -95,6 +107,11 @@ class BottomUI {
   void drawKeyboard(Canvas& c, uint64_t frame);
   void drawBattle(Canvas& c, uint64_t frame);
   BattleView battle_;
+  Settings settings_;
+  bool settingsChanged_ = false;
+  int settingsPage_ = 0;
+  int enemySel_ = 0;          // compendium entry shown in detail
+  void drawSettings(Canvas& c);
   int battleCmd_ = -1;
   Screen screen_ = Screen::Ambient;
   uint32_t ambient_ = 0;

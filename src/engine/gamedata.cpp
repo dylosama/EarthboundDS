@@ -170,6 +170,18 @@ std::vector<std::pair<int, int>> GameData::entranceChain(int x, int y) const {
   return chain;
 }
 
+EnemyInfo GameData::enemyInfo(int id) const {
+  EnemyInfo e;
+  if (!rom_ || id <= 0 || id >= kNumEnemies) return e;
+  const uint8_t* p = rom_ + kEnemyTable + 94 * id;
+  auto w = [&](int o) { return (int)(p[o] | p[o + 1] << 8); };
+  e.hp = w(33); e.pp = w(35);
+  e.exp = p[37] | p[38] << 8 | (uint32_t)p[39] << 16 | (uint32_t)p[40] << 24;
+  e.money = w(41); e.offense = w(56); e.defense = w(58); e.speed = p[60];
+  e.drop = p[88];
+  return e;
+}
+
 int GameData::findItem(const std::string& name) const {
   for (int i = 1; i < kNumItems; i++) if (itemNames_[i] == name) return i;
   return -1;
