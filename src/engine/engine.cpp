@@ -544,6 +544,12 @@ void Engine::chooseBottomScreen() {
     return;
   }
   kbPrev_ = false;
+  // Equip / bicycle from the bottom screen: the game's menus do the work, but the
+  // player already chose on the bottom screen, so keep them off the top screen.
+  if (!equipSteps_.empty()) {
+    ppu->bg3Mask = true;
+    ppu->bg3MaskX0 = 0; ppu->bg3MaskX1 = 256; ppu->bg3MaskY0 = 0; ppu->bg3MaskY1 = 224;
+  }
   if (powerOff_) { ui_.setScreen(Screen::PowerOff); return; }
   if (ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
     // The bottom screen carries the command menu, so hide the game's copy up top while
