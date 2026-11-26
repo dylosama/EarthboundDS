@@ -22,6 +22,7 @@ struct Settings {
   bool battleHideTop = true;   // hide the game's command window up top while the bottom offers it
   bool popups = true;          // mission pop-ups on other tabs
   bool menus = true;           // game menus as touch buttons on the bottom
+  bool modernControls = true;  // Start = menu, A = talk/check/confirm, B = back, hold B to run
 };
 enum class UiAction { NextTab, PrevTab, ScrollUp, ScrollDown, PageLeft, PageRight };
 enum { kTouchDown = 0, kTouchMove = 1, kTouchUp = 2 };

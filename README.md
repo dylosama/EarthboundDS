@@ -44,15 +44,21 @@ Status: **beta 0.1**.
 
 ## Controls
 
+Modern controls (default; switch off in Settings for the original layout):
+
 | Button | Game |
 |---|---|
 | D-pad / left stick | Move, move cursors |
-| A | Menu, confirm, read signs |
-| B | Cancel, back |
+| A | Talk, check, read signs on the field; confirm in menus |
+| B | Cancel, back; hold on the field to run |
+| Start | Open / close the menu |
 | Y or L1 | Talk to / Check |
 | X | Town map |
 | R1 | Bicycle bell |
-| Start / Select | As on the original |
+| Select | Party HP and money |
+
+Running uses the game's own faster walk (the Skip Sandwich's), so collisions and
+everything else behave as in the original.
 
 | Button | Companion |
 |---|---|
@@ -60,7 +66,6 @@ Status: **beta 0.1**.
 | Right stick | Scroll |
 | L3 / R3 | Previous / next member, chapter, page; map zoom |
 | Back | Press twice to quit |
-
 ## Building
 
 Android (the AYN Thor runs it on its top display and drives the lower display with

@@ -115,6 +115,10 @@ class Engine {
   bool smoothScroll_ = true;
   void computeSmoothScroll();
   void applySettings();
+  bool fieldIdle() const;      // open field, nothing but the world on screen
+  void updateRunning();        // hold-B running (modern controls)
+  int pressedAs_[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};   // what each held button was sent as
+  bool running_ = false, runSet_ = false;
   std::string setPath_;
   int topW_ = 400;
   int wideExtra_ = 72;   // 400x224, 16:9

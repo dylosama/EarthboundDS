@@ -767,15 +767,28 @@ void BottomUI::drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memb
 void BottomUI::drawControls(Canvas& c) {
   int top = kContentY + 24;
   c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
-  struct Row { const char* key; const char* what; } game[] = {
+  struct Row { const char* key; const char* what; };
+  static const Row modern[] = {
       {"D-pad / Left stick", "Move, and move cursors"},
-      {"A", "Open the menu, confirm, read signs"},
-      {"B", "Cancel, go back, delete a letter"},
-      {"Y  or  L1", "Talk to / Check (quick action)"},
+      {"A", "Talk, check, read signs; confirm"},
+      {"B", "Cancel, go back; hold to run"},
+      {"Start", "Open / close the menu"},
+      {"Y  or  L1", "Talk to / Check"},
+      {"X", "Town map"},
+      {"R1", "Bicycle bell"},
+      {"Select", "Party HP and money"},
+  }, classic[] = {
+      {"D-pad / Left stick", "Move, and move cursors"},
+      {"A", "Open the menu, confirm"},
+      {"B", "Cancel, go back; party HP"},
+      {"Y  or  L1", "Talk to / Check"},
       {"X", "Town map"},
       {"R1", "Bicycle bell"},
       {"Start / Select", "As on the original controller"},
-  }, comp[] = {
+  };
+  const Row* game = settings_.modernControls ? modern : classic;
+  int gameN = settings_.modernControls ? 8 : 7;
+  static const Row comp[] = {
       {"L2 / R2", "Previous / next tab"},
       {"Right stick", "Scroll the list"},
       {"L3 / R3", "Previous / next member, chapter, page; map zoom"},
@@ -785,7 +798,7 @@ void BottomUI::drawControls(Canvas& c) {
   int y = top + 6;
   c.text(12, y, "Game (top screen)", col::accent);
   y += 16;
-  for (auto& r : game) { c.text(16, y, r.key, col::text); c.text(150, y, r.what, col::dim); y += 14; }
+  for (int i = 0; i < gameN; i++) { c.text(16, y, game[i].key, col::text); c.text(150, y, game[i].what, col::dim); y += 14; }
   y += 6;
   c.text(12, y, "Companion (this screen)", col::accent);
   y += 16;
@@ -1116,6 +1129,7 @@ void BottomUI::drawSettings(Canvas& c) {
       {&settings_.battleUi, "Touch battles", "Battle commands, enemies and HP on the bottom screen."},
       {&settings_.battleHideTop, "Clean battle view", "Hides the command window on the top screen while the bottom screen shows it."},
       {&settings_.popups, "Mission pop-ups", "Announces new and finished missions on other tabs."},
+      {&settings_.modernControls, "Modern controls", "Start opens the menu, A talks and checks, hold B to run. Off: the original controls."},
       {&settings_.menus, "Touch menus", "Shows the game's menus (Goods, Equip, shops...) as buttons on the bottom screen."},
   };
   int y = top + 6;
@@ -1195,8 +1209,8 @@ void BottomUI::tap(int x, int y) {
       }
       case HEnemy: enemySel_ = enemySel_ == h.arg ? 0 : h.arg; break;
       case HToggle: {
-        bool* v[6] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.menus};
-        if (h.arg >= 0 && h.arg < 6) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        bool* v[7] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus};
+        if (h.arg >= 0 && h.arg < 7) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
         break;
       }
       case HStateSave: stateReq_ = h.arg; break;

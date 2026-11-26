@@ -36,6 +36,7 @@ static Settings readSettings(const std::string& path) {
     else if (k == "battleHideTop") s.battleHideTop = v;
     else if (k == "popups") s.popups = v;
     else if (k == "menus") s.menus = v;
+    else if (k == "modernControls") s.modernControls = v;
   }
   return s;
 }
@@ -43,7 +44,7 @@ static Settings readSettings(const std::string& path) {
 static void writeSettings(const std::string& path, const Settings& s) {
   std::ofstream f(path);
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
-    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\n";
+    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\n";
 }
 
 void Engine::applySettings() {
@@ -97,11 +98,54 @@ void Engine::setWidescreen(int extra) {
   patches_.setWidescreen((wideExtra_ + 7) / 8);
 }
 
+// On the open field with only the world on screen: no menu, no window, no text.
+bool Engine::fieldIdle() const {
+  if (!snes_ || !fieldVisible() || patches_.menuActive() || !patches_.inGame() || startFlow_) return false;
+  const Ppu* ppu = snes_->ppu;
+  if (!ppu->layer[2].mainScreenEnabled) return true;
+  uint16_t map = ppu->bgLayer[2].tilemapAdr;
+  for (int i = 0; i < 32 * 28; i++)   // any window's top-left corner tile on the text layer
+    if ((ppu->vram[(map + i) & 0x7fff] & 0x3ff) == 0x10) return false;
+  return true;
+}
+
+// Modern controls (Settings): Start opens and closes the menu, A talks/checks on the
+// field and confirms everywhere else, B cancels and, held on the field, runs. Each
+// press is routed once, when it goes down, so its release always matches.
 void Engine::setButton(int button, bool pressed) {
   if (button >= kUp && button <= kRight) {   // remember held directions (intro: first player movement)
     if (pressed) dirHeld_ |= 1 << button; else dirHeld_ &= ~(1 << button);
   }
-  if (snes_) snes_setButtonState(snes_, 1, button, pressed);
+  if (!snes_ || button < 0 || button > 11) return;
+  int target = button;
+  if (pressed) {
+    if (ui_.settings().modernControls) {
+      bool idle = fieldIdle();
+      if (button == kStart) target = idle ? kA : patches_.menuActive() ? kB : kStart;
+      else if (button == kA) target = idle ? kL : kA;
+      else if (button == kB && idle) target = -1;   // no stats window: hold to run instead
+    }
+    pressedAs_[button] = target;
+    if (button == kB) running_ = target < 0;
+  } else {
+    target = pressedAs_[button];
+    pressedAs_[button] = button;
+    if (button == kB) running_ = false;
+  }
+  if (target >= 0) snes_setButtonState(snes_, 1, target, pressed);
+}
+
+// Running: the game's own faster walk (the Skip Sandwich's, $9840 = 3) while B is held
+// on the field. Left alone while a real Skip Sandwich is working ($9E3C = its timer).
+void Engine::updateRunning() {
+  uint8_t* ram = snes_->ram;
+  bool sandwich = ram[0x9E3C] | ram[0x9E3D];
+  if (running_ && ui_.settings().modernControls && fieldVisible() && !sandwich) {
+    if (ram[0x9840] == 0) { ram[0x9840] = 3; runSet_ = true; }
+  } else if (runSet_) {
+    if (ram[0x9840] == 3 && !sandwich) ram[0x9840] = 0;
+    runSet_ = false;
+  }
 }
 
 // Bottom-keyboard taps become "cursor to (x,y), press A" on the game's own
@@ -603,6 +647,7 @@ void Engine::runFrame() {
   for (int b = 0; b < 12; b++)   // timed holds from the debug interface
     if (heldFrames_[b] > 0 && --heldFrames_[b] == 0) setButton(b, false);
   driveKeyboard();
+  updateRunning();
   menuNow_ = readMenu();
   driveEquip();
   driveMenu();
