@@ -533,23 +533,34 @@ void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
   for (int e = 0; e < 4; e++) equipped = equipped || ci.equip[e] == goodsSel_ + 1;
   std::string line = itemKind(it);
   if (equipped) line += "  -  equipped";
-  if (it.type == 0x10 || it.type == 0x11) line += fmt("  -  Offense +%d", it.strength);
-  c.text(50, dy + 18, line, equipped ? col::ok : col::text);
-  int x = 50, y2 = dy + 32;
+  // Equipment: what it gives, and how that compares with what this member wears now.
+  int slot = it.type == 0x10 || it.type == 0x11 ? 0 : it.type == 0x14 ? 1 : it.type == 0x18 ? 2 : it.type == 0x1C ? 3 : -1;
+  if (slot >= 0) line += fmt("  -  %s +%d", slot == 0 ? "Offense" : "Defense", it.strength);
+  int lx = c.text(50, dy + 18, line, equipped ? col::ok : col::text);
+  if (slot >= 0 && !equipped && (it.who & (1 << (members[selMember_] - 1)))) {
+    int cur = ci.equip[slot] ? ci.items[ci.equip[slot] - 1] : 0;
+    int curStr = cur ? g_.itemInfo(cur).strength : 0;
+    int d = it.strength - curStr;
+    std::string cmp = d == 0 ? "same as now" : fmt("%+d", d) + (cur ? " over " + g_.itemName(cur) : std::string(" (nothing worn)"));
+    c.setClip(0, 0, c.w() - 8, c.h());
+    c.text(lx + 8, dy + 18, cmp, d > 0 ? col::ok : d < 0 ? col::hpLow : col::dim);
+    c.resetClip();
+  }
+  int x = 50, y2 = dy + 38;
   if (it.equippable()) {   // who can equip it, as small sprites of the four heroes
     x = c.text(x, y2, "Equip:", col::dim) + 4;
     for (int w = 0; w < 4; w++) {
       if (!(it.who & (1 << w))) continue;
       const Image& sp = g_.sprite(w + 1, 2, 0);
-      c.blit(sp, x, y2 - 6);
+      c.blit(sp, x, y2 - 5);
       x += sp.w + 2;
     }
     x += 8;
   }
   c.text(x, y2, it.cost ? fmt("Sells for $%d", it.cost / 2) : std::string("Can't be sold"), col::dim);
   std::string help = g_.itemHelp(id);
-  c.setClip(8, dy + 48, c.w() - 8, dy + dh - 2);
-  c.textWrap(10, dy + 50, c.w() - 22, help.empty() ? std::string(itemKind(it)) + "." : help, 0xd8d0f0, true, 13);
+  c.setClip(8, dy + 58, c.w() - 8, dy + dh - 2);
+  c.textWrap(10, dy + 60, c.w() - 22, help.empty() ? std::string(itemKind(it)) + "." : help, 0xd8d0f0, true, 13);
   c.resetClip();
 }
 
