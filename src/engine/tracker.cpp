@@ -1,4 +1,5 @@
 #include "tracker.h"
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -35,7 +36,12 @@ bool Tracker::save(const std::string& path) {
   f << "ebthor 1\n" << "frames " << playFrames << "\nmaxlevel " << maxLevel << "\n";
   f << "items " << itemsHeld.to_string() << "\nenemies " << enemiesSeen.to_string() << "\n";
   f << "members " << membersJoined.to_string() << "\n";
+  f << "intro " << (introDone ? 1 : 0) << "\n";
   for (auto& d : done) f << "done " << d << "\n";
+  for (auto& d : unlocked) f << "unlocked " << d << "\n";
+  for (auto& d : seen) f << "seen " << d << "\n";
+  for (auto& d : hints) f << "hint " << d << "\n";
+  for (auto& d : heard) f << "heard " << d << "\n";
   dirty = false;
   return true;
 }
@@ -53,6 +59,11 @@ bool Tracker::load(const std::string& path) {
     else if (k == "enemies" && v.size() == 256) enemiesSeen = std::bitset<256>(v);
     else if (k == "members" && v.size() == 8) membersJoined = std::bitset<8>(v);
     else if (k == "done") done.insert(v);
+    else if (k == "intro") introDone = v == "1";
+    else if (k == "unlocked") unlocked.insert(v);
+    else if (k == "seen") seen.insert(v);
+    else if (k == "hint") hints.insert(v);
+    else if (k == "heard") heard.insert(v);
   }
   return true;
 }

@@ -7,10 +7,16 @@
 #include <android/native_window_jni.h>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <sched.h>
+#include <sys/resource.h>
+#include <time.h>
+#include <unistd.h>
 #include <vector>
 #include "engine.h"
 
@@ -18,31 +24,84 @@
 
 namespace {
 
-std::mutex gLock;                 // guards engine + windows
+std::mutex gLock;                 // guards the engine
+std::mutex gWinLock;              // guards the two windows
 ebt::Engine* gEngine = nullptr;
 ANativeWindow* gWin[2] = {nullptr, nullptr};   // 0 = top (game), 1 = bottom (companion)
 std::thread gThread;
 std::atomic<bool> gRun{false}, gPaused{false};
 AAudioStream* gAudio = nullptr;
 const int kRate = 48000, kFramesPerTick = kRate / 60;
+void raisePriority();
+void pinToCores(int first, int last);
 
 // Integer-upscale src into the window buffer (nearest), letting the compositor
 // do the final fit. Keeps pixels crisp without a GL dependency.
-void present(ANativeWindow* win, const uint32_t* src, int w, int h, int scale) {
+std::atomic<int> gPresentOk[2], gPresentFail[2], gBufW[2], gBufH[2];
+std::atomic<int> gPresentMaxUs{0}, gLatencyMaxUs{0}, gLateFrames{0};   // worst copy-to-screen time; worst vsync-to-shown time
+
+void present(int which, ANativeWindow* win, const uint32_t* src, int w, int h, int scale,
+             const uint8_t* fixed = nullptr, int shiftX = 0, int shiftY = 0) {
   if (!win) return;
   int bw = w * scale, bh = h * scale;
-  if (ANativeWindow_getWidth(win) != bw || ANativeWindow_getHeight(win) != bh)
+  // Always set size *and* pixel format once per window. Checking only the size missed
+  // the case where the surface already had our size (the lower panel at 1236x1080):
+  // the format then stayed at the 16-bit default, and writing 32-bit pixels into it
+  // garbled both screens and overran the buffer.
+  static ANativeWindow* configured[2] = {nullptr, nullptr};
+  if (configured[which] != win || ANativeWindow_getWidth(win) != bw || ANativeWindow_getHeight(win) != bh) {
     ANativeWindow_setBuffersGeometry(win, bw, bh, WINDOW_FORMAT_RGBX_8888);
+    configured[which] = win;
+  }
   ANativeWindow_Buffer buf;
-  if (ANativeWindow_lock(win, &buf, nullptr) != 0) return;
+  if (ANativeWindow_lock(win, &buf, nullptr) != 0) { gPresentFail[which]++; return; }
+  if (buf.format != WINDOW_FORMAT_RGBX_8888 && buf.format != WINDOW_FORMAT_RGBA_8888) {
+    ANativeWindow_unlockAndPost(win);   // never write 32-bit pixels into another format
+    configured[which] = nullptr;
+    gPresentFail[which]++;
+    return;
+  }
+  gPresentOk[which]++; gBufW[which] = buf.width; gBufH[which] = buf.height;
   int cw = buf.width < bw ? buf.width : bw, chh = buf.height < bh ? buf.height : bh;
-  for (int y = 0; y < chh; y++) {
-    uint32_t* d = (uint32_t*)((uint8_t*)buf.bits + (size_t)y * buf.stride * 4);
-    const uint32_t* s = src + (y / scale) * w;
-    for (int x = 0; x < cw; x++) {
-      uint32_t p = s[x / scale];   // 0x00RRGGBB -> memory order R,G,B,X
-      d[x] = 0xff000000u | ((p & 0xff) << 16) | (p & 0xff00) | ((p >> 16) & 0xff);
+  // Build each enlarged row once in local memory, then copy it into its `scale`
+  // destination rows. Screen buffers are only ever written (reading them back is slow
+  // and unreliable), and the per-pixel work drops by the scale factor.
+  thread_local std::vector<uint32_t> line;
+  if ((int)line.size() < cw) line.resize(cw);
+  auto rgbx = [](uint32_t p) { return 0xff000000u | ((p & 0xff) << 16) | (p & 0xff00) | ((p >> 16) & 0xff); };
+  if (fixed && (shiftX || shiftY)) {
+    // Sub-pixel scrolling: scrolling layers are sampled `shift` screen pixels further
+    // on; text windows and the party's sprites (fixed) stay put. Where the shifted
+    // sample lands on a fixed pixel, the scenery under it is hidden, so the unshifted
+    // scenery pixel stands in (at most one game pixel out).
+    int lastF = -1, lastS = -1;
+    for (int oy = 0; oy < chh; oy++) {
+      int fr = oy / scale, sr = (oy + shiftY) / scale;
+      if (sr >= h) sr = h - 1;
+      if (fr != lastF || sr != lastS) {
+        const uint32_t* fp = src + fr * w; const uint8_t* ff = fixed + fr * w;
+        const uint32_t* sp = src + sr * w; const uint8_t* sf = fixed + sr * w;
+        for (int ox = 0; ox < cw; ox++) {
+          int fc = ox / scale, sc = (ox + shiftX) / scale;
+          if (sc >= w) sc = w - 1;
+          line[ox] = rgbx(ff[fc] || sf[sc] ? fp[fc] : sp[sc]);
+        }
+        lastF = fr; lastS = sr;
+      }
+      memcpy((uint8_t*)buf.bits + (size_t)oy * buf.stride * 4, line.data(), (size_t)cw * 4);
     }
+    ANativeWindow_unlockAndPost(win);
+    return;
+  }
+  for (int sy = 0; sy * scale < chh; sy++) {
+    const uint32_t* s = src + sy * w;
+    for (int x = 0; x < cw; x += scale) {
+      uint32_t p = s[x / scale];   // 0x00RRGGBB -> memory order R,G,B,X
+      uint32_t q = 0xff000000u | ((p & 0xff) << 16) | (p & 0xff00) | ((p >> 16) & 0xff);
+      for (int k = 0; k < scale && x + k < cw; k++) line[x + k] = q;
+    }
+    for (int k = 0; k < scale && sy * scale + k < chh; k++)
+      memcpy((uint8_t*)buf.bits + (size_t)(sy * scale + k) * buf.stride * 4, line.data(), (size_t)cw * 4);
   }
   ANativeWindow_unlockAndPost(win);
 }
@@ -63,29 +122,169 @@ void openAudio() {
   AAudioStreamBuilder_delete(b);
 }
 
-void loop() {
-  using clock = std::chrono::steady_clock;
-  std::vector<int16_t> samples(kFramesPerTick * 2);
-  auto next = clock::now();
-  const auto tick = std::chrono::nanoseconds(16639267);  // NTSC SNES frame
+// Latest finished frame, handed from the emulation thread to the render thread.
+struct Frame { std::vector<uint32_t> px; std::vector<uint8_t> fixed; int sx = 0, sy = 0; int w = 0, h = 0; int64_t vsync = 0; };
+std::mutex gFrameLock;
+std::condition_variable gFrameCv;
+Frame gFrame[2];          // released for the screens at the current refresh
+Frame gPending[2];        // emulated during this refresh interval, released at the next
+bool gFrameNew = false, gHavePending = false;
+std::thread gRenderThread;
+
+// Presenting can block on the compositor (ANativeWindow_lock waits for a free
+// buffer), so it runs on its own thread and never holds up emulation or audio.
+void renderLoop() {
+  raisePriority();
+  pinToCores(3, 6);
+  Frame local[2];
   while (gRun) {
-    if (gPaused) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); next = clock::now(); continue; }
     {
-      std::lock_guard<std::mutex> g(gLock);
-      gEngine->runFrame();
-      gEngine->audio(samples.data(), kFramesPerTick);
-      present(gWin[0], gEngine->topPixels(), gEngine->topW(), gEngine->topH(), 4);
-      present(gWin[1], gEngine->bottomPixels(), gEngine->bottomW(), gEngine->bottomH(), 3);
+      std::unique_lock<std::mutex> f(gFrameLock);
+      gFrameCv.wait_for(f, std::chrono::milliseconds(100), [] { return gFrameNew || !gRun; });
+      if (!gFrameNew) continue;
+      gFrameNew = false;
+      std::swap(local[0], gFrame[0]);
+      std::swap(local[1], gFrame[1]);
     }
-    // Never block on audio: drop samples if the device buffer is full.
-    if (gAudio) AAudioStream_write(gAudio, samples.data(), kFramesPerTick, 0);
-    next += tick;
-    auto now = clock::now();
-    if (next > now) std::this_thread::sleep_until(next);
-    else if (now - next > std::chrono::milliseconds(100)) next = now;  // fell behind: resync
+    std::lock_guard<std::mutex> g(gWinLock);
+    auto p0 = std::chrono::steady_clock::now();
+    present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy);
+    // The bottom screen often does not change between frames: skip identical ones.
+    static std::vector<uint32_t> lastBottom;
+    static ANativeWindow* lastBottomWin = nullptr;
+    if (gWin[1] != lastBottomWin || local[1].px != lastBottom) {
+      present(1, gWin[1], local[1].px.data(), local[1].w, local[1].h, 3);
+      lastBottom = local[1].px;
+      lastBottomWin = gWin[1];
+    }
+    if (local[0].vsync) {   // on time = posted early enough to be shown at the next refresh
+      struct timespec ts;
+      clock_gettime(CLOCK_MONOTONIC, &ts);
+      int64_t lateUs = ((int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec - local[0].vsync) / 1000;
+      if (lateUs > gLatencyMaxUs) gLatencyMaxUs = (int)lateUs;
+      if (lateUs > 14500) gLateFrames++;
+    }
+    int us = (int)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count();
+    if (us > gPresentMaxUs) gPresentMaxUs = us;
   }
 }
 
+void publish(int i, const uint32_t* src, int w, int h) {
+  Frame& f = gPending[i];
+  f.w = w; f.h = h;
+  f.px.assign(src, src + (size_t)w * h);
+}
+
+// Display refreshes, posted from Java's Choreographer (one call per vsync).
+std::mutex gVsLock;
+std::condition_variable gVsCv;
+int64_t gVsTime = 0;
+uint64_t gVsCount = 0;
+
+// Frame pacing: one game frame per 1/60 s of display time, counted in vsyncs, so
+// every frame is shown for the same number of refreshes (no judder while
+// scrolling) on a 60 or 120 Hz panel. Audio follows the video clock instead of
+// the other way round: each frame produces slightly more or fewer samples to keep
+// the device buffer near its target (under 1%, inaudible).
+void raisePriority() {   // display-level priority so scheduling hiccups do not cost frames
+  if (setpriority(PRIO_PROCESS, gettid(), -8) != 0) setpriority(PRIO_PROCESS, gettid(), -4);
+}
+
+// Keep a thread on the fast cores (the Thor: 3-6 performance, 7 prime; 0-2 are the
+// efficiency cores, which cannot emulate a frame in time while scrolling).
+void pinToCores(int first, int last) {
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  int n = (int)sysconf(_SC_NPROCESSORS_CONF);
+  for (int i = first; i <= last && i < n; i++) CPU_SET(i, &set);
+  if (first < n) sched_setaffinity(gettid(), sizeof(set), &set);
+}
+
+void loop() {
+  raisePriority();
+  pinToCores(3, 7);
+  using clock = std::chrono::steady_clock;
+  const int64_t kFrameNs = 1000000000LL / 60;
+  std::vector<int16_t> samples((kFramesPerTick + 16) * 2);
+  int64_t acc = 0, lastVs = 0;
+  uint64_t seen = 0;
+  auto statT = clock::now();
+  double sumMs = 0, maxMs = 0;
+  int statN = 0, statLate = 0;
+  while (gRun) {
+    if (gPaused) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); lastVs = 0; continue; }
+    int64_t vs = 0;
+    {
+      std::unique_lock<std::mutex> l(gVsLock);
+      bool got = gVsCv.wait_for(l, std::chrono::milliseconds(50), [&] { return gVsCount != seen || !gRun; });
+      if (got) { seen = gVsCount; vs = gVsTime; }
+    }
+    if (!gRun) break;
+    if (vs) {
+      int64_t period = lastVs ? vs - lastVs : kFrameNs;
+      lastVs = vs;
+      if (period < 4000000 || period > 50000000) period = kFrameNs;   // ignore glitches and long gaps
+      acc += period;
+      if (acc < kFrameNs - 2000000) continue;   // 120 Hz panel: every other refresh
+      acc -= kFrameNs;
+      if (acc > kFrameNs) acc = 0;
+    }
+    // (no vsync for 50 ms, e.g. screen off: just keep going at about 60 Hz)
+    // Pipeline: at each refresh, first hand the frame emulated during the last interval
+    // to the screens, then emulate the next one. Copying and emulating then each have a
+    // whole refresh to themselves (one frame of extra latency, about 16 ms).
+    {
+      std::lock_guard<std::mutex> f(gFrameLock);
+      if (gHavePending) {
+        std::swap(gFrame[0], gPending[0]);
+        std::swap(gFrame[1], gPending[1]);
+        gFrame[0].vsync = vs;
+        gHavePending = false;
+        gFrameNew = true;
+      }
+    }
+    gFrameCv.notify_one();
+    auto t0 = clock::now();
+    int n = kFramesPerTick;
+    aaudio_stream_state_t st = gAudio ? AAudioStream_getState(gAudio) : AAUDIO_STREAM_STATE_UNINITIALIZED;
+    bool audioOn = st == AAUDIO_STREAM_STATE_STARTING || st == AAUDIO_STREAM_STATE_STARTED;
+    if (audioOn) {
+      int64_t fill = AAudioStream_getFramesWritten(gAudio) - AAudioStream_getFramesRead(gAudio);
+      int64_t adj = (kFramesPerTick * 2 - fill) / 64;   // target: two frames buffered
+      if (adj > 8) adj = 8;
+      if (adj < -8) adj = -8;
+      n += (int)adj;
+    }
+    {
+      std::lock_guard<std::mutex> g(gLock);
+      gEngine->runFrame();
+      gEngine->audio(samples.data(), n);
+      std::lock_guard<std::mutex> f(gFrameLock);
+      publish(0, gEngine->topPixels(), gEngine->topW(), gEngine->topH());
+    gPending[0].sx = gEngine->topShiftX4(); gPending[0].sy = gEngine->topShiftY4();
+    if (gPending[0].sx || gPending[0].sy)
+      gPending[0].fixed.assign(gEngine->topFixed(), gEngine->topFixed() + (size_t)gEngine->topW() * gEngine->topH());
+      publish(1, gEngine->bottomPixels(), gEngine->bottomW(), gEngine->bottomH());
+      gHavePending = true;
+    }
+    if (audioOn) {
+      aaudio_result_t r = AAudioStream_write(gAudio, samples.data(), n, 0);   // never block the video clock
+      if (r < 0) LOGI("audio write failed: %d", (int)r);
+    }
+    double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+    sumMs += ms; maxMs = ms > maxMs ? ms : maxMs; statN++; statLate += ms > 14.0;
+    if (clock::now() - statT > std::chrono::seconds(10)) {   // timing report for tuning
+      double te, tc, tu;
+      { std::lock_guard<std::mutex> g(gLock); gEngine->takeTimes(te, tc, tu); }
+      LOGI("worst parts: emulation %.2f ms, map capture %.2f ms, bottom screen %.2f ms, copy to screens %.2f ms | refresh to ready worst %.2f ms, late frames %d", te, tc, tu,
+           gPresentMaxUs.exchange(0) / 1000.0, gLatencyMaxUs.exchange(0) / 1000.0, gLateFrames.exchange(0));
+      LOGI("frame cpu avg %.2f ms, max %.2f ms, over 14 ms: %d of %d | presents top %d (fail %d, %dx%d) bottom %d (fail %d, %dx%d)", sumMs / statN, maxMs, statLate, statN,
+           gPresentOk[0].exchange(0), gPresentFail[0].exchange(0), gBufW[0].load(), gBufH[0].load(),
+           gPresentOk[1].exchange(0), gPresentFail[1].exchange(0), gBufW[1].load(), gBufH[1].load());
+      statT = clock::now(); sumMs = maxMs = 0; statN = statLate = 0;
+    }
+  }
+}
 }  // namespace
 
 extern "C" {
@@ -107,16 +306,18 @@ JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_start(JNIEnv* env, jclass,
     openAudio();
     gRun = true;
     gThread = std::thread(loop);
+    gRenderThread = std::thread(renderLoop);
   }
   LOGI("start: %s", ok ? "ok" : "failed");
   return ok;
 }
 
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setSurface(JNIEnv* env, jclass, jint which, jobject surface) {
-  std::lock_guard<std::mutex> g(gLock);
+  std::lock_guard<std::mutex> g(gWinLock);
   if (which < 0 || which > 1) return;
   if (gWin[which]) { ANativeWindow_release(gWin[which]); gWin[which] = nullptr; }
   if (surface) gWin[which] = ANativeWindow_fromSurface(env, surface);
+  LOGI("setSurface %d -> %p", which, (void*)gWin[which]);
 }
 
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_button(JNIEnv*, jclass, jint button, jboolean down) {
@@ -139,6 +340,52 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setPaused(JNIEnv*, jclass, jbo
   std::lock_guard<std::mutex> g(gLock);
   if (gEngine && paused) gEngine->flush();
   if (gAudio) { if (paused) AAudioStream_requestPause(gAudio); else AAudioStream_requestStart(gAudio); }
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_saveState(JNIEnv* env, jclass, jstring jpath) {
+  const char* p = env->GetStringUTFChars(jpath, nullptr);
+  bool ok;
+  { std::lock_guard<std::mutex> g(gLock); ok = gEngine && gEngine->saveState(p); }
+  LOGI("saveState %s: %s", p, ok ? "ok" : "failed");
+  env->ReleaseStringUTFChars(jpath, p);
+  return ok;
+}
+
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_dumpFrames(JNIEnv* env, jclass, jstring jdir) {
+  const char* d = env->GetStringUTFChars(jdir, nullptr);
+  {
+    std::lock_guard<std::mutex> g(gLock);
+    if (gEngine) {
+      std::ofstream(std::string(d) + "/top.raw", std::ios::binary).write((const char*)gEngine->topPixels(), (size_t)gEngine->topW() * gEngine->topH() * 4);
+      std::ofstream(std::string(d) + "/bottom.raw", std::ios::binary).write((const char*)gEngine->bottomPixels(), (size_t)gEngine->bottomW() * gEngine->bottomH() * 4);
+    }
+  }
+  LOGI("dumpFrames %s", d);
+  env->ReleaseStringUTFChars(jdir, d);
+}
+
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setDebug(JNIEnv*, jclass, jboolean on) {
+  std::lock_guard<std::mutex> g(gLock);
+  if (gEngine) gEngine->ui().setDebugTools(on);
+}
+
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_debugHold(JNIEnv*, jclass, jint button, jint frames) {
+  std::lock_guard<std::mutex> g(gLock);
+  if (gEngine) gEngine->holdButton(button, frames);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_loadState(JNIEnv* env, jclass, jstring jpath) {
+  const char* p = env->GetStringUTFChars(jpath, nullptr);
+  bool ok;
+  { std::lock_guard<std::mutex> g(gLock); ok = gEngine && gEngine->loadState(p); }
+  LOGI("loadState %s: %s", p, ok ? "ok" : "failed");
+  env->ReleaseStringUTFChars(jpath, p);
+  return ok;
+}
+
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_vsync(JNIEnv*, jclass, jlong frameTimeNanos) {
+  { std::lock_guard<std::mutex> l(gVsLock); gVsTime = frameTimeNanos; gVsCount++; }
+  gVsCv.notify_one();
 }
 
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_topWidth(JNIEnv*, jclass) { return gEngine ? gEngine->topW() : 256; }

@@ -19,5 +19,12 @@ final class Native {
     static native int topHeight();
     static native int bottomWidth();
     static native int bottomHeight();
+    // Development: snapshot / restore the whole emulator (used over adb, see MainActivity).
+    static native void vsync(long frameTimeNanos);   // one call per display refresh
+    static native boolean saveState(String path);
+    static native boolean loadState(String path);
+    static native void dumpFrames(String dir);
+    static native void setDebug(boolean on);              // shows the test save-state tools
+    static native void debugHold(int button, int frames);  // scripted testing over adb
     private Native() {}
 }

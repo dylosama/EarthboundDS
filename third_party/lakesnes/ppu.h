@@ -135,9 +135,27 @@ struct Ppu {
   // wideExtra > 0 renders that many extra columns on each side of every line
   // into widePixels (0x00RRGGBB, PPU_WIDE_W per row, main screen only).
   int wideExtra;
+  // Hides BG3 (the game's text/window layer) inside [x0,x1) x [y0,y1) screen
+  // pixels, so a window the frontend draws elsewhere can be removed from view.
+  bool bg3Mask;
+  int bg3MaskX0, bg3MaskX1, bg3MaskY0, bg3MaskY1;
   uint8_t wideObjPixel[PPU_WIDE_W];
   uint8_t wideObjPriority[PPU_WIDE_W];
   uint32_t widePixels[PPU_WIDE_W * 239];
+  // Per-pixel source of widePixels, for sub-pixel scrolling in the frontend:
+  // 0 = scrolling layer or backdrop, 1 = BG3, 0x80 | n = sprite n (OAM entry).
+  uint8_t wideSource[PPU_WIDE_W * 239];
+  uint8_t wideObjIndex[PPU_WIDE_W];
+  int lastMainLayer;
+  // Screen centre of every sprite drawn this frame (sprCx = -1000 if not drawn).
+  int16_t sprCx[128], sprCy[128];
+  // RAM snapshot taken when line 1 starts, with the BG1 scroll used to draw it,
+  // so frontend code sees game state that matches the drawn frame.
+  const uint8_t* snapSrc;
+  uint32_t snapAdr[2];
+  uint16_t snapLen[2];
+  uint8_t snapBuf[2][512];
+  uint16_t snapH, snapV;
 };
 
 enum { ppu_pixelOutputFormatXBGR = 0, ppu_pixelOutputFormatBGRX = 1 };
@@ -150,6 +168,7 @@ bool ppu_checkOverscan(Ppu* ppu);
 void ppu_handleVblank(Ppu* ppu);
 void ppu_handleFrameStart(Ppu* ppu);
 void ppu_runLine(Ppu* ppu, int line);
+void ppu_renderMapLayers(Ppu* ppu, uint32_t* out, int x0, int y0, int step, int cols, int rows);
 uint8_t ppu_read(Ppu* ppu, uint8_t adr);
 void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val);
 void ppu_putPixels(Ppu* ppu, uint8_t* pixels);

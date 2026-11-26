@@ -6,17 +6,19 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-file(GLOB LAKESNES third_party/lakesnes/*.c)
+file(GLOB LAKESNES CONFIGURE_DEPENDS third_party/lakesnes/*.c)
 add_library(lakesnes STATIC ${LAKESNES})
 target_include_directories(lakesnes PUBLIC third_party/lakesnes)
 target_compile_options(lakesnes PRIVATE -w)
 
-file(GLOB ENGINE src/engine/*.cpp)
+file(GLOB ENGINE CONFIGURE_DEPENDS src/engine/*.cpp)
 add_library(ebengine STATIC ${ENGINE})
 target_include_directories(ebengine PUBLIC src/engine)
 target_link_libraries(ebengine PUBLIC lakesnes)
 
-if(NOT ANDROID)
+# Dev tools also build for Android (EBT_TOOLS=ON) so they can run on the device over adb.
+option(EBT_TOOLS "Build the dev tools on Android" OFF)
+if(NOT ANDROID OR EBT_TOOLS)
   add_executable(headless tools/headless.cpp)
   target_include_directories(headless PRIVATE third_party/stb)
   target_link_libraries(headless ebengine)

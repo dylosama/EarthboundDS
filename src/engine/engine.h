@@ -6,6 +6,7 @@
 #include <vector>
 #include "bottom_ui.h"
 #include "patches.h"
+#include "worldmap.h"
 
 struct Snes;
 
@@ -31,6 +32,15 @@ class Engine {
   const uint32_t* topPixels() const { return top_.data(); }
   int topW() const { return topW_; }
   int topH() const { return 224; }
+  // Sub-pixel scrolling. When the camera is following the walking player, the game
+  // can only scroll whole pixels, so the picture steps 1 or 2 pixels in turn. The
+  // frontend instead draws the scrolling layers offset by the leftover fraction,
+  // in quarter pixels (0-4), toward +x/+y. Pixels flagged 1 in topFixed() (text
+  // windows and the party's own sprites) are drawn without the offset.
+  int topShiftX4() const { return shiftX4_; }
+  int topShiftY4() const { return shiftY4_; }
+  const uint8_t* topFixed() const { return topFixed_.data(); }
+  void setSmoothScroll(bool on) { smoothScroll_ = on; }
   const uint32_t* bottomPixels() const { return canvas_.data(); }
   int bottomW() const { return kBottomW; }
   int bottomH() const { return kBottomH; }
@@ -48,14 +58,41 @@ class Engine {
   Tracker& tracker() { return tracker_; }
   Guide& guide() { return guide_; }
   BottomUI& ui() { return ui_; }
+  WorldMap& worldMap() { return map_; }
+  // Worst time (ms) in each part of a frame since the last call: emulation, map capture, bottom screen.
+  void takeTimes(double& emu, double& capture, double& ui) { emu = timeEmu_; capture = timeCapture_; ui = timeUi_; timeEmu_ = timeCapture_ = timeUi_ = 0; }
   bool loadState(const std::string& path);
+  // Development: hold a pad button for a number of frames (for scripted testing).
+  void holdButton(int button, int frames);
   bool saveState(const std::string& path);
 
  private:
   void saveBattery();
+  void driveKeyboard();        // feeds queued bottom-keyboard taps to the game
+  void chooseBottomScreen();   // companion / ambient / keyboard
+  std::vector<std::pair<int, int>> keyQ_;
+  int keyPhase_ = 0, keyTimer_ = 0, keyIdle_ = 0;
+  bool namingSeq_ = false;     // inside the new-game naming screens
+  int lastPrompt_ = -1;
+  double timeEmu_ = 0, timeCapture_ = 0, timeUi_ = 0;
+  bool newGame_ = false;
+  bool startFlow_ = false;
+  bool kbPrev_ = false;         // the keyboard was open last frame
+  NameEntryView lastEntry_;     // keyboard state as last read while its routine ran      // between the file-select menu and the first view of the world
+  int lastFileSelects_ = 0;
+  bool fieldVisible() const;        // a new game was started this session (naming screens seen)
+  int dirHeld_ = 0, lastPX_ = -1, lastPY_ = -1;
+  uint16_t kbSig_[6] = {};
+  bool kbSigValid_ = false;
+  int lastCapX_ = -9999, lastCapY_ = -9999;
+  uint64_t lastCapFrame_ = 0;
   Snes* snes_ = nullptr;
   std::vector<uint8_t> rom_;
   std::vector<uint32_t> top_;
+  std::vector<uint8_t> topFixed_ = std::vector<uint8_t>(512 * 224);
+  int shiftX4_ = 0, shiftY4_ = 0;
+  bool smoothScroll_ = true;
+  void computeSmoothScroll();
   int topW_ = 400;
   int wideExtra_ = 72;   // 400x224, 16:9
   Canvas canvas_;
@@ -64,7 +101,13 @@ class Engine {
   Guide guide_;
   BottomUI ui_;
   Patches patches_;
-  std::string srmPath_, trkPath_;
+  WorldMap map_;
+  std::vector<uint32_t> mapBuf_;
+  void captureMap();
+  std::string srmPath_, trkPath_, mapPath_, saveDir_;
+  std::string statePath(int slot) const;
+  void refreshStateSlots();
+  int heldFrames_[12] = {};
   std::vector<uint8_t> lastSram_;
   uint64_t frame_ = 0;
 };

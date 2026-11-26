@@ -34,14 +34,52 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     private final boolean[] dir = new boolean[4];
     private int scrollDir;
     private boolean ltDown, rtDown;
+    private long lastBack;
+    private boolean redirecting;   // this instance only hands over to one on the main display
+    // Paces emulation to the display: every refresh is passed to the native loop.
+    private final android.view.Choreographer.FrameCallback vsyncTick = new android.view.Choreographer.FrameCallback() {
+        @Override public void doFrame(long t) {
+            if (!running) return;
+            Native.vsync(t);
+            android.view.Choreographer.getInstance().postFrameCallback(this);
+        }
+    };
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // The Thor's launcher on the lower panel starts apps there. The game belongs on
+        // the main (top) display, with the companion on the other one, so move over.
+        Display here = getDisplay();
+        if (here != null && here.getDisplayId() != Display.DEFAULT_DISPLAY) {
+            android.app.ActivityOptions o = android.app.ActivityOptions.makeBasic();
+            o.setLaunchDisplayId(Display.DEFAULT_DISPLAY);
+            // singleTask: this re-targets the existing task, which Android moves to the
+            // main display; the game starts once we are there (see onResume).
+            Intent i = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            redirecting = true;
+            startActivity(i, o.toBundle());
+            return;
+        }
+        init();
+    }
+
+    private void init() {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         displays = (DisplayManager) getSystemService(DISPLAY_SERVICE);
         romFile = new File(getFilesDir(), "game.sfc");
         if (romFile.length() > 0) startGame(); else showPicker(null);
     }
+
+    // Called once the task has moved to the main display after a lower-panel launch.
+    private void finishRedirect() {
+        Display here = getDisplay();
+        if (!redirecting || here == null || here.getDisplayId() != Display.DEFAULT_DISPLAY) return;
+        redirecting = false;
+        init();
+    }
+
+    @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); finishRedirect(); }
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) { super.onConfigurationChanged(c); finishRedirect(); }
 
     private void showPicker(String error) {
         LinearLayout l = new LinearLayout(this);
@@ -100,14 +138,46 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         hideSystemUi();
         displays.registerDisplayListener(this, null);
         attachBottom();
+        registerDebugReceiver();
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) Native.setDebug(true);
+        android.view.Choreographer.getInstance().postFrameCallback(vsyncTick);
+    }
+
+    // Development hook, debug builds only: from a computer,
+    //   adb shell am broadcast -a com.ebthor.app.DEBUG --es save NAME   (or --es load NAME)
+    // writes / restores NAME.st in the app's external files folder.
+    private void registerDebugReceiver() {
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, Intent i) {
+                File dir = getExternalFilesDir(null);
+                if (dir == null) return;
+                String s = i.getStringExtra("save"), l = i.getStringExtra("load");
+                if (s != null) Native.saveState(new File(dir, s + ".st").getAbsolutePath());
+                if (l != null) Native.loadState(new File(dir, l + ".st").getAbsolutePath());
+                if (i.hasExtra("dump")) Native.dumpFrames(dir.getAbsolutePath());
+                String h = i.getStringExtra("hold");   // --es hold LEFT --ei frames 120
+                if (h != null) {
+                    String[] names = {"B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"};
+                    for (int k = 0; k < names.length; k++)
+                        if (names[k].equalsIgnoreCase(h)) Native.debugHold(k, i.getIntExtra("frames", 30));
+                }
+            }
+        };
+        android.content.IntentFilter f = new android.content.IntentFilter("com.ebthor.app.DEBUG");
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, android.content.Context.RECEIVER_EXPORTED);
+        else registerReceiver(r, f);
     }
 
     /** Use the second display when there is one, otherwise share this screen. */
     private void attachBottom() {
         if (!running) return;
         Display second = null;
+        // Any public second display, whatever its power state: the Thor's lower panel can
+        // report itself idle/off for a moment at launch, and falling back to one screen
+        // then left the companion squeezed onto the top screen for the whole session.
         for (Display d : displays.getDisplays())
-            if (d.getDisplayId() != getDisplay().getDisplayId() && d.getState() != Display.STATE_OFF
+            if (d.getDisplayId() != getDisplay().getDisplayId()
                     && (d.getFlags() & Display.FLAG_PRIVATE) == 0) { second = d; break; }
         if (presentation != null && (second == null || presentation.getDisplay().getDisplayId() != second.getDisplayId())) {
             presentation.dismiss();
@@ -133,7 +203,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
 
     @Override public void onDisplayAdded(int id) { attachBottom(); }
     @Override public void onDisplayRemoved(int id) { attachBottom(); }
-    @Override public void onDisplayChanged(int id) {}
+    @Override public void onDisplayChanged(int id) { attachBottom(); }
 
     private void hideSystemUi() {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -143,22 +213,53 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     }
 
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f && running) hideSystemUi(); }
-    @Override protected void onPause() { super.onPause(); if (running) Native.setPaused(true); }
-    @Override protected void onResume() { super.onResume(); if (running) { Native.setPaused(false); attachBottom(); } }
+    @Override protected void onPause() {
+        super.onPause();
+        if (!running) return;
+        for (int i = 0; i < held.length; i++) if (held[i] > 0) { held[i] = 0; Native.button(i, false); }   // nothing stays stuck down
+        java.util.Arrays.fill(dir, false);
+        Native.setPaused(true);
+    }
+    @Override protected void onResume() { super.onResume(); finishRedirect(); if (running) { Native.setPaused(false); attachBottom(); } }
     @Override protected void onDestroy() {
         if (presentation != null) presentation.dismiss();
         if (running) displays.unregisterDisplayListener(this);
+        boolean quitting = isFinishing();
+        if (running && quitting) Native.setPaused(true);   // writes the save and stops the sound
         super.onDestroy();
+        // Quitting ends the process: the emulation and audio threads must not keep
+        // running behind the home screen with no windows left to draw into.
+        if (running && quitting) android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     // ---- input -----------------------------------------------------------
-    // Face buttons are mapped by position (bottom = SNES B, right = SNES A).
+    // One layout for every part of the game (shown on the Stats > Controls page).
+    // The Thor's face buttons carry Nintendo-style labels in SNES positions, so the
+    // letter printed on each button is the SNES button it presses:
+    //   A (right) = SNES A: open the menu / confirm    B (bottom) = SNES B: cancel
+    //   X (top)   = SNES X: town map
+    //   Y (left)  = SNES L: Talk to / Check. EarthBound gives SNES Y no job, so the
+    //               game's quick-action button moves onto a face button; L1 does it too.
+    // FACE_* hold the Android key code each physical button sends on the Thor
+    // (checked by pressing them on the device: each sends the code of its own label).
+    private static final int FACE_RIGHT = KeyEvent.KEYCODE_BUTTON_A;
+    private static final int FACE_BOTTOM = KeyEvent.KEYCODE_BUTTON_B;
+    private static final int FACE_TOP = KeyEvent.KEYCODE_BUTTON_X;
+    private static final int FACE_LEFT = KeyEvent.KEYCODE_BUTTON_Y;
+    private final int[] held = new int[12];   // several keys may press the same SNES button
+
+    private void press(int snes, boolean down) {
+        int was = held[snes];
+        held[snes] = Math.max(0, was + (down ? 1 : -1));
+        if ((was > 0) != (held[snes] > 0)) Native.button(snes, held[snes] > 0);
+    }
+
     private static int mapKey(int code) {
+        if (code == FACE_RIGHT) return Native.A;
+        if (code == FACE_BOTTOM) return Native.B;
+        if (code == FACE_TOP) return Native.X;
+        if (code == FACE_LEFT) return Native.L;
         switch (code) {
-            case KeyEvent.KEYCODE_BUTTON_A: return Native.B;
-            case KeyEvent.KEYCODE_BUTTON_B: return Native.A;
-            case KeyEvent.KEYCODE_BUTTON_X: return Native.Y;
-            case KeyEvent.KEYCODE_BUTTON_Y: return Native.X;
             case KeyEvent.KEYCODE_BUTTON_L1: return Native.L;
             case KeyEvent.KEYCODE_BUTTON_R1: return Native.R;
             case KeyEvent.KEYCODE_BUTTON_START: return Native.START;
@@ -175,6 +276,17 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         if (!running) return super.dispatchKeyEvent(e);
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (down && e.getRepeatCount() == 0) android.util.Log.i("ebthor", "key " + KeyEvent.keyCodeToString(code));
+        // Back never quits by accident: press it twice within two seconds.
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (down && e.getRepeatCount() == 0) {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (now - lastBack < 2000) finishAndRemoveTask();
+                else android.widget.Toast.makeText(this, "Press Back again to quit", android.widget.Toast.LENGTH_SHORT).show();
+                lastBack = now;
+            }
+            return true;
+        }
         // Triggers switch companion tabs; stick clicks page within a tab.
         int ui = code == KeyEvent.KEYCODE_BUTTON_L2 ? Native.UI_PREV_TAB
                 : code == KeyEvent.KEYCODE_BUTTON_R2 ? Native.UI_NEXT_TAB
@@ -183,12 +295,12 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         if (ui >= 0) { if (down && e.getRepeatCount() == 0) Native.uiAction(ui); return true; }
         int b = mapKey(code);
         if (b < 0) return super.dispatchKeyEvent(e);
-        if (e.getRepeatCount() == 0) Native.button(b, down);
+        if (e.getRepeatCount() == 0) press(b, down);
         return true;
     }
 
     private void setDir(int i, int button, boolean on) {
-        if (dir[i] != on) { dir[i] = on; Native.button(button, on); }
+        if (dir[i] != on) { dir[i] = on; press(button, on); }
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
@@ -204,7 +316,10 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         float ry = e.getAxisValue(MotionEvent.AXIS_RZ);
         int sd = ry < -0.6f ? -1 : ry > 0.6f ? 1 : 0;
         if (sd != scrollDir) { scrollDir = sd; if (sd != 0) Native.uiAction(sd < 0 ? Native.UI_SCROLL_UP : Native.UI_SCROLL_DOWN); }
-        // Analog-only triggers.
+        // Analog-only triggers. The Thor sends L2/R2 as keys *and* as GAS/BRAKE
+        // axes; acting on both switched tabs twice, so skip axes when keys exist.
+        InputDevice dev = e.getDevice();
+        if (dev != null && dev.hasKeys(KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2)[0]) return true;
         boolean lt = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.5f;
         boolean rt = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)) > 0.5f;
         if (lt && !ltDown) Native.uiAction(Native.UI_PREV_TAB);

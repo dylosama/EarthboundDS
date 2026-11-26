@@ -23,6 +23,15 @@ struct CharInfo {
   uint8_t equip[4] = {};      // inventory slot numbers (1-based), 0 = none
 };
 
+// One row of the ROM's item table (39-byte records).
+struct ItemInfo {
+  int type = 0;          // 0x10/0x11 weapons, 0x14 body, 0x18 arms, 0x1C other gear, 0x20 food, ...
+  int cost = 0;          // shop price in dollars
+  int who = 0;           // who can use/equip: bit 0 Ness, 1 Paula, 2 Jeff, 3 Poo
+  int strength = 0;      // offense for weapons
+  bool equippable() const { return type >= 0x10 && type < 0x20; }
+};
+
 class GameData {
  public:
   bool attach(const uint8_t* rom, size_t romSize, const uint8_t* ram);
@@ -32,6 +41,13 @@ class GameData {
   const std::string& itemName(int id) const { return itemNames_[id < kNumItems && id >= 0 ? id : 0]; }
   const std::string& enemyName(int id) const { return enemyNames_[id < kNumEnemies && id >= 0 ? id : 0]; }
   int findItem(const std::string& name) const;   // -1 if absent
+  ItemInfo itemInfo(int id) const;
+  std::string itemHelp(int id) const;            // the game's own description of the item
+  // The game's default (Don't Care) names: prompt 0..6 = Ness, Paula, Jeff, Poo, King,
+  // favourite food, favourite thing; choice 0 is the canon name.
+  std::string defaultName(int prompt, int choice = 0) const;
+  // Decodes a game text script (dictionary words expanded, control codes dropped).
+  std::string decodeScript(size_t fileOffset, int maxBytes = 400) const;
   int realItemCount() const { return realItems_; }
   int realEnemyCount() const { return realEnemies_; }
   bool itemIsReal(int id) const { return id > 0 && id < kNumItems && !itemNames_[id].empty() && itemNames_[id] != "Null"; }
@@ -39,6 +55,11 @@ class GameData {
   const Font& font() const { return font_; }
   // Overworld sprite frame: group id, direction 0=up 1=right 2=down 3=left, step 0/1
   const Image& sprite(int group, int dir, int step);
+
+  // Where a world point is reached from: the point itself, then the door that leads
+  // into its room, then the door into that one, and so on (up to a few hops), so an
+  // indoor destination can be shown at its building's entrance when you are outside.
+  std::vector<std::pair<int, int>> entranceChain(int x, int y) const;
 
   // live RAM
   int partyCount() const;
@@ -59,6 +80,8 @@ class GameData {
   std::vector<std::string> itemNames_, enemyNames_;
   int realItems_ = 0, realEnemies_ = 0;
   Font font_;
+  struct Door { int sx, sy, dx, dy; };   // world pixels: where the door is, where it leads
+  std::vector<Door> doors_;
   std::vector<Image> spriteCache_;
   std::vector<int> spriteKey_;
 };

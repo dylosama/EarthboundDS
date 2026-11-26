@@ -24,7 +24,10 @@ class Canvas {
   int h() const { return h_; }
   const uint32_t* data() const { return px_.data(); }
   void setFont(const Font* f) { font_ = f; }
-  void setClip(int x0, int y0, int x1, int y1) { cx0_ = x0; cy0_ = y0; cx1_ = x1; cy1_ = y1; }
+  void setClip(int x0, int y0, int x1, int y1) {   // always kept inside the canvas
+    cx0_ = x0 < 0 ? 0 : x0; cy0_ = y0 < 0 ? 0 : y0;
+    cx1_ = x1 > w_ ? w_ : x1; cy1_ = y1 > h_ ? h_ : y1;
+  }
   void resetClip() { cx0_ = 0; cy0_ = 0; cx1_ = w_; cy1_ = h_; }
 
   void clear(uint32_t c);
@@ -43,7 +46,7 @@ class Canvas {
     if (x >= cx0_ && x < cx1_ && y >= cy0_ && y < cy1_) px_[y * w_ + x] = c;
   }
   int w_, h_;
-  int cx0_ = 0, cy0_ = 0, cx1_ = 1 << 30, cy1_ = 1 << 30;
+  int cx0_ = 0, cy0_ = 0, cx1_ = w_, cy1_ = h_;   // clip starts as the whole canvas
   std::vector<uint32_t> px_;
   const Font* font_ = nullptr;
 };

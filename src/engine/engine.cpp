@@ -1,4 +1,7 @@
 #include "engine.h"
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 extern "C" {
@@ -26,15 +29,25 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   if (!snes_loadRom(snes_, rom_.data(), (int)rom_.size())) return false;
   snes_setPixelFormat(snes_, pixelFormatXRGB);
   snes_->ppu->wideExtra = wideExtra_;
+  // RAM the sub-pixel scroll reads, captured as each frame starts drawing:
+  // the player position block and the entity tables.
+  snes_->ppu->snapSrc = snes_->ram;
+  snes_->ppu->snapAdr[0] = 0x9870; snes_->ppu->snapLen[0] = 16;
+  snes_->ppu->snapAdr[1] = 0x0A60; snes_->ppu->snapLen[1] = 0x200;
   patches_.attach(snes_);
   patches_.setWidescreen((wideExtra_ + 7) / 8);
   if (!game_.attach(rom_.data(), rom_.size(), snes_->ram)) return false;
   srmPath_ = saveDir + "/earthbound.srm";
   trkPath_ = saveDir + "/earthbound.ebt";
+  mapPath_ = saveDir + "/earthbound.map";
+  saveDir_ = saveDir;
+  refreshStateSlots();
   lastSram_ = readFile(srmPath_);
   if (!lastSram_.empty()) snes_loadBattery(snes_, lastSram_.data(), (int)lastSram_.size());
   tracker_ = Tracker();
   tracker_.load(trkPath_);
+  map_.load(mapPath_);
+  ui_.setWorldMap(&map_);
   return true;
 }
 
@@ -45,22 +58,305 @@ void Engine::setWidescreen(int extra) {
   patches_.setWidescreen((wideExtra_ + 7) / 8);
 }
 
-void Engine::setButton(int button, bool pressed) { if (snes_) snes_setButtonState(snes_, 1, button, pressed); }
+void Engine::setButton(int button, bool pressed) {
+  if (button >= kUp && button <= kRight) {   // remember held directions (intro: first player movement)
+    if (pressed) dirHeld_ |= 1 << button; else dirHeld_ &= ~(1 << button);
+  }
+  if (snes_) snes_setButtonState(snes_, 1, button, pressed);
+}
+
+// Bottom-keyboard taps become "cursor to (x,y), press A" on the game's own
+// keyboard, so the game handles typing, limits, sounds and its own redraw.
+void Engine::driveKeyboard() {
+  for (auto& r : ui_.takeKeyRequests()) keyQ_.push_back(r);
+  // Plain button presses (x < 0, y = button) work whether or not the keyboard is open.
+  if (!keyQ_.empty() && keyQ_.front().first < 0) {
+    int b = keyQ_.front().second;
+    if (keyPhase_ == 0) { keyPhase_ = 1; keyTimer_ = 3; }
+    if (keyPhase_ == 1) {
+      snes_setButtonState(snes_, 1, b, true);
+      if (--keyTimer_ <= 0) { snes_setButtonState(snes_, 1, b, false); keyPhase_ = 2; keyTimer_ = 6; }
+    } else if (keyPhase_ == 2 && --keyTimer_ <= 0) { keyQ_.erase(keyQ_.begin()); keyPhase_ = 0; }
+    return;
+  }
+  if (!patches_.keyboardActive()) {
+    // The game pauses its input loop while it redraws (e.g. switching case);
+    // keep queued taps through that, but drop them once the keyboard is gone.
+    if (keyQ_.empty()) return;
+    if (keyPhase_ > 0) {   // that press was delivered (e.g. OK closed the keyboard)
+      snes_setButtonState(snes_, 1, kA, false);
+      keyQ_.erase(keyQ_.begin()); keyPhase_ = 0; keyIdle_ = 0;
+    } else if (++keyIdle_ > 45) {
+      keyQ_.erase(keyQ_.begin()); keyIdle_ = 0;
+    }
+    return;
+  }
+  keyIdle_ = 0;
+  uint8_t* ram = snes_->ram;
+  uint16_t dp = patches_.keyboardDp();
+  auto setCursor = [&](int x, int y) {
+    ram[(dp + 0x20) & 0x1ffff] = (uint8_t)x; ram[(dp + 0x21) & 0x1ffff] = 0;
+    ram[(dp + 0x22) & 0x1ffff] = (uint8_t)y; ram[(dp + 0x23) & 0x1ffff] = 0;
+  };
+  if (keyPhase_ == 0 && !keyQ_.empty()) { keyPhase_ = 1; keyTimer_ = 3; }
+  if (keyPhase_ == 1) {   // hold A with the cursor parked on the key
+    setCursor(keyQ_.front().first, keyQ_.front().second);
+    snes_setButtonState(snes_, 1, kA, true);
+    if (--keyTimer_ <= 0) { snes_setButtonState(snes_, 1, kA, false); keyPhase_ = 2; keyTimer_ = 4; }
+  } else if (keyPhase_ == 2 && --keyTimer_ <= 0) {
+    keyQ_.erase(keyQ_.begin());
+    keyPhase_ = 0;
+  }
+}
+
+static uint32_t mostCommon(const std::vector<uint32_t>& v) {
+  uint32_t best = 0; int bestN = 0;
+  for (size_t i = 0; i < v.size(); i++) {
+    int n = 0;
+    for (size_t j = 0; j < v.size(); j++) n += v[j] == v[i];
+    if (n > bestN) { bestN = n; best = v[i]; }
+  }
+  return best;
+}
+
+void Engine::chooseBottomScreen() {
+  bool kbLoop = patches_.keyboardActive();
+  Ppu* ppu = snes_->ppu;
+  // The game pauses its keyboard loop for a few frames while it redraws (after a
+  // letter, or when switching case); during those frames the loop test alone would
+  // let the original keyboard flash on the top screen. So remember what the
+  // keyboard window's tiles look like and keep treating it as open while they stay.
+  // border tiles only: the game empties the window's inside while it redraws
+  static const int kSig[6][2] = {{1, 12}, {1, 20}, {30, 12}, {30, 20}, {12, 9}, {18, 24}};
+  uint16_t mapBase = ppu->bgLayer[2].tilemapAdr;
+  auto tileAt = [&](int i) { return ppu->vram[(mapBase + kSig[i][1] * 32 + kSig[i][0]) & 0x7fff]; };
+  if (kbLoop) { for (int i = 0; i < 6; i++) kbSig_[i] = tileAt(i); kbSigValid_ = true; }
+  bool kb = kbLoop;
+  if (!kbLoop && kbSigValid_) {
+    kb = true;
+    for (int i = 0; i < 6; i++) if (tileAt(i) != kbSig_[i]) kb = false;
+    if (!kb) kbSigValid_ = false;
+  }
+  // Hide the game's on-screen keyboard window (BG3 tiles 1..30 x 9..24) while ours is up.
+  ppu->bg3Mask = kb;
+  ppu->bg3MaskX0 = 8; ppu->bg3MaskX1 = 248; ppu->bg3MaskY0 = 71; ppu->bg3MaskY1 = 199;
+  if (kb) {
+    patches_.setInGame(true);   // the naming keyboard never appears in the attract demo
+    const uint8_t* ram = snes_->ram;
+    uint16_t dp = patches_.keyboardDp();
+    // The keyboard routine's locals (cursor, case, prompt number) live in stack memory
+    // that other code reuses while the routine is paused for a redraw (after a letter,
+    // Don't Care or OK). Only read them while the routine is actually running; during
+    // a pause keep showing what was last read, so no other character flashes up.
+    NameEntryView v = lastEntry_;
+    if (kbLoop) {
+      // New-game naming: right after the file-select menu, or (e.g. a loaded snapshot)
+      // while the party is still empty. Story prompts later on ask for the player's name.
+      bool newGameNaming = startFlow_ || !game_.partyMember(0);
+      v.prompt = !newGameNaming ? -1 : ram[(dp + 0x28) & 0x1ffff];
+      // junk while the keyboard opens or closes: keep the last prompt if it was already
+      // open, otherwise show no one rather than the previous character
+      if (v.prompt > 6) v.prompt = kbPrev_ ? lastPrompt_ : -3;
+      if (v.prompt >= 0) lastPrompt_ = v.prompt;
+      v.curX = ram[(dp + 0x20) & 0x1ffff];
+      v.curY = ram[(dp + 0x22) & 0x1ffff];
+      v.small = ram[(dp + 0x1e) & 0x1ffff] != 0;
+      v.waiting = false;
+    } else if (!kbPrev_) {
+      v = NameEntryView();
+      v.prompt = -3;
+    }
+    v.name.clear();   // the typed name has its own fixed buffer, always safe to read
+    for (int i = 0; i < 24 && ram[0x1b86 + i]; i++) v.name.push_back(ram[0x1b86 + i]);
+    lastEntry_ = v;
+    ui_.setNameEntry(v);
+    // checker colours from the bottom rows of the picture behind the windows
+    std::vector<uint32_t> s;
+    for (int y = 212; y < 224; y += 3)
+      for (int x = 0; x < 256; x += 5) s.push_back(top_[y * topW_ + wideExtra_ + x]);
+    uint32_t a = mostCommon(s), b = a;
+    std::vector<uint32_t> rest;
+    for (uint32_t p : s) if (p != a) rest.push_back(p);
+    if (!rest.empty()) b = mostCommon(rest);
+    ui_.setKeyboardBackdrop(a, b);
+    ui_.setScreen(Screen::Keyboard);
+    kbPrev_ = true;
+    if (v.prompt >= 0) {   // a new game's naming screens
+      namingSeq_ = newGame_ = true;   // namingSeq_ clears once the party exists
+      // a fresh playthrough has its opening ahead of it, whatever an earlier game reached
+      if (tracker_.introDone) { tracker_.introDone = false; tracker_.dirty = true; }
+    }
+    return;
+  }
+  kbPrev_ = false;
+  // "Yep" on the summary fades the screen out into the opening cutscene (the party is
+  // only filled in a few seconds later): end the naming screens the moment it fades.
+  if (namingSeq_ && (ppu->forcedBlank || ppu->brightness < 15)) namingSeq_ = false;
+  bool party = game_.partyMember(0) != 0 && !startFlow_;
+  if (namingSeq_ && patches_.inGame() && (startFlow_ || !game_.partyMember(0))) {
+    // New-game naming: between prompts and on "Are you sure?" the game waits for
+    // A/B with no keyboard open; keep the bottom screen useful for touch players.
+    NameEntryView v;
+    v.waiting = true;
+    ui_.setNameEntry(v);
+    ui_.setScreen(Screen::Keyboard);
+    return;
+  }
+  namingSeq_ = false;
+  // A new game keeps the bottom screen plain through the opening cutscene, until the
+  // player first walks Ness themselves.
+  if (patches_.inGame() && party && (!newGame_ || tracker_.introDone)) { ui_.setScreen(Screen::Companion); return; }
+  // No save loaded yet: match the top screen's edge colour so both screens read as one.
+  std::vector<uint32_t> edge;
+  for (int y = 0; y < 224; y += 4) { edge.push_back(top_[y * topW_]); edge.push_back(top_[y * topW_ + topW_ - 1]); }
+  // The opening cutscene pans over the town, so its edge colour keeps changing: stay
+  // black from naming until the player takes control instead of flickering along.
+  bool opening = newGame_ && !tracker_.introDone && patches_.inGame();
+  ui_.setAmbient(opening ? 0 : mostCommon(edge), !patches_.inGame());
+  ui_.setScreen(Screen::Ambient);
+}
+
+// Copies what the game is drawing of the map into the explored-area map.
+// Only on the field (64-tile-wide map layers, full brightness, camera centred on
+// the player), so battles, fades and cutscene cameras are left out.
+// The game world is on screen: map layers use the 64-tile-wide tilemaps and are lit.
+bool Engine::fieldVisible() const {
+  const Ppu* ppu = snes_->ppu;
+  return !ppu->forcedBlank && ppu->brightness == 15 && ppu->mode == 1 &&
+         ppu->bgLayer[0].tilemapWider && ppu->bgLayer[1].tilemapWider && ppu->layer[0].mainScreenEnabled;
+}
+
+void Engine::captureMap() {
+  Ppu* ppu = snes_->ppu;
+  if (ppu->forcedBlank || ppu->brightness < 15 || ppu->mode != 1) return;
+  if (!ppu->bgLayer[0].tilemapWider || !ppu->bgLayer[1].tilemapWider) return;
+  if (!ppu->layer[0].mainScreenEnabled) return;
+  int h = ppu->bgLayer[0].hScroll & 0x3ff, v = ppu->bgLayer[0].vScroll & 0x3ff;
+  int px = game_.posX() - 128, py = game_.posY() - 112;
+  // scroll holds the camera modulo 1024; pick the copy nearest the player
+  int camX = h + 1024 * (int)std::lround((px - h) / 1024.0), camY = v + 1024 * (int)std::lround((py - v) / 1024.0);
+  if (std::abs(camX - px) > 64 || std::abs(camY - py) > 64) return;
+  // nothing new to record while the camera stands still
+  if (std::abs(camX - lastCapX_) < 8 && std::abs(camY - lastCapY_) < 8 && frame_ - lastCapFrame_ < 240) return;
+  lastCapX_ = camX; lastCapY_ = camY; lastCapFrame_ = frame_;
+  // Only the screen pixels that land on the map's 4-pixel grid are drawn (1 in 16).
+  const int k = WorldMap::kScale;
+  int xs = -wideExtra_ + (((k - ((camX - wideExtra_) % k)) % k + k) % k);
+  int ys = ((k - (camY % k)) % k + k) % k;
+  int cols = (256 + wideExtra_ - 1 - xs) / k + 1, rows = (223 - ys) / k + 1;
+  mapBuf_.resize((size_t)cols * rows);
+  ppu_renderMapLayers(ppu, mapBuf_.data(), xs, ys, k, cols, rows);
+  map_.capture(mapBuf_.data(), cols, rows, (camX + xs) / k, (camY + ys) / k);
+}
+
+// Test save states (development builds): slot files next to the save.
+std::string Engine::statePath(int slot) const { return saveDir_ + "/test" + std::to_string(slot) + ".st"; }
+
+void Engine::refreshStateSlots() {
+  int mask = 0;
+  for (int s = 1; s <= 3; s++) if (std::ifstream(statePath(s)).good()) mask |= 1 << s;
+  ui_.setStateSlots(mask);
+}
+
+void Engine::holdButton(int button, int frames) {
+  if (button < 0 || button > 11) return;
+  heldFrames_[button] = frames;
+  setButton(button, true);
+}
+
+void Engine::computeSmoothScroll() {
+  shiftX4_ = shiftY4_ = 0;
+  const Ppu* ppu = snes_->ppu;
+  // Field map only: mode 1 with the wide tilemap the map loader uses.
+  if (!smoothScroll_ || ppu->mode != 1 || !ppu->bgLayer[0].tilemapWider || ppu->forcedBlank) return;
+  // Everything read here was captured as this frame started drawing, so it matches
+  // the scroll the frame was drawn with.
+  const uint8_t* p = ppu->snapBuf[0];   // from $9870: player position, 8.8 fixed point
+  const uint8_t* e = ppu->snapBuf[1];   // from $0A60: entity tables, 30 slots
+  auto w = [](const uint8_t* b, int i) { return (int)(b[i] | b[i + 1] << 8); };
+  int px = w(p, 7), py = w(p, 11), fx = p[6], fy = p[10];
+  // The camera follows the player only away from map edges and outside scripted
+  // moves; anywhere else it has no fraction to smooth.
+  if (ppu->snapH == ((px - 128) & 0x3ff)) shiftX4_ = (fx * 4 + 128) >> 8;
+  if (ppu->snapV == ((py - 112) & 0x3ff)) shiftY4_ = (fy * 4 + 128) >> 8;
+  if (!shiftX4_ && !shiftY4_) return;
+  // Sprites belonging to the party (entity slots 24-29) move with the camera, so they
+  // already sit where they should; only world-fixed things need the offset.
+  bool partySprite[128] = {};
+  for (int s = 0; s < 128; s++) {
+    int cx = ppu->sprCx[s], cy = ppu->sprCy[s];
+    if (cx == -1000) continue;
+    for (int slot = 24; slot < 30; slot++) {
+      if (w(e, 2 + 2 * slot) == 0xffff) continue;
+      int sx = (int16_t)w(e, 0xB6 + 2 * slot), sy = (int16_t)w(e, 0xF2 + 2 * slot);
+      if (cx >= sx - 14 && cx <= sx + 14 && cy >= sy - 30 && cy <= sy + 10) { partySprite[s] = true; break; }
+    }
+  }
+  int off = PPU_WIDE_MAX - wideExtra_;
+  for (int y = 0; y < 224; y++) {
+    const uint8_t* src = &ppu->wideSource[y * PPU_WIDE_W + off];
+    uint8_t* dst = &topFixed_[y * topW_];
+    for (int x = 0; x < topW_; x++) {
+      uint8_t s = src[x];
+      dst[x] = s == 1 || (s & 0x80 && partySprite[s & 0x7f]);
+    }
+  }
+}
 
 void Engine::runFrame() {
   if (!snes_) return;
+  int req = ui_.takeStateRequest();   // between frames, never mid-frame
+  if (req > 0) { saveState(statePath(req)); refreshStateSlots(); }
+  if (req < 0) loadState(statePath(-req));
+  for (int b = 0; b < 12; b++)   // timed holds from the debug interface
+    if (heldFrames_[b] > 0 && --heldFrames_[b] == 0) setButton(b, false);
+  driveKeyboard();
+  auto t0 = std::chrono::steady_clock::now();
   snes_runFrame(snes_);
+  auto t1 = std::chrono::steady_clock::now();
   frame_++;
   // The core fills widePixels for every line; copy out the centred window we want.
   const Ppu* ppu = snes_->ppu;
   int off = PPU_WIDE_MAX - wideExtra_;
   for (int y = 0; y < 224; y++)
     memcpy(&top_[y * topW_], &ppu->widePixels[y * PPU_WIDE_W + off], topW_ * sizeof(uint32_t));
-  if (game_.partyMember(0)) {   // only count time once a game is actually in progress
+  computeSmoothScroll();
+  // Only track once a real game is in progress: the title screen's attract demo
+  // loads demo parties and story flags that must not tick objectives.
+  // Between the file-select menu and the first view of the game world, party memory
+  // can still hold the title demo's party, so nothing is tracked or shown from it.
+  if (patches_.fileSelectCount() != lastFileSelects_) { lastFileSelects_ = patches_.fileSelectCount(); startFlow_ = true; }
+  if (startFlow_ && fieldVisible()) startFlow_ = false;
+  bool playing = patches_.inGame() && game_.partyMember(0) && !startFlow_;
+  ui_.setInGame(patches_.inGame());
+  // Every character the game prints feeds the guide's dialogue triggers.
+  std::vector<uint8_t> printed = patches_.takeText();
+  if (playing) for (uint8_t ch : printed) guide_.onTextChar(ch, tracker_);
+  if (playing) {
     tracker_.update(game_);
-    if (frame_ % 30 == 0) guide_.evaluate(game_, tracker_);
+    if (frame_ % 30 == 0) {
+      ui_.notify(guide_.evaluate(game_, tracker_));
+    }
+    if (frame_ % 8 == 0 && !patches_.keyboardActive()) {
+      auto c0 = std::chrono::steady_clock::now();
+      captureMap();
+      double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+      if (ms > timeCapture_) timeCapture_ = ms;
+    }
+    if (newGame_ && !tracker_.introDone) {   // the player has control once their own input moves Ness
+      int x = game_.posX(), y = game_.posY();
+      if (dirHeld_ && lastPX_ >= 0 && (x != lastPX_ || y != lastPY_)) { tracker_.introDone = true; tracker_.dirty = true; }
+      lastPX_ = x; lastPY_ = y;
+    }
   }
+  auto u0 = std::chrono::steady_clock::now();
+  chooseBottomScreen();
   ui_.draw(canvas_, frame_);
+  auto u1 = std::chrono::steady_clock::now();
+  double emu = std::chrono::duration<double, std::milli>(t1 - t0).count();
+  double ui = std::chrono::duration<double, std::milli>(u1 - u0).count();
+  if (emu > timeEmu_) timeEmu_ = emu;
+  if (ui > timeUi_) timeUi_ = ui;
   if (frame_ % 600 == 0) flush();
 }
 
@@ -80,6 +376,7 @@ void Engine::flush() {
   if (!snes_) return;
   saveBattery();
   if (tracker_.dirty || frame_ % 600 == 0) tracker_.save(trkPath_);
+  if (map_.dirty()) map_.save(mapPath_);
 }
 
 bool Engine::saveState(const std::string& path) {
@@ -89,7 +386,14 @@ bool Engine::saveState(const std::string& path) {
 }
 bool Engine::loadState(const std::string& path) {
   auto st = readFile(path);
-  return !st.empty() && snes_loadState(snes_, st.data(), (int)st.size());
+  bool ok = !st.empty() && snes_loadState(snes_, st.data(), (int)st.size());
+  if (ok) {
+    patches_.setInGame(game_.partyMember(0) != 0);
+    // a snapshot starts mid-game: no naming flow, no opening in progress
+    startFlow_ = namingSeq_ = newGame_ = kbSigValid_ = false;
+    lastFileSelects_ = patches_.fileSelectCount();
+  }
+  return ok;
 }
 
 }  // namespace ebt

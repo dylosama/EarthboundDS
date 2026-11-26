@@ -9,6 +9,7 @@
 #include <sstream>
 #include <map>
 #include "engine.h"
+#include "icons.h"
 extern "C" {
 #include "snes.h"
 }
@@ -57,21 +58,53 @@ int main(int argc, char** argv) {
     if (cmd.empty() || cmd[0] == '#') continue;
     if (cmd == "wait") { int n; is >> n; while (n--) frame(); }
     else if (cmd == "press") { std::string b; int n = 4, after = 12; is >> b >> n >> after;
-      snes_setButtonState(snes, 1, btn.at(b), true); while (n--) frame();
-      snes_setButtonState(snes, 1, btn.at(b), false); while (after--) frame(); }
-    else if (cmd == "hold") { std::string b; is >> b; snes_setButtonState(snes, 1, btn.at(b), true); }
-    else if (cmd == "release") { std::string b; is >> b; snes_setButtonState(snes, 1, btn.at(b), false); }
+      eng.setButton(btn.at(b), true); while (n--) frame();
+      eng.setButton(btn.at(b), false); while (after--) frame(); }
+    else if (cmd == "hold") { std::string b; is >> b; eng.setButton(btn.at(b), true); }
+    else if (cmd == "release") { std::string b; is >> b; eng.setButton(btn.at(b), false); }
     else if (cmd == "shot") { std::string n; is >> n; shot(n); }
     else if (cmd == "bshot") { std::string n; is >> n; writePng(n, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 2); }
     else if (cmd == "wide") { int e; is >> e; eng.setWidescreen(e); }
     else if (cmd == "ppu") { Ppu* p = snes->ppu; printf("mode %d", p->mode); for (int i = 0; i < 4; i++) printf(" | bg%d h%d v%d map%04x %c%c tiles%04x main%d", i + 1, p->bgLayer[i].hScroll, p->bgLayer[i].vScroll, p->bgLayer[i].tilemapAdr, p->bgLayer[i].tilemapWider ? 'W' : '-', p->bgLayer[i].tilemapHigher ? 'H' : '-', p->bgLayer[i].tileAdr, p->layer[i].mainScreenEnabled); printf("\n"); }
+    else if (cmd == "sprites") {   // sprites first last name: sheet of overworld sprite groups, facing down
+      int a, b; std::string n; is >> a >> b >> n;
+      const int cols = 10, cw = 40, chh = 56;
+      int rows = (b - a) / cols + 1;
+      ebt::Canvas cv(cols * cw, rows * chh);
+      cv.clear(0x303040);
+      cv.setFont(&eng.game().font());
+      for (int gi = a; gi <= b; gi++) {
+        int x = ((gi - a) % cols) * cw, y = ((gi - a) / cols) * chh;
+        cv.blit(eng.game().sprite(gi, 2, 0), x + 4, y + 2);
+        cv.text(x + 2, y + 40, std::to_string(gi), 0xffffff);
+      }
+      writePng(n, cv.data(), cv.w(), cv.h(), 2);
+    }
     else if (cmd == "tab") { int t; is >> t; eng.ui().setTab(t); }
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
     else if (cmd == "ui") { int a; is >> a; eng.uiAction((ebt::UiAction)a); }
     else if (cmd == "poke") { unsigned a, v; is >> std::hex >> a >> v; snes->ram[a & 0x1ffff] = v; }
     else if (cmd == "save") { std::string n; is >> n; std::vector<uint8_t> st(4 << 20); int sz = snes_saveState(snes, st.data());
       std::ofstream(n, std::ios::binary).write((char*)st.data(), sz); }
-    else if (cmd == "load") { std::string n; is >> n; auto st = readFile(n); if (!snes_loadState(snes, st.data(), st.size())) fprintf(stderr, "load failed\n"); }
+    else if (cmd == "load") { std::string n; is >> n; if (!eng.loadState(n)) fprintf(stderr, "load failed\n"); }
+    else if (cmd == "iteminfo") {   // iteminfo first last: dump decoded item rows
+      int a, b; is >> a >> b;
+      for (int i = a; i <= b; i++) { ebt::ItemInfo it = eng.game().itemInfo(i);
+        printf("%3d %-24s t=%02x $%d who=%x str=%d | %s\n", i, eng.game().itemName(i).c_str(), it.type, it.cost, it.who, it.strength, eng.game().itemHelp(i).c_str()); }
+    }
+    else if (cmd == "iconsheet") {   // every item's icon, 16 per row
+      std::string n; is >> n;
+      ebt::Canvas cv(16 * 20, 16 * 20); cv.clear(0x261f44);
+      for (int i = 1; i < ebt::kNumItems; i++) if (eng.game().itemIsReal(i)) cv.blit(ebt::itemIcon(eng.game(), i), (i % 16) * 20 + 2, (i / 16) * 20 + 2);
+      writePng(n, cv.data(), cv.w(), cv.h(), 3);
+    }
+    else if (cmd == "times") { double e, cp, u; eng.takeTimes(e, cp, u); printf("worst: emu %.2f capture %.2f ui %.2f ms\n", e, cp, u); }
+    else if (cmd == "smooth") { const Ppu* p = snes->ppu; int fixedN = 0; for (int i = 0; i < eng.topW() * 224; i++) fixedN += eng.topFixed()[i]; printf("smooth h%d v%d sx%d sy%d fixed%d\n", p->snapH, p->snapV, eng.topShiftX4(), eng.topShiftY4(), fixedN); }
+    else if (cmd == "heardtext") printf("text: %s\n", eng.guide().recentText().c_str());
+    else if (cmd == "say") {   // feed text to the guide as if the game printed it
+      std::string rest; std::getline(is, rest);
+      for (unsigned char ch : rest) if (ch >= 0x20 && ch < 0x80) eng.guide().onTextChar((uint8_t)(ch + 0x30), eng.tracker());
+    }
     else if (cmd == "ram") { unsigned a, n; is >> std::hex >> a >> n; printf("%05x:", a); for (unsigned i = 0; i < n; i++) printf(" %02x", snes->ram[(a + i) & 0x1ffff]); printf("\n"); }
     else if (cmd == "dumpram") { std::string n; is >> n; std::ofstream(n, std::ios::binary).write((char*)snes->ram, 0x20000); }
     else if (cmd == "dumpvram") { std::string n; is >> n; std::ofstream(n, std::ios::binary).write((char*)snes->ppu->vram, 0x10000); }

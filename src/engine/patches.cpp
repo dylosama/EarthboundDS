@@ -22,7 +22,17 @@ enum : uint32_t {
   // Sprite table writer: 8-bit A holds the high byte of a sprite piece's
   // 16-bit screen x; the game keeps the piece only for $00 or $FF (-256..255).
   kSpriteXHighCheck = 0xC08D47,
+  // Game-state markers (found with tools/trace on the device):
+  kFileSelectOpen = 0xC1F050,      // file-select menu opens; never runs in the attract demo
+  kAttractSeqLo = 0xC4DC40,        // attract-demo scene sequencer; each scene loads a demo
+  kAttractSeqHi = 0xC4DCA0,        //   party via C4D9DD, so the tracker must ignore it
+  kKeyboardLoop = 0xC1E7E5,        // naming keyboard: per-frame input call, D = its locals
+  kTextChar = 0xC10CB6,            // window text printer: A = the game text code being drawn
 };
+
+bool Patches::keyboardActive() const {
+  return kbSeen_ && snes_ && snes_->frames - kbFrame_ <= 2;
+}
 
 static Patches* gSelf = nullptr;
 
@@ -43,13 +53,25 @@ void Patches::setWidescreen(int extraTiles) {
   tiles_ = extraTiles < 0 ? 0 : extraTiles > 12 ? 12 : extraTiles;
   if (!snes_) return;
   poke(kRowCountImm, (uint8_t)(0x22 + 2 * tiles_));
-  snes_->cpu->execHook = tiles_ ? &Patches::onExec : nullptr;
+  snes_->cpu->execHook = &Patches::onExec;   // always on: also tracks game state
 }
 
 void Patches::onExec(void* mem, uint32_t pc) {
+  if (pc == kKeyboardLoop) {
+    Snes* s = (Snes*)mem;
+    gSelf->kbDp_ = s->cpu->dp; gSelf->kbFrame_ = s->frames; gSelf->kbSeen_ = true;
+    return;
+  }
+  if (pc == kTextChar) {
+    if (gSelf->text_.size() < 4096) gSelf->text_.push_back((uint8_t)((Snes*)mem)->cpu->a);
+    return;
+  }
+  if (pc == kFileSelectOpen) { gSelf->inGame_ = true; gSelf->fileSelects_++; return; }
+  if (pc >= kAttractSeqLo && pc < kAttractSeqHi) { gSelf->inGame_ = false; return; }
   if ((pc >> 16) != 0xC0) return;
-  Cpu* cpu = ((Snes*)mem)->cpu;
   int n = gSelf->tiles_;
+  if (!n) return;
+  Cpu* cpu = ((Snes*)mem)->cpu;
   switch (pc) {
     case kRowStartStore:
     case kColLeftCall:

@@ -76,6 +76,10 @@ Ppu* ppu_init(Snes* snes) {
   Ppu* ppu = malloc(sizeof(Ppu));
   ppu->snes = snes;
   ppu->wideExtra = 0;
+  ppu->snapSrc = NULL;
+  ppu->snapLen[0] = ppu->snapLen[1] = 0;
+  ppu->bg3Mask = false;
+  ppu->bg3MaskX0 = ppu->bg3MaskX1 = ppu->bg3MaskY0 = ppu->bg3MaskY1 = 0;
   ppu_setPixelOutputFormat(ppu, ppu_pixelOutputFormatBGRX);
   return ppu;
 }
@@ -266,6 +270,17 @@ void ppu_runLine(Ppu* ppu, int line) {
   // called for lines 1-224/239
   // evaluate sprites
   memset(ppu->wideObjPixel, 0, sizeof(ppu->wideObjPixel));
+  if(line == 1) {
+    for(int i = 0; i < 128; i++) ppu->sprCx[i] = -1000;
+    ppu->snapH = ppu->bgLayer[0].hScroll;
+    ppu->snapV = ppu->bgLayer[0].vScroll;
+    if(ppu->snapSrc) {
+      for(int i = 0; i < 2; i++) {
+        int n = ppu->snapLen[i] > 512 ? 512 : ppu->snapLen[i];
+        memcpy(ppu->snapBuf[i], ppu->snapSrc + ppu->snapAdr[i], n);
+      }
+    }
+  }
   if(!ppu->forcedBlank) ppu_evaluateSprites(ppu, line - 1);
   // actual line
   if(ppu->mode == 7) ppu_calculateMode7Starts(ppu, line);
@@ -285,6 +300,10 @@ static void ppu_handlePixel(Ppu* ppu, int x, int y) {
   int b = 0, b2 = 0;
   if(!ppu->forcedBlank) {
     int mainLayer = ppu_getPixel(ppu, x, y, false, &r, &g, &b);
+    ppu->lastMainLayer = mainLayer;
+    // widescreen margins with nothing drawn in them stay black: the original game never
+    // shows its backdrop colour there, and on fixed screens it is often a bright one
+    if((x < 0 || x > 255) && mainLayer == 5) { r = g = b = 0; }
     bool colorWindowState = ppu_getWindowState(ppu, 5, x);
     if(
       ppu->clipMode == 3 ||
@@ -333,6 +352,9 @@ static void ppu_handlePixel(Ppu* ppu, int x, int y) {
     }
   }
   if(y >= 1 && y <= 239) {
+    int main = ppu->forcedBlank ? 5 : ppu->lastMainLayer;
+    ppu->wideSource[(y - 1) * PPU_WIDE_W + x + PPU_WIDE_MAX] =
+      main == 2 ? 1 : (main == 4 || main == 6) ? (0x80 | ppu->wideObjIndex[x + PPU_WIDE_MAX]) : 0;
     ppu->widePixels[(y - 1) * PPU_WIDE_W + x + PPU_WIDE_MAX] =
       ((((r << 3) | (r >> 2)) * ppu->brightness / 15) << 16) |
       ((((g << 3) | (g >> 2)) * ppu->brightness / 15) << 8) |
@@ -368,8 +390,12 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
         !ppu->layer[curLayer].subScreenWindowed || !ppu_getWindowState(ppu, curLayer, x)
       );
     }
-    // widescreen: a 32-tile-wide BG3 is the game's fixed text/window layer; do not let it wrap into the margins
-    if(layerActive && curLayer == 2 && (x < 0 || x > 255) && !ppu->bgLayer[2].tilemapWider && ppu->mode == 1) layerActive = false;
+    // widescreen: only the field map uses a 64-tile-wide tilemap that the runtime patches fill.
+    // A 32-tile-wide layer (title, text windows, fixed screens) would just wrap into the
+    // margins and show a duplicate, so leave it out there and let the backdrop show.
+    if(layerActive && curLayer < 4 && (x < 0 || x > 255) && !ppu->bgLayer[curLayer].tilemapWider && ppu->mode != 7) layerActive = false;
+    if(layerActive && curLayer == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
+       y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) layerActive = false;
     if(layerActive) {
       if(curLayer < 4) {
         // bg layer
@@ -647,6 +673,12 @@ static void ppu_evaluateSprites(Ppu* ppu, int line) {
       int palette = (ppu->oam[index + 1] & 0xe00) >> 9;
       bool hFlipped = ppu->oam[index + 1] & 0x4000;
       if(ppu->oam[index + 1] & 0x8000) row = spriteSize - 1 - row;
+      if(ppu->sprCx[index >> 1] == -1000) {
+        int cy = y + (ppu->objInterlace ? spriteSize / 2 : spriteSize) / 2;
+        if(cy > 239) cy -= 256;
+        ppu->sprCx[index >> 1] = x + spriteSize / 2;
+        ppu->sprCy[index >> 1] = cy;
+      }
       // fetch all tiles in x-range
       for(int col = 0; col < spriteSize; col += 8) {
         if(col + x > -8 - ppu->wideExtra && col + x < 256 + ppu->wideExtra) {
@@ -674,6 +706,7 @@ static void ppu_evaluateSprites(Ppu* ppu, int line) {
             if(pixel > 0 && screenCol >= -PPU_WIDE_MAX && screenCol < 256 + PPU_WIDE_MAX) {
               ppu->wideObjPixel[screenCol + PPU_WIDE_MAX] = 0x80 + 16 * palette + pixel;
               ppu->wideObjPriority[screenCol + PPU_WIDE_MAX] = (ppu->oam[index + 1] & 0x3000) >> 12;
+              ppu->wideObjIndex[screenCol + PPU_WIDE_MAX] = index >> 1;
             }
           }
         }
@@ -1119,5 +1152,30 @@ void ppu_putPixels(Ppu* ppu, uint8_t* pixels) {
   if(!ppu->frameOverscan) {
     memset(pixels + (2 * 2048), 0, 2048 * 14);
     memset(pixels + (464 * 2048), 0, 2048 * 16);
+  }
+}
+
+// Renders only BG1 and BG2 (the game's map layers) at a grid of screen points:
+// columns x0 + c*step and rows y0 + r*step (0-based), cols x rows of them, into out
+// (0x00RRGGBB). No sprites, no BG3 text windows, no colour math. Used to build the
+// explored-area map, which only keeps every few pixels, so only those are drawn.
+void ppu_renderMapLayers(Ppu* ppu, uint32_t* out, int x0, int y0, int step, int cols, int rows) {
+  int actMode = ppu->mode == 1 && ppu->bg3priority ? 8 : ppu->mode;
+  for(int r = 0; r < rows; r++) {
+    int y = y0 + r * step + 1;   // PPU lines start at 1
+    for(int i = 0; i < cols; i++) {
+      int x = x0 + i * step, pixel = 0;
+      for(int l = 0; l < layerCountPerMode[actMode]; l++) {
+        int curLayer = layersPerMode[actMode][l];
+        if(curLayer >= 2 || !ppu->layer[curLayer].mainScreenEnabled) continue;
+        pixel = ppu_getPixelForBgLayer(ppu, (x + ppu->bgLayer[curLayer].hScroll) & 0x3ff,
+                                       (y + ppu->bgLayer[curLayer].vScroll) & 0x3ff, curLayer,
+                                       prioritysPerMode[actMode][l]);
+        if(pixel > 0) break;
+      }
+      uint16_t c = ppu->cgram[pixel & 0xff];
+      int rr = c & 0x1f, g = (c >> 5) & 0x1f, b = (c >> 10) & 0x1f;
+      out[r * cols + i] = ((rr << 3 | rr >> 2) << 16) | ((g << 3 | g >> 2) << 8) | (b << 3 | b >> 2);
+    }
   }
 }

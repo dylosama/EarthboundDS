@@ -1,16 +1,37 @@
 // Bottom-screen companion UI (Party / Adventure / Stats tabs).
 #pragma once
+#include <map>
+#include <set>
+#include <string>
 #include <vector>
 #include "canvas.h"
 #include "gamedata.h"
 #include "guide.h"
 #include "tracker.h"
+#include "worldmap.h"
 
 namespace ebt {
 
+enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabCount };
 enum class UiAction { NextTab, PrevTab, ScrollUp, ScrollDown, PageLeft, PageRight };
 enum { kTouchDown = 0, kTouchMove = 1, kTouchUp = 2 };
 enum { kBottomW = 412, kBottomH = 360 };
+
+// What the bottom screen shows right now (chosen by the engine every frame).
+enum class Screen {
+  Companion,   // Party / Adventure / Stats tabs (a game is loaded)
+  Ambient,     // title, file select, cutscenes before a save is loaded: plain colour matching the top screen
+  Keyboard,    // the game's name entry is open: touch keyboard (the top-screen one is hidden)
+};
+
+// Live state of the game's naming keyboard, read from RAM by the engine.
+struct NameEntryView {
+  int prompt = -1;               // 0..6 = Ness, Paula, Jeff, Poo, King, food, thing; -1 = your own name
+  std::vector<uint8_t> name;     // game text codes typed so far
+  int curX = 0, curY = 0;        // the game's cursor (x in half-columns, as the game stores it)
+  bool small = false;            // lowercase page selected
+  bool waiting = false;          // between prompts: the game waits for A/B, no keyboard open
+};
 
 class BottomUI {
  public:
@@ -19,14 +40,60 @@ class BottomUI {
   void touch(int x, int y, int action);
   void action(UiAction a);
   void setTab(int t) { tab_ = t; }
+  void setInGame(bool v) { inGame_ = v; }
+  void setScreen(Screen s) { if (s != screen_) { down_ = false; } screen_ = s; }
+  Screen screen() const { return screen_; }
+  void setAmbient(uint32_t colour, bool credits) { ambient_ = colour; credits_ = credits; }
+  void setNameEntry(const NameEntryView& v) { entry_ = v; }
+  void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
+  // Mission unlocks/completions: pop-up when the player is on another tab, badge on Adventure.
+  void notify(const std::vector<GuideEvent>& ev);
+  void setWorldMap(const WorldMap* m) { wmap_ = m; }
+  // Development builds: test save states (slots 1..3). takeStateRequest: +slot = save, -slot = load, 0 = none.
+  void setDebugTools(bool on) { debugTools_ = on; }
+  void setStateSlots(int mask) { stateSlots_ = mask; }
+  int takeStateRequest() { int r = stateReq_; stateReq_ = 0; return r; }
+  // Keyboard cells the player tapped, as game cursor positions (x, y); the engine
+  // moves the game's cursor there and presses A, so the game does the typing.
+  std::vector<std::pair<int, int>> takeKeyRequests() { auto r = std::move(keyReq_); keyReq_.clear(); return r; }
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad };
+  void drawStateButtons(Canvas& c, int y, bool withSave);
+  bool debugTools_ = false;
+  int stateSlots_ = 0, stateReq_ = 0;
+  void drawMap(Canvas& c, uint64_t frame);
+  const WorldMap* wmap_ = nullptr;
+  int mapZoom_ = 2;              // index into the zoom levels
+  bool mapFollow_ = true;        // keep the player centred until the view is dragged
+  double mapCX_ = 0, mapCY_ = 0; // view centre in world pixels when not following
+  std::string mapSel_;           // mission whose flag was tapped
+  std::vector<std::string> pinIds_;
+  std::vector<std::pair<int, int>> pinPos_;
+  std::map<std::string, std::vector<std::vector<std::pair<int, int>>>> destCache_;   // routes per mission
+  struct Toast { std::string head, body; uint32_t colour; int timer; };
+  std::vector<Toast> toasts_;
+  std::set<std::string> visitFresh_;   // NEW tags kept while the player stays on Adventure
+  void drawToast(Canvas& c, uint64_t frame);
+  bool anyUnseen() const;
+  int heroSprite(int id) const;
+  void drawAmbient(Canvas& c);
+  void drawKeyboard(Canvas& c, uint64_t frame);
+  Screen screen_ = Screen::Ambient;
+  uint32_t ambient_ = 0;
+  uint32_t kbBgA_ = 0x6870d8, kbBgB_ = 0x78d090;   // checker sampled from the top screen
+  bool credits_ = false;
+  NameEntryView entry_;
+  std::vector<std::pair<int, int>> keyReq_;
+  int pressedKey_ = -1, pressedTimer_ = 0;   // brief highlight on the key just tapped
   void hit(int x, int y, int w, int h, int kind, int arg) { hits_.push_back({x, y, w, h, kind, arg}); }
   void tap(int x, int y);
   void drawParty(Canvas& c, uint64_t frame);
   void drawAdventure(Canvas& c);
+  void drawGoods(Canvas& c, uint64_t frame);
+  void drawControls(Canvas& c);
+  int goodsSel_ = -1;        // selected inventory slot on the Goods tab
   void drawStats(Canvas& c);
   void drawList(Canvas& c, bool items);
   int* scrollVar();
@@ -36,6 +103,7 @@ class BottomUI {
   Guide& guide_;
   std::vector<Hit> hits_;
   int tab_ = 0;
+  bool inGame_ = false;     // false on the title screen and its attract demo
   int selMember_ = 0;       // party slot
   int advChapter_ = -1;     // -1 = follow the player's progress
   int advScroll_ = 0, advMax_ = 0;
@@ -43,7 +111,7 @@ class BottomUI {
   int listScroll_[2] = {0, 0}, listMax_[2] = {0, 0};
   // touch state
   bool down_ = false, dragging_ = false;
-  int downX_ = 0, downY_ = 0, lastY_ = 0;
+  int downX_ = 0, downY_ = 0, lastY_ = 0, lastX_ = 0;
 };
 
 }  // namespace ebt

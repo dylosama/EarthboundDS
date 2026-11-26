@@ -1,5 +1,7 @@
-// The Adventure guide: chapters of main and side objectives with optional
-// auto-completion conditions evaluated against the tracker.
+// The Adventure guide: chapters of main and side missions. A mission stays
+// hidden until the game itself gives the player that goal (a line of dialogue,
+// an item, a new party member, or the previous mission finishing), so the list
+// never spoils what comes next. Extra detail sits behind an opt-in hint.
 #pragma once
 #include <string>
 #include <vector>
@@ -8,30 +10,52 @@
 
 namespace ebt {
 
+// One condition; a mission's unlock/done lists are "any of".
+//   start | after:<id> | text:<phrase> | item:<name> | party:<id>
+struct Cond {
+  std::string kind, arg;   // for text, arg is the normalised phrase (lowercase letters/digits)
+};
+
 struct Objective {
   std::string id;
   bool side = false;
-  std::string text;
-  std::string cond;      // "", "item:<name>", "party:<id>", "level:<n>", "flag:<n>"
-  bool autoTracked() const { return !cond.empty(); }
+  std::string text, hint;
+  std::vector<Cond> unlock, done;
+  // Where to go (world pixels), taken from where the relevant people and places
+  // stand in the ROM's own placement data. Empty when no single place fits.
+  std::vector<std::pair<int, int>> at;
+  bool autoTracked() const { return !done.empty(); }
 };
 struct Chapter {
   std::string title, blurb;
   std::vector<Objective> objs;
 };
 
+struct GuideEvent {
+  enum Kind { Unlocked, Completed } kind;
+  const Objective* obj;
+};
+
 class Guide {
  public:
   Guide();
   const std::vector<Chapter>& chapters() const { return ch_; }
-  // Latches any auto conditions that now hold. Returns true if something changed.
-  bool evaluate(const GameData& g, Tracker& t) const;
-  int currentChapter(const Tracker& t) const;       // first chapter with an open main objective
+  // Feed one printed game text code (from the game's text printer).
+  void onTextChar(uint8_t code, Tracker& t);
+  // Unlocks and completes missions whose conditions now hold.
+  std::vector<GuideEvent> evaluate(const GameData& g, Tracker& t) const;
+  int currentChapter(const Tracker& t) const;   // furthest chapter with an unlocked mission
+  bool chapterVisible(int i, const Tracker& t) const;
   void counts(const Tracker& t, int& mainDone, int& mainTotal, int& sideDone, int& sideTotal) const;
-  std::vector<std::string> unknownItems(const GameData& g) const;  // data validation
+  std::vector<std::string> unknownItems(const GameData& g) const;   // data validation
+  const Objective* nextMain(const Tracker& t) const;                // first unlocked, unfinished main mission
+  const std::string& recentText() const { return recent_; }        // debugging: normalised printed text
 
  private:
+  bool holds(const Cond& c, const GameData& g, const Tracker& t) const;
   std::vector<Chapter> ch_;
+  std::vector<std::string> phrases_;   // every text trigger, normalised
+  std::string recent_;                 // rolling normalised text the game printed
 };
 
 }  // namespace ebt

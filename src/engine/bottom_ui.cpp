@@ -1,7 +1,9 @@
 #include "bottom_ui.h"
+#include "icons.h"
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 
 namespace ebt {
@@ -22,34 +24,253 @@ static std::string fmt(const char* f, ...) {
 
 static const int kTabH = 24, kContentY = 28;
 
+// ---- naming keyboard -------------------------------------------------------
+// Mirrors the game's own name-entry grid. gx/gy are the game's cursor values
+// for each cell (x counts half-columns); codes are game text codes, which the
+// ROM font draws at glyph (code - 0x50), i.e. ASCII char (code - 0x30).
+namespace {
+enum KeyKind { KChar, KCase, KDontCare, KBack, KOk };
+struct KeyDef { int gx, gy; uint8_t code; KeyKind kind; int x, y, w, h; };
+
+const int kKeyW = 30, kKeyH = 36, kPitch = 33, kKeysX = 4, kKeysY = 88, kSymGap = 10;
+int keyX(int col) { return kKeysX + col * kPitch + (col >= 10 ? kSymGap : 0); }
+int keyY(int row) { return kKeysY + row * 40; }
+
+std::vector<KeyDef> buildKeys() {
+  std::vector<KeyDef> k;
+  auto ch = [&](int col, int row, int gx, uint8_t code) { k.push_back({gx, row, code, KChar, keyX(col), keyY(row), kKeyW, kKeyH}); };
+  for (int i = 0; i < 9; i++) ch(i, 0, 2 * i, 0x71 + i);          // A-I
+  for (int i = 0; i < 9; i++) ch(i, 1, 2 * i, 0x7a + i);          // J-R
+  for (int i = 0; i < 8; i++) ch(i, 2, 2 * i, 0x83 + i);          // S-Z
+  ch(8, 2, 16, 0x50);                                              // space
+  for (int i = 0; i < 10; i++) ch(i, 3, 2 * i, 0x60 + i);         // 0-9
+  static const uint8_t symA[5] = {0x5d, 0x57, 0x5e, 0x51, 0x6f}, symB[5] = {0x53, 0xae, 0x5f, 0xac, 0xaf};
+  for (int r = 0; r < 5; r++) { ch(10, r, 22, symA[r]); ch(11, r, 24, symB[r]); }
+  k.push_back({0, 4, 0, KCase, keyX(0), keyY(4), 4 * kPitch - 3, kKeyH});
+  int by = keyY(5) + 4;
+  k.push_back({0, 6, 0, KDontCare, 4, by, 150, 44});
+  k.push_back({0x11, 6, 0, KBack, 158, by, 118, 44});
+  k.push_back({0x19, 6, 0, KOk, 280, by, 128, 44});
+  return k;
+}
+const std::vector<KeyDef>& keys() { static const std::vector<KeyDef> k = buildKeys(); return k; }
+
+std::string glyph(uint8_t code) { return std::string(1, (char)(code - 0x30)); }
+uint8_t shown(uint8_t code, bool small) { return (small && code >= 0x71 && code <= 0x8a) ? code + 0x20 : code; }
+
+// EarthBound's plain window flavour: near-black fill, white rounded border.
+const uint32_t kWin = 0x101018, kWinHi = 0x2c2c50, kWinBorder = 0xf8f8f8, kWinText = 0xf8f8f8, kCursor = 0xf8d848;
+}  // namespace
+
+// Development builds only: test save states, reachable from the title screen so the
+// opening never has to be replayed. Slots are files next to the save (test1..3.st).
+void BottomUI::drawStateButtons(Canvas& c, int y, bool withSave) {
+  for (int s = 1; s <= 3; s++) {
+    bool has = stateSlots_ & (1 << s);
+    int x = 6 + (s - 1) * 136, w = 130;
+    if (withSave) {
+      c.panel(x, y, 62, 30, col::panel, col::accent);
+      std::string a = fmt("Save %d", s);
+      c.text(x + (62 - c.textWidth(a)) / 2, y + 7, a, col::accent);
+      hit(x, y, 62, 30, HStateSave, s);
+      x += 68; w = 62;
+    }
+    c.panel(x, y, w, 30, has ? col::panelHi : col::panel, has ? col::ok : col::dim);
+    std::string l = withSave ? fmt("Load %d", s) : fmt("Load test %d", s);
+    c.text(x + (w - c.textWidth(l)) / 2, y + 7, l, has ? col::ok : col::dim);
+    if (has) hit(x, y, w, 30, HStateLoad, s);
+  }
+}
+
+void BottomUI::drawAmbient(Canvas& c) {
+  c.clear(ambient_);
+  if (debugTools_ && credits_) drawStateButtons(c, 8, false);
+  if (!credits_) return;
+  int lum = (int)((ambient_ >> 16) & 0xff) * 3 + (int)((ambient_ >> 8) & 0xff) * 6 + (int)(ambient_ & 0xff);
+  uint32_t fg = lum < 1280 ? 0x9a98b0 : 0x3a3850;
+  std::string a = "Made with Claude", b = "Prompted by dylosama";
+  c.text((c.w() - c.textWidth(a)) / 2, c.h() - 44, a, fg);
+  c.text((c.w() - c.textWidth(b)) / 2, c.h() - 28, b, fg);
+}
+
+void BottomUI::drawKeyboard(Canvas& c, uint64_t frame) {
+  // the same checkerboard the game uses behind its naming screen
+  for (int y = 0; y < c.h(); y += 16)
+    for (int x = 0; x < c.w(); x += 16) c.fill(x, y, 16, 16, ((x + y) / 16) & 1 ? kbBgB_ : kbBgA_);
+
+  // header: who is being named, and the name so far
+  static const char* who[7] = {"Name him.", "Name your friend.", "Name your friend.", "Name your friend.",
+                               "Name your dog.", "Favorite food:", "Favorite thing:"};
+  static const int maxLen[7] = {5, 5, 5, 5, 6, 6, 6};
+  static const int group[5] = {1, 2, 3, 4, 40};   // overworld sprite groups (40 = King)
+  int p = entry_.prompt;
+  if (entry_.waiting) {
+    c.panel(4, 4, c.w() - 8, 76, kWin, kWinBorder);
+    std::string m = "Read the screen above, then continue.";
+    c.text((c.w() - c.textWidth(m)) / 2, 34, m, kWinText);
+    if ((frame / 20) & 1)   // the game's "more text" arrow
+      for (int i = 0; i < 5; i++) c.fill(c.w() / 2 - 4 + i, 56 + i, 9 - 2 * i, 1, kCursor);
+    // Between name prompts (and on "Are you sure?") the game waits for A or B.
+    struct Btn { const char* label; const char* sub; int x, y, w, h; } btns[2] = {
+        {"Continue", "A", 40, 130, c.w() - 80, 90},
+        {"Back", "B", 40, 236, c.w() - 80, 56}};
+    for (int i = 0; i < 2; i++) {
+      const Btn& b = btns[i];
+      bool pressed = pressedKey_ == 1000 + i && pressedTimer_ > 0;
+      c.panel(b.x, b.y, b.w, b.h, pressed ? kWinBorder : kWin, i == 0 ? kCursor : kWinBorder);
+      uint32_t fg = pressed ? kWin : kWinText;
+      int sc = i == 0 ? 2 : 1;
+      c.text(b.x + (b.w - c.textWidth(b.label, sc)) / 2, b.y + (b.h - 16 * sc) / 2, b.label, fg, sc);
+      c.text(b.x + b.w - 22, b.y + 4, b.sub, i == 0 ? kCursor : 0x8888a0);
+      hit(b.x, b.y, b.w, b.h, HButton, i);
+    }
+    if (pressedTimer_ > 0) pressedTimer_--;
+    return;
+  }
+  c.panel(4, 4, c.w() - 8, 76, kWin, kWinBorder);
+  int tx = 14;
+  if (p >= 0 && p < 5) {   // walking sprite from the ROM
+    int step = (int)((frame / 14) & 1);
+    const Image& sp = g_.sprite(group[p], 2, step);
+    c.blit(sp, 14 + (32 - sp.w * 2) / 2, 10 + (56 - sp.h * 2) / 2 + 4, 2);
+    tx = 56;
+  }
+  if (p != -3) c.text(tx, 9, p >= 0 && p < 7 ? who[p] : "Please tell me your name.", kWinText);   // -3: still opening
+  int nx = tx, ny = 30, lim = p >= 0 && p < 7 ? maxLen[p] : 0;
+  for (uint8_t ch : entry_.name) nx = c.text(nx, ny, glyph(ch), kWinText, 2);
+  bool blink = (frame / 20) & 1;
+  std::string canon = entry_.name.empty() && p >= 0 && p < 7 ? g_.defaultName(p) : std::string();
+  if (!canon.empty()) {   // the canon name, kept if the player just presses OK
+    int gx = c.text(nx, ny, canon, 0x6a6a90, 2);
+    c.text(gx + 12, ny + 12, "OK keeps this name", 0x8888a0);
+    if (blink) c.fill(nx - 3, ny + 4, 2, 24, kCursor);
+  } else
+  for (int i = (int)entry_.name.size(); i < lim; i++) {   // the game's dot placeholders
+    c.fill(nx + 4, ny + 20, 6, 6, i == (int)entry_.name.size() && blink ? kCursor : 0x8888a0);
+    nx += 16;
+  }
+  if (!lim && blink) c.fill(nx + 2, ny + 4, 3, 24, kCursor);
+
+  // keys
+  const auto& ks = keys();
+  for (size_t i = 0; i < ks.size(); i++) {
+    const KeyDef& k = ks[i];
+    bool atCursor = k.kind == KCase ? (entry_.curY == 4 && (entry_.curX == 0 || entry_.curX == 7))
+                                    : (entry_.curX == k.gx && entry_.curY == k.gy);
+    bool pressed = (int)i == pressedKey_ && pressedTimer_ > 0;
+    uint32_t bg = pressed ? kWinBorder : atCursor ? kWinHi : kWin;
+    uint32_t fg = pressed ? kWin : kWinText;
+    c.panel(k.x, k.y, k.w, k.h, bg, atCursor ? kCursor : kWinBorder);
+    std::string label;
+    int scale = 1;
+    switch (k.kind) {
+      case KChar: label = glyph(shown(k.code, entry_.small)); scale = 2; break;
+      case KCase: label = entry_.small ? "ABC  CAPITAL" : "abc  small"; break;
+      case KDontCare: label = "Don't Care"; break;
+      case KBack: label = "Backspace"; break;
+      case KOk: label = "OK"; break;
+    }
+    int lw = c.textWidth(label, scale);
+    int ly = k.y + (k.h - 16 * scale) / 2 + (scale == 2 ? 1 : 0);
+    c.text(k.x + (k.w - lw) / 2, ly, label, fg, scale);
+    if (k.kind == KChar && k.code == 0x50) c.fill(k.x + 8, k.y + k.h - 9, k.w - 16, 2, fg);   // space bar mark
+    hit(k.x, k.y, k.w, k.h, HKey, (int)i);
+  }
+  if (pressedTimer_ > 0) pressedTimer_--;
+}
+
 void BottomUI::draw(Canvas& c, uint64_t frame) {
   hits_.clear();
   c.setFont(&g_.font());
   c.resetClip();
+  if (screen_ == Screen::Ambient) { drawAmbient(c); return; }
+  if (screen_ == Screen::Keyboard) { drawKeyboard(c, frame); return; }
   // checkerboard backdrop
   c.clear(col::bg);
   for (int y = 0; y < c.h(); y += 12)
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, col::bg2);
 
-  static const char* names[3] = {"Party", "Adventure", "Stats"};
-  int tw = c.w() / 3;
-  for (int i = 0; i < 3; i++) {
+  static const char* names[TabCount] = {"Party", "Goods", "Map", "Adventure", "Stats"};
+  int tw = c.w() / TabCount;
+  for (int i = 0; i < TabCount; i++) {
     int x = i * tw + 1, w = tw - 2;
     bool sel = i == tab_;
-    c.panel(x, 1, w, kTabH, sel ? col::panelHi : col::panel, sel ? col::accent : col::dim);
+    // Adventure pulses while it holds a mission the player has not looked at yet.
+    bool badge = i == TabAdventure && !sel && anyUnseen();
+    bool pulse = badge && ((frame / 20) & 1);
+    c.panel(x, 1, w, kTabH, sel ? col::panelHi : pulse ? 0x4a3a20 : col::panel,
+            sel || badge ? col::accent : col::dim);
     int lw = c.textWidth(names[i]);
-    c.text(x + (w - lw) / 2, 5, names[i], sel ? col::accent : col::text);
+    c.text(x + (w - lw) / 2, 5, names[i], sel || badge ? col::accent : col::text);
+    if (badge) { c.fill(x + w - 14, 7, 7, 7, col::mainC); c.fill(x + w - 13, 6, 5, 9, col::mainC); }
     hit(x, 0, w, kTabH + 2, HTab, i);
   }
-  if (tab_ == 0) drawParty(c, frame);
-  else if (tab_ == 1) drawAdventure(c);
+  if (tab_ != TabAdventure) visitFresh_.clear();
+  if (tab_ == TabParty) drawParty(c, frame);
+  else if (tab_ == TabGoods) drawGoods(c, frame);
+  else if (tab_ == TabMap) drawMap(c, frame);
+  else if (tab_ == TabAdventure) drawAdventure(c);
   else drawStats(c);
   c.resetClip();
+  drawToast(c, frame);
+}
+
+// Overworld sprite group for a hero as the game currently draws them: Ness wears his
+// pajamas (group 6) while event flag 533 is set, on the first night before he dresses.
+int BottomUI::heroSprite(int id) const {
+  if (id == 1 && g_.eventFlag(533)) return 6;
+  return id;
+}
+
+bool BottomUI::anyUnseen() const {
+  for (auto& id : t_.unlocked) if (!t_.seen.count(id)) return true;
+  return false;
+}
+
+void BottomUI::notify(const std::vector<GuideEvent>& ev) {
+  if (ev.empty()) return;
+  // A save loaded mid-story settles many missions at once: one summary, not a flood.
+  if (ev.size() > 3) {
+    toasts_.push_back({"Adventure updated", "Your missions have caught up with your story.", col::accent, 240});
+    return;
+  }
+  for (auto& e : ev) {
+    if (e.kind == GuideEvent::Unlocked)
+      toasts_.push_back({e.obj->side ? "New side mission!" : "New main mission!", e.obj->text,
+                         e.obj->side ? col::sideC : col::mainC, 300});
+    else
+      toasts_.push_back({"Mission complete!", e.obj->text, col::ok, 180});
+  }
+  if (toasts_.size() > 6) toasts_.erase(toasts_.begin(), toasts_.end() - 6);
+}
+
+void BottomUI::drawToast(Canvas& c, uint64_t frame) {
+  (void)frame;
+  if (toasts_.empty()) return;
+  // On the Adventure tab the list itself shows what changed (NEW tags), so no pop-up there.
+  if (tab_ == TabAdventure) { toasts_.clear(); return; }
+  Toast& t = toasts_.front();
+  int shown = std::min(14, toasts_.front().timer);   // slide out over the last frames
+  int y = 30 - (14 - shown) * 5;
+  int w = c.w() - 16, x = 8;
+  int lines = c.textWrap(x + 12, 0, w - 24, t.body, 0, false);
+  lines = std::min(lines, 3);
+  int h = 26 + lines * 13 + 6;
+  c.panel(x, y, w, h, 0x15122a, t.colour);
+  c.fill(x + 3, y + 3, 4, h - 6, t.colour);
+  c.text(x + 12, y + 4, t.head, t.colour);
+  std::string tap = "Tap to view";
+  if (t.head != "Mission complete!") c.text(x + w - 10 - c.textWidth(tap), y + 4, tap, col::dim);
+  c.setClip(x, y, x + w, y + h - 3);
+  c.textWrap(x + 12, y + 20, w - 24, t.body, col::text);
+  c.resetClip();
+  hit(x, y, w, h, HToast, 0);
+  if (--t.timer <= 0) toasts_.erase(toasts_.begin());
 }
 
 void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   int members[4], n = 0;
-  for (int s = 0; s < kMaxParty && n < 4; s++) {
+  for (int s = 0; inGame_ && s < kMaxParty && n < 4; s++) {
     int id = g_.partyMember(s);
     if (id >= 1 && id <= 4) members[n++] = id;
   }
@@ -73,7 +294,7 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
     int step = down ? 0 : (int)((frame / 14) & 1);
     static const int turn[8] = {2, 2, 2, 3, 2, 2, 2, 1};
     int dir = sel && !down ? turn[(frame / 90) & 7] : 2;
-    const Image& sp = g_.sprite(members[i], dir, step);
+    const Image& sp = g_.sprite(heroSprite(members[i]), dir, step);
     c.blit(sp, x + 5 + (32 - sp.w * 2) / 2, y + 8 + (48 - sp.h * 2), 2, down);
     c.text(x + 40, y + 3, ci.name, col::text);
     c.text(x + 40, y + 16, fmt("Lv %d", ci.level), col::accent);
@@ -86,7 +307,8 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   }
   // detail for the selected member
   CharInfo ci = g_.character(members[selMember_]);
-  int y0 = kContentY + ch + 4, h = 222;
+  int y0 = kContentY + ch + 4, h = c.h() - y0 - 2;   // fill down to the bottom edge
+  const int row = 16, foot = y0 + h - 70;               // stat/goods row height; wallet + "Now" block
   c.panel(2, y0, c.w() - 4, h, col::panel, col::border);
   c.text(10, y0 + 4, ci.name, col::accent);
   c.text(10 + c.textWidth(ci.name) + 8, y0 + 4, fmt("Level %d   Exp %u", ci.level, ci.exp), col::text);
@@ -95,16 +317,16 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   static const char* sn[7] = {"Offense", "Defense", "Speed", "Guts", "Vitality", "IQ", "Luck"};
   int sv[7] = {ci.offense, ci.defense, ci.speed, ci.guts, ci.vitality, ci.iq, ci.luck};
   for (int i = 0; i < 7; i++) {
-    c.text(10, y0 + 40 + i * 14, sn[i], col::dim);
+    c.text(10, y0 + 40 + i * row, sn[i], col::dim);
     std::string v = fmt("%d", sv[i]);
-    c.text(96 - c.textWidth(v), y0 + 40 + i * 14, v, col::text);
+    c.text(96 - c.textWidth(v), y0 + 40 + i * row, v, col::text);
   }
-  c.fill(106, y0 + 40, 1, 7 * 14, col::dim);
+  c.fill(106, y0 + 40, 1, 7 * row, col::dim);
   c.text(114, y0 + 38, "Goods", col::dim);
   int count = 0;
   for (int i = 0; i < kInvSlots; i++) {
     if (!ci.items[i]) continue;
-    int cx = 114 + (count / 7) * 146, cy = y0 + 52 + (count % 7) * 14;
+    int cx = 114 + (count / 7) * 146, cy = y0 + 52 + (count % 7) * row;
     bool eq = false;
     for (uint8_t e : ci.equip) if (e == i + 1) eq = true;
     if (eq) c.text(cx, cy, "E", col::ok);
@@ -112,46 +334,292 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
     count++;
   }
   if (!count) c.text(124, y0 + 52, "(empty)", col::dim);
-  c.fill(8, y0 + 156, c.w() - 16, 1, col::dim);
-  c.text(10, y0 + 162, fmt("Wallet  $%u", g_.money()), col::text);
-  c.text(150, y0 + 162, fmt("ATM  $%u", g_.bank()), col::text);
+  c.fill(8, foot, c.w() - 16, 1, col::dim);
+  c.text(10, foot + 6, fmt("Wallet  $%u", g_.money()), col::text);
+  c.text(150, foot + 6, fmt("ATM  $%u", g_.bank()), col::text);
   int md, mt, sd, st;
   guide_.counts(t_, md, mt, sd, st);
   const auto& chs = guide_.chapters();
   int cur = guide_.currentChapter(t_);
-  c.text(10, y0 + 178, "Now:", col::dim);
-  c.text(40, y0 + 178, chs[cur].title, col::accent);
-  for (auto& o : chs[cur].objs)
-    if (!o.side && !t_.done.count(o.id)) {
-      c.setClip(0, 0, c.w() - 8, c.h());
-      c.textWrap(10, y0 + 192, c.w() - 24, o.text, col::text);
-      c.setClip(0, 0, c.w(), y0 + h - 2);
-      break;
-    }
+  c.text(10, foot + 22, "Now:", col::dim);
+  c.text(40, foot + 22, guide_.chapterVisible(cur, t_) ? chs[cur].title : std::string("Your adventure"), col::accent);
+  const Objective* nx = guide_.nextMain(t_);
+  c.setClip(0, 0, c.w() - 8, y0 + h - 2);
+  c.textWrap(10, foot + 36, c.w() - 24, nx ? nx->text : std::string("Explore! A new goal will appear here when you find one."),
+             nx ? col::text : col::dim);
   c.resetClip();
+}
+
+static const char* itemKind(const ItemInfo& it) {
+  switch (it.type) {
+    case 0x10: case 0x11: return "Weapon";
+    case 0x14: return "Body gear";
+    case 0x18: return "Arm gear";
+    case 0x1c: return "Other gear";
+    case 0x20: case 0x2c: return "Food";
+    case 0x24: return "Drink / medicine";
+    case 0x28: return "Condiment";
+    case 0x30: return "Recovery";
+    case 0x34: case 0x35: return "Battle item";
+    case 0x08: return "Broken item";
+    case 0x04: return "Companion doll";
+    default: return "Key item";
+  }
+}
+
+void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
+  int members[4], n = 0;
+  for (int s = 0; inGame_ && s < kMaxParty && n < 4; s++) {
+    int id = g_.partyMember(s);
+    if (id >= 1 && id <= 4) members[n++] = id;
+  }
+  if (n == 0) {
+    c.panel(40, 140, c.w() - 80, 40, col::panel, col::border);
+    std::string m = "Start or load a game to see your goods.";
+    c.text((c.w() - c.textWidth(m)) / 2, 152, m, col::dim);
+    return;
+  }
+  if (selMember_ >= n) selMember_ = 0;
+  // member chips: walking sprite, name, slots used
+  const int cw = 100, chH = 38;
+  for (int i = 0; i < 4; i++) {
+    int x = 2 + i * (cw + 3), y = kContentY;
+    bool sel = i == selMember_ && i < n;
+    c.panel(x, y, cw, chH, sel ? col::panelHi : col::panel, i < n ? (sel ? col::accent : col::border) : col::dim);
+    if (i >= n) continue;
+    CharInfo ci = g_.character(members[i]);
+    const Image& sp = g_.sprite(heroSprite(members[i]), 2, sel ? (int)((frame / 14) & 1) : 0);
+    c.blit(sp, x + 5, y + (chH - sp.h) / 2);
+    c.text(x + 26, y + 3, ci.name, sel ? col::accent : col::text);
+    int used = 0;
+    for (int k = 0; k < kInvSlots; k++) used += ci.items[k] != 0;
+    c.text(x + 26, y + 19, fmt("%d/%d", used, kInvSlots), used == kInvSlots ? col::hpLow : col::dim);
+    hit(x, y, cw, chH, HMember, i);
+  }
+  CharInfo ci = g_.character(members[selMember_]);
+  // slot grid, two columns of seven like the game's own Goods window
+  const int gy = kContentY + chH + 4, cellW = 202, cellH = 25;
+  static const char* eqTag[4] = {"W", "B", "A", "O"};
+  for (int k = 0; k < kInvSlots; k++) {
+    int x = 2 + (k / 7) * (cellW + 4), y = gy + (k % 7) * cellH;
+    int id = ci.items[k];
+    bool sel = k == goodsSel_ && id;
+    c.panel(x, y, cellW, cellH - 2, sel ? col::panelHi : id ? col::panel : col::bg2, sel ? col::accent : id ? col::border : 0x3a3458);
+    if (!id) continue;
+    c.blit(itemIcon(g_, id), x + 4, y + 3);
+    c.setClip(x, y, x + cellW - 22, y + cellH);
+    c.text(x + 24, y + 3, g_.itemName(id), col::text);
+    c.resetClip();
+    for (int e = 0; e < 4; e++)
+      if (ci.equip[e] == k + 1) {   // equipped: weapon / body / arms / other
+        c.panel(x + cellW - 20, y + 4, 16, 15, col::ok, col::ok);
+        c.text(x + cellW - 16, y + 3, eqTag[e], col::bg);
+      }
+    hit(x, y, cellW, cellH - 2, HSlot, k);
+  }
+  // details for the selected item
+  int dy = gy + 7 * cellH + 2, dh = c.h() - dy - 2;
+  c.panel(2, dy, c.w() - 4, dh, col::panel, col::border);
+  int id = goodsSel_ >= 0 && goodsSel_ < kInvSlots ? ci.items[goodsSel_] : 0;
+  if (!id) {
+    std::string m = "Tap an item to see what it does.";
+    c.text((c.w() - c.textWidth(m)) / 2, dy + dh / 2 - 7, m, col::dim);
+    return;
+  }
+  ItemInfo it = g_.itemInfo(id);
+  c.blit(itemIcon(g_, id), 10, dy + 8, 2);
+  c.text(50, dy + 4, g_.itemName(id), col::accent);
+  bool equipped = false;
+  for (int e = 0; e < 4; e++) equipped = equipped || ci.equip[e] == goodsSel_ + 1;
+  std::string line = itemKind(it);
+  if (equipped) line += "  -  equipped";
+  if (it.type == 0x10 || it.type == 0x11) line += fmt("  -  Offense +%d", it.strength);
+  c.text(50, dy + 18, line, equipped ? col::ok : col::text);
+  int x = 50, y2 = dy + 32;
+  if (it.equippable()) {   // who can equip it, as small sprites of the four heroes
+    x = c.text(x, y2, "Equip:", col::dim) + 4;
+    for (int w = 0; w < 4; w++) {
+      if (!(it.who & (1 << w))) continue;
+      const Image& sp = g_.sprite(w + 1, 2, 0);
+      c.blit(sp, x, y2 - 6);
+      x += sp.w + 2;
+    }
+    x += 8;
+  }
+  c.text(x, y2, it.cost ? fmt("Sells for $%d", it.cost / 2) : std::string("Can't be sold"), col::dim);
+  std::string help = g_.itemHelp(id);
+  c.setClip(8, dy + 48, c.w() - 8, dy + dh - 2);
+  c.textWrap(10, dy + 50, c.w() - 22, help.empty() ? std::string(itemKind(it)) + "." : help, 0xd8d0f0, true, 13);
+  c.resetClip();
+}
+
+// The one control layout, shown on the device so it is always discoverable.
+void BottomUI::drawControls(Canvas& c) {
+  int top = kContentY + 24;
+  c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
+  struct Row { const char* key; const char* what; } game[] = {
+      {"D-pad / Left stick", "Move, and move cursors"},
+      {"A", "Open the menu, confirm, read signs"},
+      {"B", "Cancel, go back, delete a letter"},
+      {"Y  or  L1", "Talk to / Check (quick action)"},
+      {"X", "Town map"},
+      {"R1", "Bicycle bell"},
+      {"Start / Select", "As on the original controller"},
+  }, comp[] = {
+      {"L2 / R2", "Previous / next tab"},
+      {"Right stick", "Scroll the list"},
+      {"L3 / R3", "Previous / next member, chapter, page; map zoom"},
+      {"Touch", "Everything on this screen"},
+      {"Back", "Press twice to quit"},
+  };
+  int y = top + 6;
+  c.text(12, y, "Game (top screen)", col::accent);
+  y += 16;
+  for (auto& r : game) { c.text(16, y, r.key, col::text); c.text(150, y, r.what, col::dim); y += 14; }
+  y += 6;
+  c.text(12, y, "Companion (this screen)", col::accent);
+  y += 16;
+  for (auto& r : comp) { c.text(16, y, r.key, col::text); c.text(150, y, r.what, col::dim); y += 14; }
+}
+
+// ---- map --------------------------------------------------------------------
+static const double kZoom[4] = {0.5, 1, 2, 3};   // canvas pixels per map pixel (1 map px = 4 world px)
+
+void BottomUI::drawMap(Canvas& c, uint64_t frame) {
+  const int top = kContentY, foot = 30, bottom = c.h() - foot;
+  const int w = c.w(), h = bottom - top, midX = w / 2, midY = top + h / 2;
+  if (!wmap_ || wmap_->empty() || !inGame_ || !g_.partyMember(0)) {
+    c.panel(30, 140, w - 60, 54, col::panel, col::border);
+    std::string a = "Your map fills in as you explore.", b = "Walk around and it will draw itself here.";
+    c.text((w - c.textWidth(a)) / 2, 148, a, col::text);
+    c.text((w - c.textWidth(b)) / 2, 166, b, col::dim);
+    return;
+  }
+  double z = kZoom[mapZoom_];
+  if (mapFollow_) { mapCX_ = g_.posX(); mapCY_ = g_.posY(); }
+  double cmx = mapCX_ / WorldMap::kScale, cmy = mapCY_ / WorldMap::kScale;   // centre in map pixels
+  // the explored map; unseen places stay as the dark checkerboard
+  for (int y = top; y < bottom; y++) {
+    int my = (int)std::floor(cmy + (y - midY) / z);
+    for (int x = 0; x < w; x++) {
+      int mx = (int)std::floor(cmx + (x - midX) / z);
+      int32_t v = wmap_->at(mx, my);
+      c.fill(x, y, 1, 1, v >= 0 ? (uint32_t)v : (((x >> 4) + (y >> 4)) & 1) ? col::bg2 : col::bg);
+    }
+  }
+  auto toCanvas = [&](int wx, int wy, int& x, int& y) {
+    x = midX + (int)std::lround((wx / (double)WorldMap::kScale - cmx) * z);
+    y = midY + (int)std::lround((wy / (double)WorldMap::kScale - cmy) * z);
+  };
+  c.setClip(0, top, w, bottom);
+  // Flags: where to go for each active mission. Indoor destinations resolve to the
+  // building entrance while you are elsewhere; off-screen flags become edge arrows.
+  pinIds_.clear();
+  pinPos_.clear();
+  for (auto& ch : guide_.chapters())
+    for (auto& o : ch.objs) {
+      if (o.at.empty() || !t_.unlocked.count(o.id) || t_.done.count(o.id)) continue;
+      auto& chains = destCache_[o.id];
+      if (chains.empty()) for (auto& p : o.at) chains.push_back(g_.entranceChain(p.first, p.second));
+      for (auto& chain : chains) {
+        // the step of the route closest to where the player is now
+        std::pair<int, int> best = chain[0];
+        long bestD = -1;
+        for (auto& p : chain) {
+          long dx = p.first - g_.posX(), dy = p.second - g_.posY(), d = dx * dx + dy * dy;
+          if (bestD < 0 || d < bestD) { bestD = d; best = p; }
+        }
+        int x, y;
+        toCanvas(best.first, best.second, x, y);
+        bool sel = o.id == mapSel_;
+        uint32_t fc = o.side ? col::sideC : col::mainC;
+        pinIds_.push_back(o.id);
+        pinPos_.push_back(best);
+        int idx = (int)pinIds_.size() - 1;
+        if (x >= 6 && x < w - 6 && y >= top + 20 && y < bottom - 2) {
+          int bob = (int)((frame / 10) % 4 == 0);
+          c.fill(x, y - 18 - bob, 2, 18, 0x281c30);                                     // pole
+          for (int i = 0; i < 7; i++) c.fill(x + 2, y - 18 - bob + i, 12 - i * 2 + (sel ? 3 : 0), 1, fc);   // pennant
+          c.fill(x - 3, y - 1, 8, 2, 0x281c30);                                        // base
+          if (sel) c.frame(x - 5, y - 23, 22, 26, col::accent);
+          hit(x - 10, y - 26, 28, 32, HPin, idx);
+        } else {
+          // arrow on the edge of the view, pointing the way
+          double ang = std::atan2(y - midY, x - midX);
+          double ex = std::cos(ang), ey = std::sin(ang);
+          double t = std::min((w / 2 - 12) / std::max(1e-6, std::fabs(ex)), (h / 2 - 12) / std::max(1e-6, std::fabs(ey)));
+          int ax = midX + (int)(ex * t), ay = midY + (int)(ey * t);
+          for (int i = 0; i < 9; i++)
+            for (int j = -i / 2; j <= i / 2; j++) {
+              double bx = ex * (i - 8), by = ey * (i - 8);
+              c.fill(ax + (int)std::lround(bx - ey * j), ay + (int)std::lround(by + ex * j), 2, 2, fc);
+            }
+          if (sel) c.frame(ax - 10, ay - 10, 20, 20, col::accent);
+          hit(ax - 12, ay - 12, 24, 24, HPin, idx);
+        }
+      }
+    }
+  // the player: lead character's sprite with a pulsing ring
+  int px, py;
+  toCanvas(g_.posX(), g_.posY(), px, py);
+  int r = 9 + (int)((frame / 6) % 6);
+  for (int a = 0; a < 48; a++) {
+    double t = a * 3.14159265 / 24;
+    c.fill(px + (int)(std::cos(t) * r), py - 8 + (int)(std::sin(t) * r * 0.6), 1, 1, col::accent);
+  }
+  const Image& sp = g_.sprite(heroSprite(g_.partyMember(0)), 2, (int)((frame / 14) & 1));
+  c.blit(sp, px - sp.w / 2, py - sp.h);
+  c.resetClip();
+  // footer: selected mission, zoom and recentre
+  c.panel(0, bottom, w, foot, col::panel, col::border);
+  std::string sel;
+  for (auto& ch : guide_.chapters()) for (auto& ob : ch.objs) if (ob.id == mapSel_) sel = ob.text;
+  c.setClip(4, bottom, w - 116, c.h());
+  c.text(8, bottom + 7, sel.empty() ? std::string("Flags show where to go. Tap one to see the mission.") : sel, sel.empty() ? col::dim : col::text);
+  c.resetClip();
+  struct B { const char* l; int kind, arg; } btn[3] = {{"-", HZoom, -1}, {"+", HZoom, 1}, {"Me", HRecenter, 0}};
+  for (int i = 0; i < 3; i++) {
+    int bx = w - 110 + i * 36, by = bottom + 4;
+    bool on = btn[i].kind == HRecenter && mapFollow_;
+    c.panel(bx, by, 32, 22, on ? col::panelHi : col::panel, col::accent);
+    c.text(bx + (32 - c.textWidth(btn[i].l)) / 2, by + 3, btn[i].l, col::accent);
+    hit(bx, by, 32, 22, btn[i].kind, btn[i].arg);
+  }
 }
 
 void BottomUI::drawAdventure(Canvas& c) {
   const auto& chs = guide_.chapters();
   int cur = guide_.currentChapter(t_);
-  int ci = advChapter_ < 0 ? cur : std::min(advChapter_, (int)chs.size() - 1);
-  const Chapter& ch = chs[ci];
+  int ci = advChapter_ < 0 ? cur : std::min(advChapter_, cur);   // never page past the story so far
   int y = kContentY;
+  if (!guide_.chapterVisible(ci, t_)) {
+    c.panel(30, 140, c.w() - 60, 54, col::panel, col::border);
+    std::string a = "Your adventure hasn't begun yet.", b = "Missions appear here as the game gives them to you.";
+    c.text((c.w() - c.textWidth(a)) / 2, 148, a, col::text);
+    c.text((c.w() - c.textWidth(b)) / 2, 166, b, col::dim);
+    return;
+  }
+  const Chapter& ch = chs[ci];
   c.panel(2, y, c.w() - 4, 58, col::panel, col::border);
+  bool canPrev = ci > 0 && guide_.chapterVisible(ci - 1, t_), canNext = ci < cur;
   for (int i = 0; i < 9; i++) {  // the ROM font has no angle brackets, so draw the arrows
-    c.fill(10 + i, y + 28 - i, 1, 1 + 2 * i, ci > 0 ? col::accent : col::dim);
-    c.fill(c.w() - 11 - i, y + 28 - i, 1, 1 + 2 * i, ci + 1 < (int)chs.size() ? col::accent : col::dim);
+    c.fill(10 + i, y + 28 - i, 1, 1 + 2 * i, canPrev ? col::accent : col::dim);
+    c.fill(c.w() - 11 - i, y + 28 - i, 1, 1 + 2 * i, canNext ? col::accent : col::dim);
   }
   hit(0, y, 34, 58, HChapPrev, 0);
   hit(c.w() - 34, y, 34, 58, HChapNext, 0);
   hit(34, y, c.w() - 68, 58, HChapAuto, 0);
-  std::string head = fmt("Chapter %d of %d", ci + 1, (int)chs.size());
+  std::string head = fmt("Chapter %d", ci + 1);
   if (ci == cur) head += "  (you are here)";
   c.text(34, y + 3, head, ci == cur ? col::ok : col::dim);
   c.text(34, y + 16, ch.title, col::accent);
-  int md = 0, mt = 0, sd = 0, st = 0;
-  for (auto& o : ch.objs) { bool d = t_.done.count(o.id); if (o.side) { st++; sd += d; } else { mt++; md += d; } }
-  std::string pr = fmt("Main %d/%d   Side %d/%d", md, mt, sd, st);
+  int md = 0, mt = 0, sd = 0, st = 0;   // only what has been revealed
+  for (auto& o : ch.objs) {
+    if (!t_.unlocked.count(o.id)) continue;
+    bool d = t_.done.count(o.id);
+    if (o.side) { st++; sd += d; } else { mt++; md += d; }
+  }
+  std::string pr = st ? fmt("Main %d/%d   Side %d/%d", md, mt, sd, st) : fmt("Main %d/%d", md, mt);
   c.text(c.w() - 36 - c.textWidth(pr), y + 16, pr, col::text);
   c.textWrap(34, y + 30, c.w() - 70, ch.blurb, col::dim, true, 12);
 
@@ -161,24 +629,43 @@ void BottomUI::drawAdventure(Canvas& c) {
   bool nextShown = false;
   for (size_t i = 0; i < ch.objs.size(); i++) {
     const Objective& o = ch.objs[i];
+    if (!t_.unlocked.count(o.id)) continue;   // the game has not given this one yet
     bool done = t_.done.count(o.id);
+    bool fresh = !t_.seen.count(o.id) || visitFresh_.count(o.id);
+    bool showHint = !o.hint.empty() && t_.hints.count(o.id);
     int tx = 34, tw = c.w() - tx - 10;
     int lines = c.textWrap(tx, 0, tw, o.text, 0, false);
-    int h = std::max(30, 18 + lines * 13 + 4);
+    int hintLines = showHint ? c.textWrap(tx, 0, tw, "Hint: " + o.hint, 0, false) : 0;
+    int h = std::max(30, 18 + lines * 13 + 4 + (hintLines ? hintLines * 13 + 4 : 0));
     bool next = !done && !o.side && !nextShown && ci == cur;
     if (next) nextShown = true;
     if (oy + h > top && oy < bottom) {
-      c.panel(2, oy, c.w() - 4, h - 2, next ? col::panelHi : col::panel, next ? col::accent : col::dim);
+      c.panel(2, oy, c.w() - 4, h - 2, next ? col::panelHi : col::panel, fresh ? col::accent : next ? col::accent : col::dim);
       c.fill(4, oy + 2, 3, h - 6, o.side ? col::sideC : col::mainC);
-      // checkbox
+      // checkbox (tap to tick by hand)
       c.frame(12, oy + 6, 14, 14, done ? col::ok : col::border);
       if (done) { c.fill(15, oy + 9, 8, 8, col::ok); }
+      hit(2, std::max(oy, top), 30, h - 2, HCheck, (int)i);
       std::string tag = o.side ? "SIDE" : "MAIN";
       int ex = c.text(tx, oy + 2, tag, o.side ? col::sideC : col::mainC);
-      if (next) ex = c.text(ex + 8, oy + 2, "NEXT", col::accent);
-      if (o.autoTracked()) c.text(ex + 8, oy + 2, "auto", col::dim);
+      if (fresh) ex = c.text(ex + 8, oy + 2, "NEW", col::accent);
+      else if (next) ex = c.text(ex + 8, oy + 2, "NEXT", col::accent);
+      if (!o.hint.empty() && !done) {   // opt-in hint, so the mission text itself never spoils
+        std::string hl = showHint ? "Hide hint" : "Hint";
+        int hw = c.textWidth(hl) + 12, hx = c.w() - 10 - hw;
+        if (!o.at.empty()) {   // show where to go on the Map tab
+          int mw = c.textWidth("Map") + 12, mx = hx - mw - 6;
+          c.panel(mx, oy + 2, mw, 14, col::panel, col::sideC);
+          c.text(mx + 6, oy + 2, "Map", col::sideC);
+          hit(mx - 4, std::max(oy, top), mw + 8, 20, HShowOnMap, (int)i);
+        }
+        c.panel(hx, oy + 2, hw, 14, showHint ? col::panelHi : col::panel, col::accent);
+        c.text(hx + 6, oy + 2, hl, col::accent);
+        hit(hx - 6, std::max(oy, top), hw + 12, 20, HHint, (int)i);
+      }
       c.textWrap(tx, oy + 15, tw, o.text, done ? col::dim : col::text);
-      hit(2, std::max(oy, top), c.w() - 4, h - 2, HObjective, (int)i);
+      if (showHint) c.textWrap(tx, oy + 15 + lines * 13 + 4, tw, "Hint: " + o.hint, 0xc8b878);
+      if (fresh && t_.seen.insert(o.id).second) { visitFresh_.insert(o.id); t_.dirty = true; }   // NEW stays for this visit
     }
     oy += h;
   }
@@ -211,9 +698,11 @@ void BottomUI::drawList(Canvas& c, bool items) {
 }
 
 void BottomUI::drawStats(Canvas& c) {
-  static const char* pages[3] = {"Overview", "Items", "Enemies"};
-  for (int i = 0; i < 3; i++) {
-    int w = 100, x = 2 + i * (w + 3), y = kContentY;
+  static const char* pages[5] = {"Overview", "Items", "Enemies", "Controls", "Testing"};
+  int np = debugTools_ ? 5 : 4;
+  if (statsPage_ >= np) statsPage_ = 0;
+  for (int i = 0; i < np; i++) {
+    int w = (c.w() - 4) / np - 3, x = 2 + i * (w + 3), y = kContentY;
     bool sel = i == statsPage_;
     c.panel(x, y, w, 20, sel ? col::panelHi : col::panel, sel ? col::accent : col::dim);
     c.text(x + (w - c.textWidth(pages[i])) / 2, y + 2, pages[i], sel ? col::accent : col::text);
@@ -221,6 +710,15 @@ void BottomUI::drawStats(Canvas& c) {
   }
   if (statsPage_ == 1) { drawList(c, true); return; }
   if (statsPage_ == 2) { drawList(c, false); return; }
+  if (statsPage_ == 3) { drawControls(c); return; }
+  if (statsPage_ == 4) {   // development builds only
+    int top = kContentY + 24;
+    c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
+    c.text(12, top + 8, "Test save states", col::accent);
+    c.textWrap(12, top + 26, c.w() - 24, "Snapshots of the whole game for testing. Load one from here, or from the title screen to skip the opening. They do not replace your real save.", col::dim);
+    drawStateButtons(c, top + 80, true);
+    return;
+  }
   int top = kContentY + 24;
   c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
   uint64_t secs = t_.playFrames / 60;
@@ -231,7 +729,7 @@ void BottomUI::drawStats(Canvas& c) {
   int md, mt, sd, st;
   guide_.counts(t_, md, mt, sd, st);
   int sanct = 0;
-  for (int i = 1; i <= 8; i++) sanct += t_.done.count("sanct" + std::to_string(i));
+  for (auto& p : t_.heard) sanct += p.rfind("recordedthemelodyof", 0) == 0;   // the game's own melody lines
   struct Row { const char* label; int v, m; uint32_t colr; } rows[] = {
       {"Story", md, mt, col::mainC},
       {"Side quests", sd, st, col::sideC},
@@ -265,8 +763,8 @@ void BottomUI::drawStats(Canvas& c) {
 }
 
 int* BottomUI::scrollVar() {
-  if (tab_ == 1) return &advScroll_;
-  if (tab_ == 2 && statsPage_ > 0) return &listScroll_[statsPage_ - 1];
+  if (tab_ == TabAdventure) return &advScroll_;
+  if (tab_ == TabStats && statsPage_ > 0) return &listScroll_[statsPage_ - 1];
   return nullptr;
 }
 
@@ -274,32 +772,83 @@ void BottomUI::tap(int x, int y) {
   for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
     const Hit& h = *it;
     if (x < h.x || y < h.y || x >= h.x + h.w || y >= h.y + h.h) continue;
-    int nch = (int)guide_.chapters().size();
-    int cur = advChapter_ < 0 ? guide_.currentChapter(t_) : advChapter_;
+    int story = guide_.currentChapter(t_);
+    int cur = advChapter_ < 0 ? story : std::min(advChapter_, story);
     switch (h.kind) {
       case HTab: tab_ = h.arg; break;
-      case HMember: selMember_ = h.arg; break;
-      case HChapPrev: advChapter_ = std::max(0, cur - 1); advScroll_ = 0; break;
-      case HChapNext: advChapter_ = std::min(nch - 1, cur + 1); advScroll_ = 0; break;
+      case HMember: if (selMember_ != h.arg) goodsSel_ = -1; selMember_ = h.arg; break;
+      case HSlot: goodsSel_ = goodsSel_ == h.arg ? -1 : h.arg; break;
+      case HPin:
+        if (h.arg < (int)pinIds_.size()) {   // select it and bring it into view
+          mapSel_ = pinIds_[h.arg]; mapFollow_ = false;
+          mapCX_ = pinPos_[h.arg].first; mapCY_ = pinPos_[h.arg].second;
+        }
+        break;
+      case HZoom: mapZoom_ = std::clamp(mapZoom_ + h.arg, 0, 3); break;
+      case HRecenter: mapFollow_ = true; break;
+      case HShowOnMap: {
+        const Objective& o = guide_.chapters()[cur].objs[h.arg];
+        if (!o.at.empty()) {
+          auto chain = g_.entranceChain(o.at[0].first, o.at[0].second);
+          std::pair<int, int> best = chain[0];
+          long bestD = -1;
+          for (auto& p : chain) {
+            long dx = p.first - g_.posX(), dy = p.second - g_.posY(), d = dx * dx + dy * dy;
+            if (bestD < 0 || d < bestD) { bestD = d; best = p; }
+          }
+          tab_ = TabMap; mapFollow_ = false; mapCX_ = best.first; mapCY_ = best.second; mapSel_ = o.id;
+        }
+        break;
+      }
+      case HChapPrev: if (guide_.chapterVisible(cur - 1, t_)) { advChapter_ = cur - 1; advScroll_ = 0; } break;
+      case HChapNext: advChapter_ = std::min(story, cur + 1); advScroll_ = 0; break;
       case HChapAuto: advChapter_ = -1; advScroll_ = 0; break;
       case HStatsPage: statsPage_ = h.arg; break;
-      case HObjective: {
+      case HStateSave: stateReq_ = h.arg; break;
+      case HStateLoad: stateReq_ = -h.arg; break;
+      case HKey: {
+        const KeyDef& k = keys()[h.arg];
+        if (k.kind == KCase) keyReq_.push_back(entry_.small ? std::make_pair(0, 4) : std::make_pair(7, 4));
+        else if (k.kind == KOk && entry_.name.empty() && entry_.prompt >= 0) {
+          keyReq_.push_back({0, 6});      // Don't Care fills in the canon name first...
+          keyReq_.push_back({0x19, 6});   // ...then OK accepts it
+        }
+        else keyReq_.push_back({k.gx, k.gy});
+        pressedKey_ = h.arg; pressedTimer_ = 8;
+        break;
+      }
+      case HButton:   // plain pad press: x = -1, y = SNES button (8 = A, 0 = B)
+        keyReq_.push_back({-1, h.arg == 0 ? 8 : 0});
+        pressedKey_ = 1000 + h.arg; pressedTimer_ = 8;
+        break;
+      case HCheck: {   // tick or untick by hand
         const Objective& o = guide_.chapters()[cur].objs[h.arg];
         if (t_.done.count(o.id)) t_.done.erase(o.id); else t_.done.insert(o.id);
         t_.dirty = true;
         break;
       }
+      case HHint: {
+        const Objective& o = guide_.chapters()[cur].objs[h.arg];
+        if (t_.hints.count(o.id)) t_.hints.erase(o.id); else t_.hints.insert(o.id);
+        t_.dirty = true;
+        break;
+      }
+      case HToast: tab_ = TabAdventure; advChapter_ = -1; advScroll_ = 0; toasts_.clear(); break;
     }
     return;
   }
 }
 
 void BottomUI::touch(int x, int y, int action) {
-  if (action == kTouchDown) { down_ = true; dragging_ = false; downX_ = x; downY_ = lastY_ = y; }
+  if (action == kTouchDown) { down_ = true; dragging_ = false; downX_ = lastX_ = x; downY_ = lastY_ = y; }
   else if (action == kTouchMove && down_) {
-    if (!dragging_ && std::abs(y - downY_) > 6) dragging_ = true;
-    if (dragging_) if (int* s = scrollVar()) *s -= y - lastY_;
-    lastY_ = y;
+    if (!dragging_ && (std::abs(y - downY_) > 6 || std::abs(x - downX_) > 6)) dragging_ = true;
+    if (dragging_ && tab_ == TabMap && screen_ == Screen::Companion) {   // drag the map around
+      if (mapFollow_) { mapCX_ = g_.posX(); mapCY_ = g_.posY(); mapFollow_ = false; }
+      double k = WorldMap::kScale / kZoom[mapZoom_];
+      mapCX_ -= (x - lastX_) * k; mapCY_ -= (y - lastY_) * k;
+    } else if (dragging_) if (int* s = scrollVar()) *s -= y - lastY_;
+    lastX_ = x; lastY_ = y;
   } else if (action == kTouchUp && down_) {
     down_ = false;
     if (!dragging_) tap(x, y);
@@ -307,22 +856,24 @@ void BottomUI::touch(int x, int y, int action) {
 }
 
 void BottomUI::action(UiAction a) {
-  int nch = (int)guide_.chapters().size();
-  int cur = advChapter_ < 0 ? guide_.currentChapter(t_) : advChapter_;
+  int story = guide_.currentChapter(t_);
+  int cur = advChapter_ < 0 ? story : std::min(advChapter_, story);
   switch (a) {
-    case UiAction::NextTab: tab_ = (tab_ + 1) % 3; break;
-    case UiAction::PrevTab: tab_ = (tab_ + 2) % 3; break;
+    case UiAction::NextTab: tab_ = (tab_ + 1) % TabCount; break;
+    case UiAction::PrevTab: tab_ = (tab_ + TabCount - 1) % TabCount; break;
     case UiAction::ScrollUp: if (int* s = scrollVar()) *s -= 28; break;
     case UiAction::ScrollDown: if (int* s = scrollVar()) *s += 28; break;
     case UiAction::PageLeft:
-      if (tab_ == 0) selMember_ = (selMember_ + 3) % 4;
-      else if (tab_ == 1) { advChapter_ = std::max(0, cur - 1); advScroll_ = 0; }
-      else statsPage_ = (statsPage_ + 2) % 3;
+      if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 3) % 4; goodsSel_ = -1; }
+      else if (tab_ == TabMap) mapZoom_ = std::max(0, mapZoom_ - 1);
+      else if (tab_ == TabAdventure) { if (guide_.chapterVisible(cur - 1, t_)) advChapter_ = cur - 1; advScroll_ = 0; }
+      else statsPage_ = (statsPage_ + (debugTools_ ? 4 : 3)) % (debugTools_ ? 5 : 4);
       break;
     case UiAction::PageRight:
-      if (tab_ == 0) selMember_ = (selMember_ + 1) % 4;
-      else if (tab_ == 1) { advChapter_ = std::min(nch - 1, cur + 1); advScroll_ = 0; }
-      else statsPage_ = (statsPage_ + 1) % 3;
+      if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 1) % 4; goodsSel_ = -1; }
+      else if (tab_ == TabMap) mapZoom_ = std::min(3, mapZoom_ + 1);
+      else if (tab_ == TabAdventure) { advChapter_ = std::min(story, cur + 1); advScroll_ = 0; }
+      else statsPage_ = (statsPage_ + 1) % (debugTools_ ? 5 : 4);
       break;
   }
 }

@@ -2,6 +2,7 @@
 // in the loaded copy and CPU hooks adjust registers at known code addresses.
 #pragma once
 #include <cstdint>
+#include <vector>
 
 struct Snes;
 
@@ -12,12 +13,29 @@ class Patches {
   void attach(Snes* snes);
   // extraTiles: additional 8-pixel columns kept loaded on each side of the screen.
   void setWidescreen(int extraTiles);
+  // True once the player has reached the file-select menu (new game or continue),
+  // false during the title screen's attract demo, which loads demo parties and flags.
+  bool inGame() const { return inGame_; }
+  void setInGame(bool v) { inGame_ = v; }
+  int fileSelectCount() const { return fileSelects_; }   // bumps each time the file-select menu opens
+  // Naming keyboard: its input loop runs every frame while it is on screen.
+  // Its locals sit at the direct page the routine uses (captured each frame).
+  bool keyboardActive() const;
+  uint16_t keyboardDp() const { return kbDp_; }
+  // Game text codes printed since the last call (every character the game draws in a window).
+  std::vector<uint8_t> takeText() { std::vector<uint8_t> r; r.swap(text_); return r; }
 
  private:
   static void onExec(void* mem, uint32_t pc);
   void poke(uint32_t addr, uint8_t value);
   Snes* snes_ = nullptr;
   int tiles_ = 0;
+  bool inGame_ = false;
+  int fileSelects_ = 0;
+  uint16_t kbDp_ = 0;
+  uint32_t kbFrame_ = 0;
+  bool kbSeen_ = false;
+  std::vector<uint8_t> text_;
 };
 
 }  // namespace ebt

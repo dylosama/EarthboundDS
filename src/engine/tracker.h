@@ -3,6 +3,7 @@
 #pragma once
 #include <bitset>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include "gamedata.h"
@@ -15,7 +16,12 @@ struct Tracker {
   std::bitset<256> enemiesSeen;
   std::bitset<8> membersJoined;      // by character id
   int maxLevel = 0;
+  bool introDone = false;            // the player has walked Ness themselves after the opening
   std::set<std::string> done;        // guide objective ids completed (auto-latched or ticked)
+  std::set<std::string> unlocked;    // missions the game has given the player
+  std::set<std::string> seen;        // unlocked missions the player has looked at (clears the NEW badge)
+  std::set<std::string> hints;       // missions whose hint the player chose to reveal
+  std::set<std::string> heard;       // text-trigger phrases the game has printed
   bool dirty = false;
 
   void update(const GameData& g);    // call once per game frame

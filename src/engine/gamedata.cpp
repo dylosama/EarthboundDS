@@ -1,4 +1,5 @@
 #include "gamedata.h"
+#include <cstdlib>
 #include <cstring>
 
 namespace ebt {
@@ -9,6 +10,11 @@ static const size_t kEnemyTable = 0x159589;       // 94-byte records, name[25] a
 static const size_t kFontWidths = 0x210C7A;       // 96 bytes, then 96 * 32 bytes of glyphs
 static const size_t kSpriteGroups = 0x2F133F;     // 4-byte pointers
 static const size_t kSpritePalettes = 0x030000;   // 8 * 16 colours
+// Door lists per 256x256 area (32 x 40 areas): 1280 four-byte pointers to a count,
+// then 5-byte entries (y, x in 8-px tiles within the area, type, 16-bit pointer into
+// bank CF). Type 2 is a door to another place; its record holds the destination y
+// and x in 8-px tiles at +6 and +8.
+static const size_t kDoorAreas = 0x100000;
 // WRAM
 static const int kCharStruct = 0x99CE, kCharSize = 95;
 static const int kMoney = 0x9831, kBank = 0x9835;
@@ -47,7 +53,121 @@ bool GameData::attach(const uint8_t* rom, size_t romSize, const uint8_t* ram) {
   memcpy(font_.glyph, rom + kFontWidths + 96, 96 * 32);
   font_.loaded = true;
   spriteCache_.clear(); spriteKey_.clear();
+  doors_.clear();
+  for (int k = 0; k < 1280; k++) {
+    const uint8_t* a = rom_ + kDoorAreas + 4 * k;
+    uint32_t p = a[0] | a[1] << 8 | a[2] << 16;
+    if (p < 0xC00000 || p - 0xC00000 + 2 >= romSize_) continue;
+    size_t o = p - 0xC00000;
+    int n = rd16(rom_ + o);
+    o += 2;
+    for (int i = 0; i < n && i < 64 && o + 5 <= romSize_; i++, o += 5) {
+      if (rom_[o + 2] != 2) continue;
+      size_t d = 0x0F0000 + rd16(rom_ + o + 3);
+      if (d + 10 > romSize_) continue;
+      Door door;
+      door.sx = (k % 32) * 256 + rom_[o + 1] * 8;
+      door.sy = (k / 32) * 256 + rom_[o] * 8;
+      door.dy = (rd16(rom_ + d + 6) & 0x3fff) * 8;
+      door.dx = (rd16(rom_ + d + 8) & 0x3fff) * 8;
+      doors_.push_back(door);
+    }
+  }
   return true;
+}
+
+static const size_t kTextDict = 0x08CDED;         // 768 four-byte pointers to dictionary words
+
+
+ItemInfo GameData::itemInfo(int id) const {
+  ItemInfo it;
+  if (!rom_ || id <= 0 || id >= kNumItems) return it;
+  const uint8_t* p = rom_ + kItemTable + 39 * id;
+  it.type = p[25];
+  it.cost = rd16(p + 26);
+  it.who = p[28] & 0x0f;
+  it.strength = p[31];
+  return it;
+}
+
+std::string GameData::decodeScript(size_t off, int maxBytes) const {
+  std::string s;
+  for (int n = 0; n < maxBytes && off < romSize_; n++) {
+    uint8_t b = rom_[off++];
+    if (b == 0x02) break;                                  // end of text
+    if (b >= 0x50 && b < 0xB0) { char c = (char)(b - 0x30); s += c == '@' ? ' ' : c; continue; }
+    if (b >= 0x15 && b <= 0x17 && off < romSize_) {        // dictionary word
+      int k = (b - 0x15) * 256 + rom_[off++];
+      size_t a = kTextDict + 4 * k;
+      size_t w = (((size_t)rom_[a + 2] & 0x3f) << 16) | (rom_[a + 1] << 8) | rom_[a];
+      for (int i = 0; i < 40 && w + i < romSize_ && rom_[w + i]; i++) {
+        uint8_t d = rom_[w + i];
+        if (d >= 0x50 && d < 0xB0) { char c = (char)(d - 0x30); s += c == '@' ? ' ' : c; }
+      }
+      continue;
+    }
+    if (b == 0x00 || b == 0x01 || b == 0x03) { if (!s.empty() && s.back() != ' ') s += ' '; continue; }
+    if (b == 0x13 || b == 0x14) continue;                  // wait for a button: nothing to show
+    if (b == 0x1C && off + 1 < romSize_ && rom_[off] == 0x05) {   // insert an item name
+      s += itemName(rom_[off + 1]);
+      off += 2;
+      continue;
+    }
+    if ((b == 0x08 || b == 0x0A) && off + 4 <= romSize_) {  // call / jump to another script
+      uint32_t ptr = rd32(rom_ + off);
+      off += 4;
+      if (ptr >= 0xC00000 && maxBytes > 40) s += decodeScript(ptr - 0xC00000, maxBytes / 2);
+      if (b == 0x0A) break;
+      continue;
+    }
+    break;   // other control codes carry arguments we do not need here
+  }
+  while (!s.empty() && s.back() == ' ') s.pop_back();
+  return s;
+}
+
+// 7 prompts x 7 names, 6 bytes each (zero-padded), in the order the naming screens ask.
+static const size_t kDefaultNames = 0x15F4CF;
+
+std::string GameData::defaultName(int prompt, int choice) const {
+  if (!rom_ || prompt < 0 || prompt > 6 || choice < 0 || choice > 6) return "";
+  return decodeText(rom_ + kDefaultNames + 42 * prompt + 6 * choice, 6);
+}
+
+std::string GameData::itemHelp(int id) const {
+  if (!rom_ || id <= 0 || id >= kNumItems) return "";
+  uint32_t ptr = rd32(rom_ + kItemTable + 39 * id + 35);
+  if (ptr < 0xC00000) return "";
+  std::string s = decodeScript(ptr - 0xC00000);
+  if (!s.empty() && s[0] == ' ') s.erase(0, 1);
+  if (!s.empty() && s[0] == '<') {   // descriptions open by echoing "<Item name>"
+    size_t e = s.find('>');
+    if (e != std::string::npos) s.erase(0, e + 1);
+  }
+  while (!s.empty() && s[0] == ' ') s.erase(0, 1);
+  std::string o;   // collapse runs of spaces
+  for (char ch : s) if (!(ch == ' ' && !o.empty() && o.back() == ' ')) o += ch;
+  return o;
+}
+
+std::vector<std::pair<int, int>> GameData::entranceChain(int x, int y) const {
+  std::vector<std::pair<int, int>> chain{{x, y}};
+  for (int hop = 0; hop < 4; hop++) {
+    // the door whose destination is closest to the point leads into its room
+    const Door* best = nullptr;
+    long bestD = 360L * 360L;
+    for (auto& d : doors_) {
+      long dx = d.dx - x, dy = d.dy - y, dd = dx * dx + dy * dy;
+      if (dd < bestD) { bestD = dd; best = &d; }
+    }
+    if (!best) break;
+    x = best->sx; y = best->sy;
+    bool seen = false;
+    for (auto& p : chain) seen = seen || (std::abs(p.first - x) < 64 && std::abs(p.second - y) < 64);
+    if (seen) break;
+    chain.push_back({x, y});
+  }
+  return chain;
 }
 
 int GameData::findItem(const std::string& name) const {
