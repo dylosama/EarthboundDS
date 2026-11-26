@@ -88,6 +88,15 @@ void BottomUI::drawAmbient(Canvas& c) {
   if (!credits_) return;
   int lum = (int)((ambient_ >> 16) & 0xff) * 3 + (int)((ambient_ >> 8) & 0xff) * 6 + (int)(ambient_ & 0xff);
   uint32_t fg = lum < 1280 ? 0x9a98b0 : 0x3a3850;
+  if (resume_) {   // the app was closed mid-game: offer to pick up right there
+    int w = 300, h = 74, x = (c.w() - w) / 2, y = 128;
+    c.panel(x, y, w, h, kWin, kCursor);
+    std::string t = "Continue where you left off";
+    c.text(x + (w - c.textWidth(t)) / 2, y + 14, t, kCursor);
+    std::string s = "Back to the moment you closed the game";
+    c.text(x + (w - c.textWidth(s)) / 2, y + 40, s, kWinText);
+    hit(x, y, w, h, HStateLoad, kResumeSlot);
+  }
   std::string a = "Made with Claude", b = "Prompted by dylosama";
   c.text((c.w() - c.textWidth(a)) / 2, c.h() - 44, a, fg);
   c.text((c.w() - c.textWidth(b)) / 2, c.h() - 28, b, fg);

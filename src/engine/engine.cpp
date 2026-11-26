@@ -80,6 +80,7 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   mapPath_ = saveDir + "/earthbound.map";
   saveDir_ = saveDir;
   refreshStateSlots();
+  ui_.setResume(std::ifstream(saveDir_ + "/resume.st").good());
   lastSram_ = readFile(srmPath_);
   if (!lastSram_.empty()) snes_loadBattery(snes_, lastSram_.data(), (int)lastSram_.size());
   tracker_ = Tracker();
@@ -539,7 +540,8 @@ void Engine::runFrame() {
   if (!snes_) return;
   int req = ui_.takeStateRequest();   // between frames, never mid-frame
   if (req > 0) { saveState(statePath(req)); refreshStateSlots(); }
-  if (req < 0) loadState(statePath(-req));
+  if (req == -BottomUI::kResumeSlot) { if (loadState(saveDir_ + "/resume.st")) ui_.setResume(false); }
+  else if (req < 0) loadState(statePath(-req));
   for (int b = 0; b < 12; b++)   // timed holds from the debug interface
     if (heldFrames_[b] > 0 && --heldFrames_[b] == 0) setButton(b, false);
   driveKeyboard();
@@ -605,6 +607,15 @@ void Engine::saveBattery() {
   if (buf == lastSram_) return;
   std::ofstream(srmPath_, std::ios::binary).write((const char*)buf.data(), n);
   lastSram_ = buf;
+}
+
+// The app is going to the background or closing: if a game is under way, keep an
+// exact snapshot so the next start can carry on from this very moment.
+void Engine::suspend() {
+  if (!snes_) return;
+  flush();
+  if (patches_.inGame() && game_.partyMember(0) && !startFlow_ && !namingSeq_)
+    saveState(saveDir_ + "/resume.st");
 }
 
 void Engine::flush() {

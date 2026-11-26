@@ -348,7 +348,7 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_uiAction(JNIEnv*, jclass, jint
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setPaused(JNIEnv*, jclass, jboolean paused) {
   gPaused = paused;
   std::lock_guard<std::mutex> g(gLock);
-  if (gEngine && paused) gEngine->flush();
+  if (gEngine && paused) gEngine->suspend();
   if (gAudio) { if (paused) AAudioStream_requestPause(gAudio); else AAudioStream_requestStart(gAudio); }
 }
 

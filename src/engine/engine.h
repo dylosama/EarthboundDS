@@ -27,6 +27,7 @@ class Engine {
   int widescreen() const { return wideExtra_; }
   void runFrame();                       // one 60 Hz game tick + UI redraw
   void flush();                          // write saves now (call on pause/exit)
+  void suspend();                        // flush, plus a resume snapshot if a game is under way
 
   // Video. Pixels are 0x00RRGGBB.
   const uint32_t* topPixels() const { return top_.data(); }

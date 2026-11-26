@@ -1,42 +1,93 @@
-# EB Thor
+# Earthbound DS
 
-A dual-screen, widescreen runtime for EarthBound (USA), aimed at the AYN Thor.
+A dual-screen way to play EarthBound (USA) on the AYN Thor: the game on the top
+screen in widescreen, and a touch companion on the bottom screen that helps a
+first-time player find their way without spoiling the story.
 
-**No game content is included.** You supply your own ROM; names, fonts, sprites
-and maps are read from it at runtime, and patches are applied in memory only.
+**No game content is included.** You supply your own legally dumped ROM. Names,
+fonts, sprites, maps and text are read from it at runtime, and every change to the
+game is a patch applied in memory only.
 
-## What works
-- Game runs on an embedded SNES core (LakeSnes, MIT) with battery saves.
-- Widescreen: 400x224 (16:9). The renderer draws 72 extra columns per side and
-  the game's map loader is patched at runtime to fill them. Toggle: `setWidescreen`.
-- Bottom screen (412x360, 3x on the Thor's lower panel):
-  - Party: animated walking sprites, HP/PP, stats, inventory, money, next objective.
-  - Adventure: chaptered main/side objectives; some tick automatically.
-  - Stats: play time, story/side/melody progress, item list, enemy list.
-- Android app: picks the ROM once, shows the companion on a second display if
-  the system exposes one, otherwise side by side on one screen.
+Status: **beta 0.1**.
 
-## Not done yet
-See the status notes in the project conversation: battle screen, map tab,
-120 fps interpolation, enemy tracking, flag-based auto-tracking.
+## What it does
 
-## Build
-Desktop (needs SDL2 for the windowed frontend; the headless tool needs nothing):
+**Top screen**
+- Widescreen 400x224 (16:9): the map loader is patched to fill the wider view.
+- Smooth scrolling: the camera glides between pixels while you walk (the original
+  steps 1 or 2 pixels at a time), and the one-frame scroll hitch when walking right
+  or down is gone. Steady 60 fps, scaled by the GPU.
+
+**Bottom screen**
+- **Party**: animated sprites (Ness wears his pajamas on the first night), HP/PP,
+  stats, goods, money and the current goal.
+- **Goods**: every member's items with icons, the game's own descriptions, and how
+  each piece of gear compares with what that member wears now.
+- **Map**: an automatically drawn map of everywhere you have been, with your
+  position and where your missions lead.
+- **Adventure**: spoiler-free main and side missions that follow the story, with
+  "New mission!" pop-ups and optional hints for the tricky ones.
+- **Stats**: play time, completion, items found and an enemy compendium (tap an
+  enemy you have met for its stats, possible drop and how often you have fought it).
+- **Settings**: smooth scrolling, widescreen, touch battles, touch menus and more.
+
+**Touch everywhere**
+- **Naming**: an EarthBound-styled touch keyboard replaces the game's own; OK keeps
+  the canon name.
+- **Battles**: enemies, rolling HP/PP for the party and big command buttons; the
+  game's command window is hidden on the top screen while the bottom one shows it.
+- **Menus**: every game menu (Goods, Equip, Who?, shops, battle Goods/PSI...) appears
+  as buttons in the game's own layout. A tap moves the game's cursor there and
+  confirms, so the game itself does everything as usual.
+- **Continue where you left off**: if the app is closed mid-game, the title screen
+  offers to resume from that exact moment.
+
+## Controls
+
+| Button | Game |
+|---|---|
+| D-pad / left stick | Move, move cursors |
+| A | Menu, confirm, read signs |
+| B | Cancel, back |
+| Y or L1 | Talk to / Check |
+| X | Town map |
+| R1 | Bicycle bell |
+| Start / Select | As on the original |
+
+| Button | Companion |
+|---|---|
+| L2 / R2 | Previous / next tab |
+| Right stick | Scroll |
+| L3 / R3 | Previous / next member, chapter, page; map zoom |
+| Back | Press twice to quit |
+
+## Building
+
+Android (the AYN Thor runs it on its top display and drives the lower display with
+the companion):
+
+    cd android
+    echo "sdk.dir=/path/to/android-sdk" > local.properties
+    gradle assembleDebug
+
+Needs NDK 26.3.11579264 and CMake 3.22.1 from the Android SDK. On first start the
+app asks for your ROM.
+
+Desktop (SDL2 window for the game and companion; the headless test tool needs
+nothing extra):
 
     cmake -S . -B build -G Ninja && ninja -C build
     ./build/ebthor path/to/rom.sfc
 
-Android:
-
-    cd android && echo "sdk.dir=/path/to/android-sdk" > local.properties
-    gradle assembleDebug
-
-## Controls on the handheld
-Face buttons by position (bottom = B, right = A), L1/R1 = L/R.
-L2/R2 switch companion tabs, right stick scrolls, stick clicks page within a tab.
-Touch works everywhere on the bottom screen.
-
 ## Layout
-- `third_party/lakesnes` core, with small additions (wide rendering, debug hooks)
-- `src/engine` engine, runtime patches, companion UI, guide, tracker
-- `src/platform` desktop frontend, `android/` app, `tools/` dev tools
+
+- `third_party/lakesnes`: the SNES core, with additions for wide rendering,
+  sub-pixel scrolling and a faster line renderer
+- `src/engine`: engine, runtime patches, companion UI, guide, tracker, world map
+- `android/`: the app; `tools/`: headless runner and tracer used for testing
+
+## Credits and licences
+
+Made with Claude, prompted by dylosama. Third-party code and its licences are listed
+in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). EarthBound is a trademark of its
+owners; this project is not affiliated with or endorsed by them.

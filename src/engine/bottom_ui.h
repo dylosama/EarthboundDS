@@ -92,6 +92,9 @@ class BottomUI {
   // Development builds: test save states (slots 1..3). takeStateRequest: +slot = save, -slot = load, 0 = none.
   void setDebugTools(bool on) { debugTools_ = on; }
   void setStateSlots(int mask) { stateSlots_ = mask; }
+  // A snapshot from when the app was last closed mid-game (offered on the title screen).
+  static const int kResumeSlot = 99;
+  void setResume(bool available) { resume_ = available; }
   int takeStateRequest() { int r = stateReq_; stateReq_ = 0; return r; }
   // Keyboard cells the player tapped, as game cursor positions (x, y); the engine
   // moves the game's cursor there and presses A, so the game does the typing.
@@ -103,6 +106,7 @@ class BottomUI {
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
+  bool resume_ = false;
   void drawMap(Canvas& c, uint64_t frame);
   const WorldMap* wmap_ = nullptr;
   int mapZoom_ = 2;              // index into the zoom levels
