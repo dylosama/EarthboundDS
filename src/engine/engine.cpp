@@ -1,4 +1,5 @@
 #include "engine.h"
+#include <cctype>
 #include <map>
 #include <memory>
 #include <thread>
@@ -441,7 +442,7 @@ bool Engine::updateBattle() {
     ppu->bg3CellMaskOn = false;
     if (++battleGone_ > 120) {   // a later battle is a new one
       battleCounted_ = false; battleFrames_ = 0; cmdRecorded_ = false;
-      lastCmd_ = MenuView(); lastActive_ = 0; battleWon_ = false; battleStart_.clear();
+      lastCmd_ = MenuView(); lastActive_ = 0; battleWon_ = false; battleStart_.clear(); memberHp_.clear(); smashWait_ = mortalWait_ = 0;
       for (int& i : prevId_) i = 0;
     }
     // After a win the victory screen stays a moment while the field comes back.
@@ -468,6 +469,13 @@ bool Engine::updateBattle() {
       tracker_.enemiesSeen[id] = true;   // the compendium lists enemies once defeated
       tracker_.dirty = true;
       ui_.toastCompendium(id, game_.enemyName(id));
+    }
+    if (enemy && prevId_[s] == id && hp != prevHp_[s]) {   // its HP moved: show it on its box
+      if (hp < prevHp_[s]) {
+        ui_.battleFx(BottomUI::FxDamage, s, prevHp_[s] - hp);
+        if (smashWait_ > 0) { ui_.battleFx(BottomUI::FxSmash, s); smashWait_ = 0; }
+        if (hp == 0) ui_.battleFx(BottomUI::FxDefeated, s);
+      } else ui_.battleFx(BottomUI::FxHeal, s, hp - prevHp_[s]);
     }
     prevId_[s] = enemy ? id : 0;
     prevHp_[s] = hp;
@@ -575,6 +583,39 @@ bool Engine::updateBattle() {
   bool gained = false;
   for (auto& kv : battleStart_) gained = gained || game_.character(kv.first).exp > kv.second.exp;
   if (battleCounted_ && v.foes.empty() && standing && gained) battleWon_ = true;
+  // Party members: their HP target moves the moment a blow or a heal lands.
+  for (int s = 0; s < kMaxParty; s++) {
+    int id = game_.partyMember(s);
+    if (id < 1 || id > 4) continue;
+    int now = game_.character(id).hpTarget;
+    auto p = memberHp_.find(id);
+    if (p != memberHp_.end() && p->second != now && battleFrames_ > 2) {
+      if (now < p->second) {
+        ui_.battleFx(BottomUI::FxDamage, -id, p->second - now);
+        if (mortalWait_ > 0) { ui_.battleFx(BottomUI::FxMortal, -id); mortalWait_ = 0; }
+      } else ui_.battleFx(BottomUI::FxHeal, -id, now - p->second);
+    }
+    memberHp_[id] = now;
+  }
+  // The game's big-letter banner (SMAAAASH!!, YOU WON!): a run of consecutive tiles with the
+  // row under it 0x10 further on. While enemies stand it is a smash; it lands on the next hit.
+  {
+    bool banner = false;
+    for (int y = 0; y < 10 && !banner; y++)
+      for (int x = 0; x + 4 < 32 && !banner; x++) {
+        int run = 0;
+        for (int k = 0; k < 5; k++) {
+          int a = tile(x + k, y) & 0x3ff, b = tile(x + k, y + 1) & 0x3ff;
+          if (a < 0x40 || b != a + 0x10 || (k && a != (tile(x + k - 1, y) & 0x3ff) + 1)) break;
+          run++;
+        }
+        banner = run == 5;
+      }
+    if (banner && !bannerPrev_ && !v.foes.empty()) smashWait_ = 90;
+    bannerPrev_ = banner;
+    if (smashWait_ > 0) smashWait_--;
+    if (mortalWait_ > 0) mortalWait_--;
+  }
   // A tapped enemy while choosing a target: step the game's cursor over to it, then confirm.
   {
     int cur = -1;
@@ -650,6 +691,22 @@ void Engine::applyBg3Mask() {
 // New things in the bag (dropped in battle, found in presents, given, bought): a pop-up
 // each. The whole party's goods are counted together, so passing items between members
 // or equipping does not count; a member joining or leaving starts the count afresh.
+// Battle lines that have no number to read from memory: a miss, a dodge, a mortal blow.
+void Engine::battleText(const std::vector<uint8_t>& printed) {
+  if (battleGone_ > 0) { battleTxt_.clear(); return; }
+  for (uint8_t code : printed) {
+    if (code < 0x50 || code >= 0xB0) continue;
+    char ch = (char)(code - 0x30);
+    if (!std::isalnum((unsigned char)ch)) continue;
+    battleTxt_ += (char)std::tolower((unsigned char)ch);
+    if (battleTxt_.size() > 64) battleTxt_.erase(0, battleTxt_.size() - 32);
+    auto ends = [&](const char* s) { size_t n = std::strlen(s); return battleTxt_.size() >= n && battleTxt_.compare(battleTxt_.size() - n, n, s) == 0; };
+    if (ends("dodgedquickly")) ui_.battleFx(BottomUI::FxDodge, 0);
+    else if (ends("justmissed")) ui_.battleFx(BottomUI::FxMiss, 0);
+    else if (ends("mortaldamage")) mortalWait_ = 60;
+  }
+}
+
 void Engine::noticeNewItems() {
   std::map<int, int> have;
   std::vector<int> party;
@@ -977,6 +1034,7 @@ void Engine::runFrame(bool shown) {
   frame_++;
   if (!shown) {   // keep the game state and companion data current, skip all drawing
     std::vector<uint8_t> printed = patches_.takeText();
+    battleText(printed);
     bool playing = patches_.inGame() && game_.partyMember(0) && !startFlow_;
     if (playing) { for (uint8_t ch : printed) guide_.onTextChar(ch, tracker_); tracker_.update(game_); }
     return;
@@ -1014,6 +1072,7 @@ void Engine::runFrame(bool shown) {
   std::vector<uint8_t> printed = patches_.takeText();
   if (playing) for (uint8_t ch : printed) guide_.onTextChar(ch, tracker_);
   for (uint8_t ch : printed) { rawText_.push_back(ch); if (rawText_.size() > 400) rawText_.erase(rawText_.begin()); }
+  battleText(printed);
   // After saving, "End" makes the game ask for the power to be switched off, and it then
   // waits forever. Offer the console's reset instead (the save is already written).
   if (!printed.empty()) {

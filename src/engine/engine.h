@@ -32,7 +32,8 @@ class Engine {
   // Video. Pixels are 0x00RRGGBB.
   const uint32_t* topPixels() const { return top_.data(); }
   const Patches& patches() const { return patches_; }
-  std::vector<uint8_t> rawText_;   // tests: the last codes the game's text printer drew
+  std::vector<uint8_t> rawText_;
+  bool bannerSeen() const { return bannerPrev_; }   // tests: the big-letter banner is up   // tests: the last codes the game's text printer drew
   int topW() const { return topW_; }
   int topH() const { return 224; }
   // Sub-pixel scrolling. When the camera is following the walking player, the game
@@ -108,6 +109,11 @@ class Engine {
   bool invKnown_ = false;
   void noticeNewItems();
   bool battleWon_ = false;
+  std::map<int, int> memberHp_;   // battle effects: each member's HP as last seen
+  bool bannerPrev_ = false;
+  int smashWait_ = 0, mortalWait_ = 0;
+  std::string battleTxt_;
+  void battleText(const std::vector<uint8_t>& printed);
   int targetWant_ = -1, targetTries_ = 0, targetCool_ = 0, targetDir_ = 0, targetLast_ = -1;   // stepping the target cursor to a tapped enemy            // this battle was won (victory screen)
   std::map<int, CharInfo> battleStart_;   // the party as this battle began
   int equipQuiet_ = 0;          // frames after a bottom-screen equip with no menu screen

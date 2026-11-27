@@ -521,6 +521,8 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   int rowH = n <= 4 ? 26 : 20;
   int need = n <= 1 ? 100 : 20 + n * rowH;
   const int H = std::min(184, std::max(118, need));
+  if (b.started) fxBox_.clear();   // kept between frames: a defeated enemy's box is still where it was
+  fxBox_[-active] = {lx, 4, pw, H};
   gameFrame(c, lx, 4, pw, H, false);
   checker(c, lx + 8, 12, pw - 16, H - 16);
   bool blink = (frame / 8) & 1;
@@ -563,6 +565,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       c.frame(rx + 7, 11, pw - 14, H - 14, kCursor);
       c.frame(rx + 8, 12, pw - 16, H - 16, kCursor);
     }
+    fxBox_[f.slot] = {rx + 4, 8, 66, H - 8};   // effects land on its picture
     if (f.target) hit(rx, 4, pw, H, HFoe, f.slot);   // choosing a target: tap it
     // the enemy as it looks in battle on the left; its name and HP beside it
     const int sx = rx + 12, sw = 58, colX = rx + 76, colW = pw - 88;
@@ -595,6 +598,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       bool choosing = false;
       for (const auto& o : b.foes) choosing = choosing || o.target;
       if (choosing) hit(rx + 8, y - 4, pw - 16, rowH, HFoe, f.slot);   // choosing a target: tap one
+      fxBox_[f.slot] = {rx + 8, y - 4, pw - 16, rowH};
       c.setClip(rx + 10, y - 3, rx + pw - 10, y + rowH - 5);
       c.blitFit(enemyLook(f.id), rx + 12, y - 3, 22, rowH - 2, f.known ? 0 : 0x141020);   // a small picture of it
       c.setClip(rx + 10, y, rx + pw - 88, y + rowH);
@@ -635,6 +639,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     }
     CharInfo ci = g_.character(others[i]);
     bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
+    fxBox_[-others[i]] = {x, py, ow, ph};
     gameFrame(c, x, py, ow, ph, true);
     checker(c, x + 5, py + 5, ow - 10, ph - 10);
     if (b.allyTarget == others[i] && blink) { c.frame(x + 4, py + 4, ow - 8, ph - 8, kCursor); c.frame(x + 5, py + 5, ow - 10, ph - 10, kCursor); }
@@ -668,7 +673,62 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     std::string t = "Waiting for the battle...";
     c.text((c.w() - c.textWidth(t)) / 2, cy + cmdH / 2 - 6, t, col::dim);
   }
+  drawFx(c);
   if (swirl_ > 0) { drawSwirl(c, 1.0 - swirl_ / 30.0); swirl_--; }
+}
+
+// Effects over the battle boxes: numbers rising from whoever was hit or healed, the game's
+// SMAAAASH!! as a starburst, misses, mortal blows and knock-outs.
+void BottomUI::drawFx(Canvas& c) {
+  for (auto it = fx_.begin(); it != fx_.end();) {
+    Fx& e = *it;
+    int life = e.kind == FxSmash ? 70 : e.kind == FxMortal ? 90 : 60;
+    if (++e.age > life) { it = fx_.erase(it); continue; }
+    auto bx = fxBox_.find(e.target);
+    int x, y, w, h;
+    if (bx != fxBox_.end()) { x = bx->second[0]; y = bx->second[1]; w = bx->second[2]; h = bx->second[3]; }
+    else { x = c.w() / 2 - 60; y = 30; w = 120; h = 60; }
+    int cx = x + w / 2, cy = y + h / 2;
+    double t = e.age / (double)life;
+    auto label = [&](const std::string& s, uint32_t col, int scale, int dy) {
+      outlined(c, cx - c.textWidth(s, scale) / 2, cy - 7 * scale + dy, s, col, scale);
+    };
+    switch (e.kind) {
+      case FxDamage:
+      case FxHeal: {
+        if (e.kind == FxDamage && e.age < 10 && (e.age / 2) % 2 == 0) c.frame(x + 1, y + 1, w - 2, h - 2, 0xff5050);   // the hit
+        int rise = (int)(t * 26);
+        std::string s = fmt(e.kind == FxDamage ? "-%d" : "+%d", e.amount);
+        if (t < 0.85 || (e.age / 3) % 2) label(s, e.kind == FxDamage ? 0xff6a5a : 0x7dff8a, 2, -rise);
+        break;
+      }
+      case FxSmash: {   // a spiky yellow burst, popping in
+        double grow = std::min(1.0, e.age / 8.0);
+        int r = (int)(std::min(w, h) * 0.55 * grow) + 10;
+        for (int a = 0; a < 360; a += 3) {
+          double rad = a * 3.14159265 / 180;
+          int rr = (a / 15) % 2 ? r : r * 6 / 10;
+          for (int k = 0; k < rr; k += 2) {
+            int px = cx + (int)(std::cos(rad) * k), py = cy + (int)(std::sin(rad) * k * 0.7);
+            c.fill(px, py, 2, 2, k > rr - 4 ? 0xff7a1a : 0xffe45a);
+          }
+        }
+        if (grow >= 1.0) label("SMAAAASH!!", 0xff3a2a, 2, 0);
+        break;
+      }
+      case FxMiss: case FxDodge:
+        label(e.kind == FxMiss ? "MISS" : "DODGE", 0xd8d8d8, 2, -(int)(t * 16));
+        break;
+      case FxMortal:
+        if ((e.age / 6) % 2 == 0) label("MORTAL!", 0xff3a3a, 2, -10);
+        break;
+      case FxDefeated:
+        if (e.age < 8 && e.age % 2 == 0) c.fill(x + 2, y + 2, w - 4, h - 4, 0xffffff);   // a white flash
+        label("DEFEATED!", 0xffe45a, 1, (int)(-t * 10));
+        break;
+    }
+    ++it;
+  }
 }
 // Pad: the same buttons as the controller, for targets, lists and text.
 void BottomUI::drawPad(Canvas& c, int padY) {

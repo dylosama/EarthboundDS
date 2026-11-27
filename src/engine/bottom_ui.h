@@ -1,5 +1,6 @@
 // Bottom-screen companion UI (Party / Adventure / Stats tabs).
 #pragma once
+#include <array>
 #include <map>
 #include <set>
 #include <string>
@@ -113,6 +114,10 @@ class BottomUI {
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
   void setBattle(const BattleView& v) { battle_ = v; }
   void setPreBattle(bool v) { preBattle_ = v; }
+  // Battle effects shown over whoever they happened to: target > 0 is an enemy's battler slot,
+  // < 0 a party member (-character id), 0 the middle of the screen.
+  enum FxKind { FxDamage, FxHeal, FxSmash, FxMiss, FxDodge, FxMortal, FxDefeated };
+  void battleFx(FxKind k, int target, int amount = 0) { fx_.push_back({k, target, amount, 0}); if (fx_.size() > 12) fx_.erase(fx_.begin()); }
   int takeFoeTap() { int t = foeTap_; foeTap_ = -1; return t; }   // battler slot tapped while choosing a target
   void setMenu(const MenuView& v) { if (v.items.size() != menu_.items.size() || (!v.items.empty() && v.items[0].slot != menu_.items[0].slot)) menuSel_ = -1; menu_ = v; }
   // Menu item the player tapped (its pool slot), -1 = none.
@@ -177,6 +182,10 @@ class BottomUI {
   int swirlT_ = 0;              // swirl animation clock
   bool preBattle_ = false;
   int foeTap_ = -1;
+  struct Fx { int kind, target, amount, age; };
+  std::vector<Fx> fx_;
+  std::map<int, std::array<int, 4>> fxBox_;   // where each target's box is drawn (x, y, w, h)
+  void drawFx(Canvas& c);
   std::map<int, double> rollShown_;   // meter values as drawn (member id * 2 + 0 HP / 1 PP)
   double rolled(int key, double v);   // eases a meter towards the game's rolling value      // the game's swirl is on: cover the screen until the battle shows
   void drawSwirl(Canvas& c, double reveal);

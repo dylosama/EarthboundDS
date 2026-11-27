@@ -18,7 +18,8 @@ struct CharInfo {
   int level = 0;
   uint32_t exp = 0;
   int hp = 0, maxHp = 0, pp = 0, maxPp = 0;
-  double hpRoll = 0, ppRoll = 0;  // the rolling meters as the game shows them, with their fraction
+  double hpRoll = 0, ppRoll = 0;
+  int hpTarget = 0;              // where the HP meter is rolling to (changes the moment damage lands)  // the rolling meters as the game shows them, with their fraction
   int offense = 0, defense = 0, speed = 0, guts = 0, luck = 0, vitality = 0, iq = 0;
   uint8_t status[7] = {};
   uint8_t items[kInvSlots] = {};
