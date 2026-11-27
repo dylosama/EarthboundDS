@@ -335,7 +335,7 @@ static void outlined(Canvas& c, int x, int y, const std::string& s, uint32_t col
 // fraction the game keeps). unknown shows "?" cells. Returns the width; draw = false
 // only measures.
 static int roller(Canvas& c, int x, int y, double v, uint32_t col, bool draw, int digits = 3,
-                  bool small = false, bool unknown = false) {
+                  bool small = false, bool unknown = false, bool zeros = false) {
   const int cw = small ? 10 : 17, ch = small ? 15 : 24, sc = small ? 1 : 2, wTot = digits * cw + 2;
   if (!draw) return wTot;
   int top = std::pow(10, digits) - 1;
@@ -361,8 +361,8 @@ static int roller(Canvas& c, int x, int y, double v, uint32_t col, bool draw, in
       double t = (p == 0 || base % pw10 == pw10 - 1) ? f : 0;
       int off = (int)std::lround(t * inner);
       int d = (base / pw10) % 10, n = ((base + 1) / pw10) % 10;
-      if (base / pw10 > 0 || p == 0) glyph(d, -off);
-      if (off > 0 && ((base + 1) / pw10 > 0 || p == 0)) glyph(n, inner - off);
+      if (zeros || base / pw10 > 0 || p == 0) glyph(d, -off);
+      if (off > 0 && (zeros || (base + 1) / pw10 > 0 || p == 0)) glyph(n, inner - off);
     }
     c.resetClip();
   }
@@ -1450,7 +1450,18 @@ void BottomUI::drawStats(Canvas& c) {
   uint64_t secs = t_.playFrames / 60;
   int y = top + 8;
   c.text(12, y, "Play time", col::dim);
-  c.text(120, y - 6, fmt("%02d:%02d:%02d", (int)(secs / 3600), (int)(secs / 60 % 60), (int)(secs % 60)), col::accent, 2);
+  {   // the play-time clock on rolling cells: each second rolls over in its last fifth,
+      // minutes and hours with it as they turn
+    int hh = (int)(secs / 3600), mm = (int)(secs / 60 % 60), ss = (int)(secs % 60);
+    double t = std::max(0.0, ((int)(t_.playFrames % 60) - 48) / 12.0);
+    double vs = ss + t, vm = mm + (ss == 59 ? t : 0), vh = hh + (ss == 59 && mm == 59 ? t : 0);
+    int x = 120, cw = roller(c, 0, 0, 0, 0, false, 2);
+    roller(c, x, y - 6, vh, 0x101010, true, 2, false, false, true);
+    outlined(c, x + cw + 3, y, ":", 0xf7f7f7, 2);
+    roller(c, x + cw + 14, y - 6, vm, 0x101010, true, 2, false, false, true);
+    outlined(c, x + 2 * cw + 17, y, ":", 0xf7f7f7, 2);
+    roller(c, x + 2 * cw + 28, y - 6, vs, 0x101010, true, 2, false, false, true);
+  }
   y += 34;
   int md, mt, sd, st;
   guide_.counts(t_, md, mt, sd, st);
@@ -1477,7 +1488,11 @@ void BottomUI::drawStats(Canvas& c) {
   c.fill(10, y, c.w() - 20, 1, col::dim);
   y += 8;
   c.text(12, y, "Overall completion", col::dim);
-  c.text(180, y - 6, fmt("%d%%", totM ? totV * 100 / totM : 0), col::accent, 2);
+  {   // completion on rolling cells, rolling up as it grows
+    int pct = totM ? totV * 100 / totM : 0;
+    int rw = roller(c, 180, y - 6, rolled(1000, pct), 0x101010, true, 3);
+    outlined(c, 180 + rw + 4, y - 2, "%", 0xf7f7f7, 2);
+  }
   y += 34;
   c.text(12, y, fmt("Highest level  %d", t_.maxLevel), col::text);
   c.text(200, y, fmt("Wallet  $%u", g_.money()), col::text);
