@@ -104,6 +104,7 @@ void GlPresenter::dropSurface(int which) {
   }
   surf_[which] = EGL_NO_SURFACE;
   surfWin_[which] = nullptr;
+  noWait_[which] = false;
 }
 
 bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int w, int h, int scale,
@@ -125,6 +126,13 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
     surfWin_[which] = win;
   }
   if (!eglMakeCurrent(dpy_, surf_[which], surf_[which], ctx_)) { dropSurface(which); badWin_[which] = win; return false; }
+  if (!noWait_[which]) {
+    // Hand frames off without waiting for a free buffer: each frame is already posted at
+    // the display's refresh, and the compositor shows the newest one. Waiting instead let
+    // the queue fall a whole refresh behind and stay there.
+    eglSwapInterval(dpy_, 0);
+    noWait_[which] = true;
+  }
   if (!program()) { failed_ = true; dropSurface(which); return false; }
 
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);

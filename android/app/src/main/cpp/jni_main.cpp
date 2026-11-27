@@ -26,7 +26,7 @@
 namespace {
 
 std::mutex gLock;                 // guards the engine
-std::mutex gWinLock;              // guards the two windows
+std::mutex gWinLock[2];           // guards each window (0 top, 1 bottom)
 ebt::Engine* gEngine = nullptr;
 ANativeWindow* gWin[2] = {nullptr, nullptr};   // 0 = top (game), 1 = bottom (companion)
 std::thread gThread;
@@ -144,10 +144,50 @@ std::thread gRenderThread;
 
 // Presenting can block on the compositor (ANativeWindow_lock waits for a free
 // buffer), so it runs on its own thread and never holds up emulation or audio.
+// The bottom screen is handed off on a thread of its own, with its own GL context: its
+// window can make a hand-off wait 20-30 ms when its picture changes several frames
+// running, and that wait must never hold up the top screen. Only the newest bottom
+// picture is kept; one that is still waiting is replaced.
+std::mutex gBottomLock;
+std::condition_variable gBottomCv;
+Frame gBottomNext;
+bool gBottomNew = false;
+std::thread gBottomThread;
+
+void bottomLoop() {
+  pinToCores(3, 6);
+  Frame local;
+  std::vector<uint32_t> lastBottom;
+  ANativeWindow* lastBottomWin = nullptr;
+  int lastOx = -1, lastOy = -1;
+  GlPresenter gl;
+  while (gRun) {
+    {
+      std::unique_lock<std::mutex> b(gBottomLock);
+      gBottomCv.wait_for(b, std::chrono::milliseconds(100), [] { return gBottomNew || !gRun; });
+      if (!gBottomNew) continue;
+      gBottomNew = false;
+      std::swap(local, gBottomNext);
+    }
+    int ox, oy;
+    bottomShift(ox, oy);
+    std::lock_guard<std::mutex> g(gWinLock[1]);
+    // The bottom screen often does not change between frames: skip identical ones.
+    if (gWin[1] == lastBottomWin && local.px == lastBottom && ox == lastOx && oy == lastOy) continue;
+    if (gl.present(1, gWin[1], local.px.data(), local.w, local.h, 3, nullptr, 0, 0, ox, oy)) { if (gWin[1]) gPresentOk[1]++; }
+    else present(1, gWin[1], local.px.data(), local.w, local.h, 3);
+    lastBottom = local.px;
+    lastBottomWin = gWin[1];
+    lastOx = ox; lastOy = oy;
+  }
+}
+
 void renderLoop() {
   raisePriority();
   pinToCores(3, 6);
+  gBottomThread = std::thread(bottomLoop);
   Frame local[2];
+  GlPresenter gl;
   while (gRun) {
     {
       std::unique_lock<std::mutex> f(gFrameLock);
@@ -157,25 +197,17 @@ void renderLoop() {
       std::swap(local[0], gFrame[0]);
       std::swap(local[1], gFrame[1]);
     }
-    std::lock_guard<std::mutex> g(gWinLock);
+    {
+      std::lock_guard<std::mutex> b(gBottomLock);
+      std::swap(gBottomNext, local[1]);
+      gBottomNew = true;
+    }
+    gBottomCv.notify_one();
+    std::lock_guard<std::mutex> g(gWinLock[0]);
     auto p0 = std::chrono::steady_clock::now();
     // GPU scaling when available (far cheaper), the CPU copy otherwise.
-    static GlPresenter gl;
     if (gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy)) { if (gWin[0]) gPresentOk[0]++; }
     else present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy);
-    // The bottom screen often does not change between frames: skip identical ones.
-    static std::vector<uint32_t> lastBottom;
-    static ANativeWindow* lastBottomWin = nullptr;
-    static int lastOx = -1, lastOy = -1;
-    int ox, oy;
-    bottomShift(ox, oy);
-    if (gWin[1] != lastBottomWin || local[1].px != lastBottom || ox != lastOx || oy != lastOy) {
-      if (gl.present(1, gWin[1], local[1].px.data(), local[1].w, local[1].h, 3, nullptr, 0, 0, ox, oy)) { if (gWin[1]) gPresentOk[1]++; }
-      else present(1, gWin[1], local[1].px.data(), local[1].w, local[1].h, 3);
-      lastBottom = local[1].px;
-      lastBottomWin = gWin[1];
-      lastOx = ox; lastOy = oy;
-    }
     if (local[0].vsync) {   // on time = posted early enough to be shown at the next refresh
       struct timespec ts;
       clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -384,8 +416,8 @@ JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_start(JNIEnv* env, jclass,
 }
 
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setSurface(JNIEnv* env, jclass, jint which, jobject surface) {
-  std::lock_guard<std::mutex> g(gWinLock);
   if (which < 0 || which > 1) return;
+  std::lock_guard<std::mutex> g(gWinLock[which]);
   if (gWin[which]) { ANativeWindow_release(gWin[which]); gWin[which] = nullptr; }
   if (surface) gWin[which] = ANativeWindow_fromSurface(env, surface);
   LOGI("setSurface %d -> %p", which, (void*)gWin[which]);

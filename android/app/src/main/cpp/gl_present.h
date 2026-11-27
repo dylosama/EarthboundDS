@@ -27,6 +27,7 @@ class GlPresenter {
   EGLint visual_ = 0;
   EGLSurface surf_[2] = {EGL_NO_SURFACE, EGL_NO_SURFACE};
   ANativeWindow* surfWin_[2] = {nullptr, nullptr};
+  bool noWait_[2] = {false, false};   // surface set to hand off without waiting
   ANativeWindow* badWin_[2] = {nullptr, nullptr};   // windows GL could not take
   GLuint prog_ = 0, tex_[2] = {0, 0}, mask_[2] = {0, 0};
   int texW_[2] = {0, 0}, texH_[2] = {0, 0}, maskW_[2] = {0, 0}, maskH_[2] = {0, 0};
