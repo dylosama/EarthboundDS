@@ -1,6 +1,7 @@
 #include "bottom_ui.h"
 #include "icons.h"
 #include <algorithm>
+#include <set>
 #include <cstdarg>
 #include <cstdio>
 #include <cmath>
@@ -308,11 +309,17 @@ static void gameFrame(Canvas& c, int x, int y, int w, int h, bool thin) {
 }
 
 // The lavender checker inside the game's HP/PP box.
-static void checker(Canvas& c, int x, int y, int w, int h) {
-  c.fill(x, y, w, h, 0x9494ef);
+static void checker(Canvas& c, int x, int y, int w, int h, uint32_t a = 0x9494ef, uint32_t b = 0x9484ad) {
+  c.fill(x, y, w, h, a);
   for (int yy = 0; yy < h; yy += 6)
     for (int xx = ((yy / 6) & 1) * 6; xx < w; xx += 12)
-      c.fill(x + xx, y + yy, std::min(6, w - xx), std::min(6, h - yy), 0x9484ad);
+      c.fill(x + xx, y + yy, std::min(6, w - xx), std::min(6, h - yy), b);
+}
+
+// A colour scaled towards black (k = 0..1).
+static uint32_t shade(uint32_t c, double k) {
+  auto ch = [&](int s) { return (uint32_t)std::min(255.0, ((c >> s) & 255) * k) << s; };
+  return ch(16) | ch(8) | ch(0);
 }
 
 // Text with a dark outline, as the game writes on the checker.
@@ -382,13 +389,17 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   const int H = std::min(184, std::max(118, need));
   gameFrame(c, lx, 4, pw, H, false);
   checker(c, lx + 8, 12, pw - 16, H - 16);
-  if (b.menu) c.frame(lx + 7, 11, pw - 14, H - 14, kCursor);
+  bool blink = (frame / 8) & 1;
+  if (b.menu || (b.allyTarget == active && blink)) {
+    c.frame(lx + 7, 11, pw - 14, H - 14, kCursor);
+    c.frame(lx + 8, 12, pw - 16, H - 16, kCursor);
+  }
   {
     CharInfo ci = g_.character(active);
     bool down = ci.status[0] == 1;
     bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
     outlined(c, lx + 14, 16, ci.name, 0xf7f7f7, 2);
-    const Image& sp = g_.sprite(heroSprite(active), 3, down ? 0 : (int)((frame / 12) & 1));
+    const Image& sp = g_.sprite(heroSprite(active), 2, down ? 0 : (int)((frame / 12) & 1));   // facing front
     c.blit(sp, lx + 12, 4 + H - 9 - sp.h * 3, 3, down);
     int dx = lx + pw - 12 - roller(c, 0, 0, 0, 0, false);
     outlined(c, dx - 26, 46, "HP", 0xf7f7f7);
@@ -396,70 +407,92 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     outlined(c, dx - 26, 74, "PP", 0xf7f7f7);
     roller(c, dx, 68, ci.pp, 0x101010, true);
   }
+  // The enemy box: the same window with the checker in the battle background's colour.
   gameFrame(c, rx, 4, pw, H, false);
-  c.fill(rx + 8, 12, pw - 16, H - 16, 0x101010);
+  checker(c, rx + 8, 12, pw - 16, H - 16, shade(b.tint, 0.62), shade(b.tint, 0.48));
+  const uint32_t dimText = 0xd8d8d8;
   if (n == 1) {   // one enemy: its name large, HP underneath once known
     const auto& f = b.foes[0];
+    if (f.target && blink) {
+      c.frame(rx + 7, 11, pw - 14, H - 14, kCursor);
+      c.frame(rx + 8, 12, pw - 16, H - 16, kCursor);
+    }
     int sc = c.textWidth(f.name, 2) <= pw - 24 ? 2 : 1;
-    c.text(rx + (pw - c.textWidth(f.name, sc)) / 2, 30, f.name, 0xf7f7f7, sc);
+    outlined(c, rx + (pw - c.textWidth(f.name, sc)) / 2, 30, f.name, f.target ? kCursor : 0xf7f7f7, sc);
     if (f.known) {
-      c.bar(rx + 16, 66, pw - 32, 6, f.hp, f.maxHp, 0xf06262, col::barBg);
+      c.bar(rx + 16, 66, pw - 32, 6, f.hp, f.maxHp, 0xf06262, 0x101010);
       std::string t = fmt("HP %d / %d", f.hp, f.maxHp);
-      c.text(rx + (pw - c.textWidth(t)) / 2, 78, t, col::dim);
+      outlined(c, rx + (pw - c.textWidth(t)) / 2, 78, t, dimText);
     } else {
       std::string t = "HP  ? ? ?";
-      c.text(rx + (pw - c.textWidth(t)) / 2, 72, t, col::dim);
+      outlined(c, rx + (pw - c.textWidth(t)) / 2, 72, t, dimText);
     }
   } else {
     for (int i = 0; i < n && 14 + (i + 1) * rowH <= H; i++) {
       const auto& f = b.foes[i];
       int y = 14 + i * rowH;
+      if (f.target) {   // the target cursor's enemy: a lit row
+        c.fill(rx + 10, y - 3, pw - 20, rowH - 2, 0x101010);
+        if (blink) c.frame(rx + 10, y - 3, pw - 20, rowH - 2, kCursor);
+      }
+      uint32_t tc = f.target ? kCursor : 0xf7f7f7;
       c.setClip(rx + 10, y, rx + pw - 10, y + rowH);
-      c.text(rx + 14, y, f.name, 0xf7f7f7);
+      outlined(c, rx + 14, y, f.name, tc);
       c.resetClip();
-      if (f.known) c.bar(rx + 14, y + 14, pw - 28, 4, f.hp, f.maxHp, 0xf06262, col::barBg);
-      else c.text(rx + pw - 14 - c.textWidth("? ? ?"), y, "? ? ?", col::dim);
+      if (f.known) c.bar(rx + 14, y + 14, pw - 28, 4, f.hp, f.maxHp, 0xf06262, 0x101010);
+      else outlined(c, rx + pw - 14 - c.textWidth("? ? ?"), y, "? ? ?", dimText);
     }
-    if (!n) c.text(rx + 14, 16, "...", col::dim);
+    if (!n) outlined(c, rx + 14, 16, "...", dimText);
   }
   // VS badge in the gap between the panels
   int bw = gap - 2, bx = lx + pw + 1, by = 4 + H / 2 - 10;
   c.panel(bx, by, bw, 20, 0x2a1420, 0xf06262);
   c.text(bx + (bw - c.textWidth("VS")) / 2, by + 3, "VS", 0xf06262);
-  // The rest of the party
-  int py = 4 + H + 6, ph = 0;
+  // Bottom up: the command grid along the bottom edge, and above it three slots for the
+  // rest of the party (empty ones stay as placeholders until someone joins).
+  int cmdRows = 2;
+  if (!b.cmd.items.empty()) {
+    std::set<int> ys;
+    for (const auto& it : b.cmd.items) ys.insert(it.y);
+    cmdRows = std::max(1, (int)ys.size());
+  }
+  const int cmdH = cmdRows * 50 - 4, cy = c.h() - 4 - cmdH;
+  const int ph = 40, py = cy - 8 - ph, ow = (c.w() - 8 - 2 * 4) / 3;
   int others[3], o = 0;
   for (int i = 0; i < m; i++) if (members[i] != active && o < 3) others[o++] = members[i];
-  if (o) {
-    ph = 40;
-    int ow = (c.w() - 8 - (o - 1) * 4) / o;
-    for (int i = 0; i < o; i++) {
-      int x = 4 + i * (ow + 4);
-      CharInfo ci = g_.character(others[i]);
-      bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
-      gameFrame(c, x, py, ow, ph, true);
-      checker(c, x + 5, py + 5, ow - 10, ph - 10);
-      if (low) c.frame(x + 4, py + 4, ow - 8, ph - 8, col::hpLow);
-      const Image& sp = g_.sprite(heroSprite(others[i]), 2, 0);
-      c.blit(sp, x + 7, py + ph - 6 - sp.h, 1, ci.status[0] == 1);
-      outlined(c, x + 26, py + 6, ci.name, 0xf7f7f7);
-      std::string hp = fmt("%d", ci.hp);
-      outlined(c, x + ow - 9 - c.textWidth(hp), py + 6, hp, low ? 0xff8080 : 0xf7f7f7);
-      c.bar(x + 26, py + 22, ow - 34, 4, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, 0x101010);
-      c.bar(x + 26, py + 29, ow - 34, 3, ci.pp, ci.maxPp, col::pp, 0x101010);
+  for (int i = 0; i < 3; i++) {
+    int x = 4 + i * (ow + 4);
+    if (i >= o) {   // nobody here yet
+      c.panel(x, py, ow, ph, 0x14112a, 0x3a3458);
+      c.text(x + (ow - c.textWidth("- - -")) / 2, py + (ph - 12) / 2, "- - -", 0x3a3458);
+      continue;
     }
+    CharInfo ci = g_.character(others[i]);
+    bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
+    gameFrame(c, x, py, ow, ph, true);
+    checker(c, x + 5, py + 5, ow - 10, ph - 10);
+    if (b.allyTarget == others[i] && blink) { c.frame(x + 4, py + 4, ow - 8, ph - 8, kCursor); c.frame(x + 5, py + 5, ow - 10, ph - 10, kCursor); }
+    else if (low) c.frame(x + 4, py + 4, ow - 8, ph - 8, col::hpLow);
+    const Image& sp = g_.sprite(heroSprite(others[i]), 2, 0);
+    c.blit(sp, x + 7, py + ph - 6 - sp.h, 1, ci.status[0] == 1);
+    outlined(c, x + 26, py + 6, ci.name, 0xf7f7f7);
+    std::string hp = fmt("%d", ci.hp);
+    outlined(c, x + ow - 9 - c.textWidth(hp), py + 6, hp, low ? 0xff8080 : 0xf7f7f7);
+    c.bar(x + 26, py + 22, ow - 34, 4, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, 0x101010);
+    c.bar(x + 26, py + 29, ow - 34, 3, ci.pp, ci.maxPp, col::pp, 0x101010);
   }
 
-  // Commands, in the game's own layout; another open menu (Goods, PSI...) replaces them.
-  int cy = py + ph + (ph ? 8 : 0);
-  int ch = std::min(c.h() - cy - 4, 140);
-  if (!b.menu && b.list.active) drawMenuItems(c, b.list, 4, cy, c.w() - 8, c.h() - cy - 4, frame, true);
-  else if (!b.cmd.items.empty()) drawMenuItems(c, b.cmd, 4, cy, c.w() - 8, ch, frame, b.menu);
+  // Commands, in the game's own layout. Another open menu (Goods, PSI...) takes all the
+  // room under the panels.
+  if (!b.menu && b.list.active) {
+    int ly = 4 + H + 6;
+    c.fill(0, ly - 2, c.w(), c.h() - ly + 2, 0x0e0b1c);
+    drawMenuItems(c, b.list, 4, ly, c.w() - 8, c.h() - ly - 4, frame, true);
+  } else if (!b.cmd.items.empty()) drawMenuItems(c, b.cmd, 4, cy, c.w() - 8, cmdH, frame, b.menu);
   else {
     std::string t = "Waiting for the battle...";
-    c.text((c.w() - c.textWidth(t)) / 2, cy + 40, t, col::dim);
+    c.text((c.w() - c.textWidth(t)) / 2, cy + cmdH / 2 - 6, t, col::dim);
   }
-
   if (swirl_ > 0) { drawSwirl(c, 1.0 - swirl_ / 30.0); swirl_--; }
 }
 // Pad: the same buttons as the controller, for targets, lists and text.

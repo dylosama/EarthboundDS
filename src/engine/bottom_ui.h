@@ -61,6 +61,7 @@ struct BattleView {
     std::string name;
     int id = 0, hp = 0, maxHp = 0;
     bool known = false;           // defeated before: in the compendium, HP shown
+    bool target = false;          // the game's target cursor is on it
   };
   std::vector<Foe> foes;          // enemies still standing, in the game's order (A, B, C...)
   bool menu = false;              // a party member's command menu is waiting for a choice
@@ -68,6 +69,8 @@ struct BattleView {
   MenuView list;                  // another menu open in battle (Goods, PSI...)
   int active = 0;                 // character id whose turn it is (0 = not known yet)
   bool started = false;           // the first frame of a new battle (starts the swirl)
+  int allyTarget = 0;             // character id the game's target cursor is on (Goods/PSI on a member)
+  uint32_t tint = 0x6a8a5a;       // main colour of the battle background: the enemy box's checker
 };
 
 // Live state of the game's naming keyboard, read from RAM by the engine.

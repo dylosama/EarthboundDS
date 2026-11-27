@@ -473,8 +473,29 @@ bool Engine::updateBattle() {
     f.known = tracker_.enemiesSeen[f.id];
     f.hp = w(b + 0x11);
     f.maxHp = std::max(f.hp, game_.enemyInfo(f.id).hp);
+    f.target = ram[b + 0x4A] == 1;   // set on the battler the target cursor points at
     v.foes.push_back(f);
   }
+  for (int s = 0; s < 8; s++) {   // party battlers: +0 = character id
+    uint32_t b = kBattlers + s * kBattlerSize;
+    int id = w(b);
+    if (ram[b + 0x0C] && ram[b + 0x0E] == 0 && id >= 1 && id <= 4 && ram[b + 0x4A] == 1) v.allyTarget = id;
+  }
+  // The enemy box takes the battle background's main colour: averaged over the middle of
+  // the top screen now and then, leaving out black and near-greys.
+  if (battleFrames_ % 30 == 1) {
+    long r = 0, g = 0, bl = 0, n = 0;
+    for (int y = 60; y < 150; y += 3)
+      for (int x = wideExtra_; x < wideExtra_ + 256; x += 3) {
+        uint32_t p = top_[y * topW_ + x];
+        int pr = p >> 16 & 255, pg = p >> 8 & 255, pb = p & 255;
+        int mx = std::max(pr, std::max(pg, pb)), mn = std::min(pr, std::min(pg, pb));
+        if (mx < 40 || mx - mn < 24) continue;
+        r += pr; g += pg; bl += pb; n++;
+      }
+    if (n > 50) battleTint_ = (uint32_t)(r / n) << 16 | (uint32_t)(g / n) << 8 | (uint32_t)(bl / n);
+  }
+  v.tint = battleTint_;
   // Command menu: the open menu whose first item is "Bash" (every member's menu starts so),
   // kept with the game's own layout (Paula's has Pray, Jeff's Spy...). $89CA = whose turn.
   const MenuView& m = menuNow_;
@@ -505,7 +526,17 @@ bool Engine::updateBattle() {
   // windows go too: the HP/PP boxes fill BG3 rows 17-27, a list rows 0-16. The enemy target
   // prompt is not a menu, so it stays.
   bool hide = ui_.settings().battleHideTop;
-  bool list = !cmd && m.active;
+  // The game draws the Goods/PSI window a few frames before its menu loop runs: once the
+  // command cursor leaves the menu on one of those, hide the rows until the list is up,
+  // and a few frames after it closes.
+  if (cmd) {
+    const std::string& sel = m.cur >= 0 && m.cur < (int)m.items.size() ? m.items[m.cur].label : std::string();
+    listChosen_ = sel == "Goods" || sel == "PSI";
+    listHold_ = 0;
+  } else if (listChosen_) { listHold_ = 40; listChosen_ = false; }
+  if (!cmd && m.active) listHold_ = std::max(listHold_, 6);
+  bool list = (!cmd && m.active) || listHold_ > 0;
+  if (listHold_ > 0 && !(!cmd && m.active)) listHold_--;
   ppu->bg3CellMaskOn = hide;
   if (hide) {
     std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);

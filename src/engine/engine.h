@@ -97,6 +97,9 @@ class Engine {
   int battleFrames_ = 0;
   int preBattle_ = 0;           // frames left of the pre-battle swirl (no battle yet)
   uint16_t cmdTiles_[8 * 24] = {};
+  bool listChosen_ = false;     // the command cursor is on Goods/PSI
+  int listHold_ = 0;            // frames to keep the list rows hidden
+  uint32_t battleTint_ = 0x6a8a5a;
   bool cmdRecorded_ = false;
   bool battleMenu_ = false;
   bool battleCounted_ = false; // this battle's enemies have been counted in the compendium
