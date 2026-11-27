@@ -719,6 +719,11 @@ void Engine::chooseBottomScreen() {
   menuNow_ = readMenu();
   if (menuNow_.active) { menuLinger_ = 20; ui_.setMenu(menuNow_); }
   else if (menuLinger_ > 0) menuLinger_--;
+  // Equip / bicycle from the bottom screen opens and closes the game's menus by itself:
+  // those are not the player's, so no menu screen during it or just after (the menus
+  // close over a few frames).
+  if (!equipSteps_.empty()) { equipQuiet_ = 30; menuLinger_ = 0; }
+  else if (equipQuiet_ > 0) { equipQuiet_--; menuLinger_ = 0; }
   if (ui_.settings().menus && menuLinger_ > 0 && equipSteps_.empty() && patches_.inGame() && party && (!newGame_ || tracker_.introDone)) {
     ui_.setScreen(Screen::Menu);
     return;

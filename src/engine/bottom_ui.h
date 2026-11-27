@@ -107,6 +107,7 @@ class BottomUI {
   void setMenu(const MenuView& v) { if (v.items.size() != menu_.items.size() || (!v.items.empty() && v.items[0].slot != menu_.items[0].slot)) menuSel_ = -1; menu_ = v; }
   // Menu item the player tapped (its pool slot), -1 = none.
   int takeMenuChoice() { int r = menuChoice_; menuChoice_ = -1; return r; }
+  void requestEquip(const EquipRequest& r) { equipReq_ = r; }   // tests: as the Equip view does
   EquipRequest takeEquipRequest() { EquipRequest r = equipReq_; equipReq_ = EquipRequest(); return r; }
   void setEquipBusy(bool b) { equipBusy_ = b; }
   const Settings& settings() const { return settings_; }

@@ -101,6 +101,7 @@ class Engine {
   bool bg3Battle_ = false;      // hide battle windows on the top screen (applyBg3Mask)
   bool bg3List_ = false;        // ... including the Goods/PSI list rows
   void applyBg3Mask();
+  int equipQuiet_ = 0;          // frames after a bottom-screen equip with no menu screen
   int fadeMix_ = 0;             // how far the top screen has faded to a colour (0..256)
   uint32_t flatColor_ = 0;
   int flatMix_ = 0;             // how far the bottom screen is mixed towards it (0..256)

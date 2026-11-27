@@ -140,7 +140,12 @@ int main(int argc, char** argv) {
       }
       uint32_t money = 9999999;
       for (int k = 0; k < 4; k++) { r[0x9831 + k] = (money >> (8 * k)) & 0xff; r[0x9835 + k] = (money >> (8 * k)) & 0xff; }
-    }    else if (cmd == "debug") { eng.ui().setDebugTools(true); }
+    }    else if (cmd == "equip") {   // equip member slot item name...: as the Goods tab's Equip view asks
+      ebt::EquipRequest r; is >> r.member >> r.slot; std::getline(is, r.item);
+      while (!r.item.empty() && r.item[0] == ' ') r.item.erase(0, 1);
+      eng.ui().requestEquip(r);
+    }
+    else if (cmd == "debug") { eng.ui().setDebugTools(true); }
     else if (cmd == "judder") { std::string j = eng.takeJudderNote(); if (!j.empty()) printf("%s\n", j.c_str()); }
     else if (cmd == "lag") { printf("lag %d %d\n", snes->ppu->rawFixX, snes->ppu->rawFixY); }
     else if (cmd == "overclock") { int v; is >> v; snes->overclock = v != 0; }
