@@ -37,6 +37,7 @@ enum class Screen {
   Battle,      // a battle is on: enemies, party meters and touch commands
   Menu,        // a game menu is open on the field: its choices as touch buttons
   PowerOff,    // after saving and choosing End: the game waits for the power switch
+  Defeated,    // the whole party is knocked out: the game's "return" scene
 };
 
 // A game menu waiting for a choice (any window with selectable items), read from RAM.
@@ -175,6 +176,8 @@ class BottomUI {
   void drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memberId, int y0);
   void drawMenuScreen(Canvas& c, uint64_t frame);
   void drawPowerOff(Canvas& c);
+  void drawDefeated(Canvas& c, uint64_t frame);
+  int defeatT_ = 0;             // frames the Defeated screen has been up (fade in)
   void drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w, int h, uint64_t frame, bool enabled);
   void drawPad(Canvas& c, int y);
   void drawItemCard(Canvas& c, int x, int y, int w, int h, int itemId);

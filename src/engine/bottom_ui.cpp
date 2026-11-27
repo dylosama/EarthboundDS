@@ -191,6 +191,7 @@ void BottomUI::drawKeyboard(Canvas& c, uint64_t frame) {
 
 void BottomUI::draw(Canvas& c, uint64_t frame) {
   hits_.clear();
+  if (screen_ != Screen::Defeated) defeatT_ = 0;
   c.setFont(&g_.font());
   c.resetClip();
   if (screen_ == Screen::Ambient) { drawAmbient(c); return; }
@@ -198,6 +199,7 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   if (screen_ == Screen::Battle) { drawBattle(c, frame); return; }
   if (screen_ == Screen::Menu) { drawMenuScreen(c, frame); return; }
   if (screen_ == Screen::PowerOff) { drawPowerOff(c); return; }
+  if (screen_ == Screen::Defeated) { drawDefeated(c, frame); return; }
   // checkerboard backdrop
   c.clear(col::bg);
   for (int y = 0; y < c.h(); y += 12)
@@ -687,6 +689,62 @@ void BottomUI::drawPowerOff(Canvas& c) {
   std::string t = "Back to the title screen";
   c.text(x + (w - c.textWidth(t)) / 2, y + (h - 13) / 2, t, kCursor);
   hit(x, y, w, h, HStateLoad, kResetSlot);
+}
+
+// The party is down: the game's "return" scene, in its look: black, a pale beam of light
+// with the party standing in it, and a window in the game's dark red death colours.
+void BottomUI::drawDefeated(Canvas& c, uint64_t frame) {
+  defeatT_++;
+  double fade = std::min(1.0, defeatT_ / 45.0);
+  auto dim = [&](uint32_t col) {
+    auto ch = [&](int s) { return (uint32_t)(((col >> s) & 255) * fade) << s; };
+    return ch(16) | ch(8) | ch(0);
+  };
+  c.clear(0x000000);
+  // the beam, softly brighter in the middle, shimmering a little
+  int cx = c.w() / 2, bw = 120;
+  for (int x = cx - bw / 2; x < cx + bw / 2; x += 2) {
+    double e = 1.0 - std::fabs(x + 1 - cx) / (bw / 2.0);
+    double sh = 0.85 + 0.15 * std::sin(frame * 0.05 + x * 0.08);
+    int r = (int)(0x10 * e * sh), g = (int)(0x21 * e * sh), b = (int)(0x31 * e * sh);
+    c.fill(x, 0, 2, c.h(), dim((uint32_t)(r + 0x02) << 16 | (uint32_t)(g + 0x06) << 8 | (uint32_t)(b + 0x0a)));
+  }
+  // the party, faint, at the foot of the beam
+  int members[4], n = 0;
+  for (int s = 0; s < kMaxParty && n < 4; s++) {
+    int id = g_.partyMember(s);
+    if (id >= 1 && id <= 4) members[n++] = id;
+  }
+  int footY = c.h() - 46;
+  for (int dx = -50; dx <= 50; dx += 2) {   // the pool of light they stand in
+    double e = 1.0 - (dx * dx) / 2500.0;
+    c.fill(cx + dx, footY - (int)(6 * e), 2, (int)(12 * e) + 1, dim(0x0c2a3a));
+  }
+  for (int i = 0; i < n; i++) {
+    const Image& sp = g_.sprite(heroSprite(members[i]), 2, 0);
+    int x = cx - (n * 36) / 2 + i * 36 + (36 - sp.w * 2) / 2;
+    if (fade >= 1.0) c.blit(sp, x, footY - sp.h * 2 + 4, 2, true);
+  }
+  // the window, as the game draws its death text
+  const int wx = 16, wy = 18, ww = c.w() - 32, wh = 132;
+  uint32_t ring[6] = {0x000000, 0x73294a, 0xc6424a, 0xffd694, 0xc6424a, 0x73294a};
+  int th[6] = {1, 2, 2, 2, 2, 4};
+  c.fill(wx + 2, wy, ww - 4, wh, dim(ring[0])); c.fill(wx, wy + 2, ww, wh - 4, dim(ring[0]));
+  for (int k = 1, i = th[0]; k < 6; i += th[k], k++)
+    c.fill(wx + i, wy + i, ww - 2 * i, wh - 2 * i, dim(ring[k]));
+  c.fill(wx + 13, wy + 13, ww - 26, wh - 26, dim(0x290829));
+  uint32_t txt = dim(0xff845a), soft = dim(0xffd694);
+  std::string name = n ? g_.character(members[0]).name : std::string("You");
+  std::string head = n > 1 ? name + " and friends were defeated" : name + " was defeated";
+  int sc = c.textWidth(head, 2) <= ww - 40 ? 2 : 1;
+  c.text(wx + (ww - c.textWidth(head, sc)) / 2, wy + 24, head, soft, sc);
+  c.textWrap(wx + 24, wy + 62, ww - 48,
+             "Don't give up! Everyone wakes up back where you last saved. Levels and goods are "
+             "kept, but half the money you were carrying is lost.", txt, true, 16);
+  if (fade >= 1.0 && (frame / 30) % 2 == 0) {
+    std::string t = "Press A to go on";
+    c.text((c.w() - c.textWidth(t)) / 2, wy + wh - 26, t, dim(0xc6424a));
+  }
 }
 
 void BottomUI::drawParty(Canvas& c, uint64_t frame) {

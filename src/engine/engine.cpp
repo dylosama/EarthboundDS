@@ -664,6 +664,26 @@ void Engine::chooseBottomScreen() {
     ppu->bg3MaskX0 = 0; ppu->bg3MaskX1 = 256; ppu->bg3MaskY0 = 0; ppu->bg3MaskY1 = 224;
   }
   if (powerOff_) { ui_.setScreen(Screen::PowerOff); return; }
+  // The whole party knocked out: the battle is lost and the game plays its "return" scene
+  // (it revives everyone as it sends them back). Show our own screen for it, not the battle
+  // or the companion.
+  if (patches_.inGame() && game_.partyMember(0) && !startFlow_) {
+    bool down = false;
+    for (int s = 0; s < kMaxParty; s++) {
+      int id = game_.partyMember(s);
+      if (id < 1 || id > 4) continue;
+      if (game_.character(id).status[0] != 1) { down = false; break; }
+      down = true;
+    }
+    if (down) {
+      bg3Battle_ = false;
+      ppu->bg3CellMaskOn = false;
+      preBattle_ = 0;
+      ui_.setPreBattle(false);
+      ui_.setScreen(Screen::Defeated);
+      return;
+    }
+  }
   // The game's swirl into a battle: start ours with it (the battle screen follows ~1.5 s later).
   if (patches_.swirling() && !battleMenu_ && battleGone_ > 0) preBattle_ = 120;
   if (ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
