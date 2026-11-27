@@ -795,7 +795,10 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   CharInfo ci = g_.character(members[selMember_]);
   int y0 = kContentY + ch + 4, h = c.h() - y0 - 2;   // fill down to the bottom edge
   const int row = 16, foot = y0 + h - 70;               // stat/goods row height; wallet + "Now" block
-  c.panel(2, y0, c.w() - 4, h, col::panel, col::border);
+  // Two boxes: the selected member's own things (level, stats, goods: everyone carries their
+  // own), and below it what the whole party shares (money, the current goal).
+  c.panel(2, y0, c.w() - 4, foot - 4 - y0, col::panel, col::accent);
+  c.panel(2, foot, c.w() - 4, y0 + h - foot, col::panel, col::border);
   c.text(10, y0 + 4, ci.name, col::accent);
   c.text(10 + c.textWidth(ci.name) + 8, y0 + 4, fmt("Level %d   Exp %u", ci.level, ci.exp), col::text);
   c.text(10, y0 + 18, fmt("HP %d/%d    PP %d/%d", ci.hp, ci.maxHp, ci.pp, ci.maxPp), col::text);
@@ -828,9 +831,9 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
     count++;
   }
   if (!count) c.text(124, y0 + 52, "(empty)", col::dim);
-  c.fill(8, foot, c.w() - 16, 1, col::dim);
   c.text(10, foot + 6, fmt("Wallet  $%u", g_.money()), col::text);
   c.text(150, foot + 6, fmt("ATM  $%u", g_.bank()), col::text);
+  { std::string t = "Whole party"; c.text(c.w() - 10 - c.textWidth(t), foot + 6, t, col::dim); }
   int md, mt, sd, st;
   guide_.counts(t_, md, mt, sd, st);
   const auto& chs = guide_.chapters();
