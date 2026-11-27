@@ -272,3 +272,15 @@ std::string GameData::psiLabel(int ability) const {
   return name + " " + (char)('[' + level - 1);
 }
 }  // namespace ebt
+namespace ebt {
+// Experience table: 4-byte totals, 100 per character (Ness, Paula, Jeff, Poo); entry n is
+// what level n + 1 needs.
+int GameData::expToNext(const CharInfo& ci) const {
+  static const size_t kExpTable = 0x158F4D;
+  if (!rom_ || ci.id < 1 || ci.id > 4 || ci.level < 1 || ci.level >= 99) return -1;
+  size_t o = kExpTable + ((ci.id - 1) * 100 + ci.level) * 4;
+  if (o + 4 > romSize_) return -1;
+  uint32_t need = rom_[o] | rom_[o + 1] << 8 | rom_[o + 2] << 16 | (uint32_t)rom_[o + 3] << 24;
+  return need > ci.exp ? (int)(need - ci.exp) : 0;
+}
+}  // namespace ebt

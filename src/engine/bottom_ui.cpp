@@ -430,20 +430,26 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     bool down = ci.status[0] == 1;
     bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
     outlined(c, lx + 14, 16, ci.name, 0xf7f7f7, 2);
-    // HP and PP meters (Jeff has no PP: HP alone, centred on the same block), with the
-    // member standing beside them at the same height.
+    std::string lv = fmt("Lv %d", ci.level);
+    outlined(c, lx + pw - 14 - c.textWidth(lv), 22, lv, 0xf7f7f7);
+    // HP and PP meters with the totals beside them (Jeff has no PP: HP alone), the member
+    // standing level with them, and the experience still needed underneath.
     bool hasPp = ci.maxPp > 0;
-    int dx = lx + pw - 12 - roller(c, 0, 0, 0, 0, false);
-    int hpY = hasPp ? 40 : 54, mid = hasPp ? 67 : 67;
-    outlined(c, dx - 26, hpY + 6, "HP", 0xf7f7f7);
-    roller(c, dx, hpY, rolled(active * 2, ci.hpRoll), low ? 0xd02828 : 0x101010, true);
+    const int spW = 36, mx = lx + 12 + spW + 22;   // meters start after the sprite and label
+    int hpY = hasPp ? 40 : 52;
+    outlined(c, mx - 20, hpY + 6, "HP", 0xf7f7f7);
+    int rw = roller(c, mx, hpY, rolled(active * 2, ci.hpRoll), low ? 0xd02828 : 0x101010, true);
+    outlined(c, mx + rw + 3, hpY + 12, fmt("/%d", ci.maxHp), 0xf7f7f7);
     if (hasPp) {
-      outlined(c, dx - 26, 74, "PP", 0xf7f7f7);
-      roller(c, dx, 68, rolled(active * 2 + 1, ci.ppRoll), 0x101010, true);
+      outlined(c, mx - 20, 74, "PP", 0xf7f7f7);
+      roller(c, mx, 68, rolled(active * 2 + 1, ci.ppRoll), 0x101010, true);
+      outlined(c, mx + rw + 3, 80, fmt("/%d", ci.maxPp), 0xf7f7f7);
     }
     const Image& sp = g_.sprite(heroSprite(active), 2, down ? 0 : (int)((frame / 12) & 1));   // facing front
-    int spX = lx + 8 + (dx - 26 - (lx + 8) - sp.w * 2) / 2;
-    c.blit(sp, spX, std::max(36, mid - sp.h), 2, down);
+    c.blit(sp, lx + 12 + (spW - sp.w * 2) / 2, std::max(36, 67 - sp.h), 2, down);
+    int nx = g_.expToNext(ci);
+    std::string t = nx < 0 ? std::string("Top level") : fmt("%d exp to next level", nx);
+    outlined(c, lx + (pw - c.textWidth(t)) / 2, 4 + H - 8 - 16, t, 0xf7f7f7);
   }  // The enemy box: the same window with the checker in the battle background's colour.
   gameFrame(c, rx, 4, pw, H, false);
   checker(c, rx + 8, 12, pw - 16, H - 16, shade(b.tint, 0.62), shade(b.tint, 0.48));
@@ -459,9 +465,11 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     // its HP on the same meter as the party's ("?" until defeated once)
     int dg = std::max(3, (int)std::to_string(std::max(f.maxHp, f.hp)).size());
     int rw = roller(c, 0, 0, 0, 0, false, dg);
-    int ex = rx + (pw - rw + 26) / 2;
-    outlined(c, ex - 26, 68 + 6, "HP", 0xf7f7f7);
+    std::string tot = f.known ? fmt("/%d", f.maxHp) : std::string("/???");
+    int ex = rx + (pw - rw - c.textWidth(tot) + 20) / 2;
+    outlined(c, ex - 20, 68 + 6, "HP", 0xf7f7f7);
     roller(c, ex, 68, f.hp, 0x101010, true, dg, false, !f.known);
+    outlined(c, ex + rw + 3, 68 + 12, tot, 0xf7f7f7);
   } else {
     for (int i = 0; i < n && 14 + (i + 1) * rowH <= H; i++) {
       const auto& f = b.foes[i];
@@ -471,12 +479,16 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
         if (blink) c.frame(rx + 10, y - 3, pw - 20, rowH - 2, kCursor);
       }
       uint32_t tc = f.target ? kCursor : 0xf7f7f7;
-      c.setClip(rx + 10, y, rx + pw - 60, y + rowH);
+      c.setClip(rx + 10, y, rx + pw - 88, y + rowH);
       outlined(c, rx + 14, y + 1, f.name, tc);
       c.resetClip();
       int dg = std::max(3, (int)std::to_string(std::max(f.maxHp, f.hp)).size());
       int rw = roller(c, 0, 0, 0, 0, false, dg, true);
-      roller(c, rx + pw - 12 - rw, y - 2, f.hp, 0x101010, true, dg, true, !f.known);
+      std::string tot = f.known ? fmt("/%d", f.maxHp) : std::string("/???");
+      int tw2 = c.textWidth(fmt("/%d", std::max(f.maxHp, 999)));
+      int ex = rx + pw - 12 - tw2 - 3 - rw;
+      roller(c, ex, y - 2, f.hp, 0x101010, true, dg, true, !f.known);
+      outlined(c, ex + rw + 3, y + 2, tot, 0xf7f7f7);
     }
     if (!n) outlined(c, rx + 14, 16, "...", dimText);
   }
@@ -493,7 +505,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     cmdRows = std::max(1, (int)ys.size());
   }
   const int cmdH = cmdRows * 50 - 4, cy = c.h() - 4 - cmdH;
-  const int ph = 40, py = cy - 8 - ph, ow = (c.w() - 8 - 2 * 4) / 3;
+  const int ph = 60, py = cy - 8 - ph, ow = (c.w() - 8 - 2 * 4) / 3;
   int others[3], o = 0;
   for (int i = 0; i < m; i++) if (members[i] != active && o < 3) others[o++] = members[i];
   for (int i = 0; i < 3; i++) {
@@ -510,18 +522,21 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     if (b.allyTarget == others[i] && blink) { c.frame(x + 4, py + 4, ow - 8, ph - 8, kCursor); c.frame(x + 5, py + 5, ow - 10, ph - 10, kCursor); }
     else if (low) c.frame(x + 4, py + 4, ow - 8, ph - 8, col::hpLow);
     const Image& sp = g_.sprite(heroSprite(others[i]), 2, 0);
-    c.blit(sp, x + 7, py + (ph - sp.h) / 2, 1, ci.status[0] == 1);
+    c.blit(sp, x + 7, py + 18 + (ph - 23 - sp.h) / 2, 1, ci.status[0] == 1);
     outlined(c, x + 26, py + 5, ci.name, 0xf7f7f7);
-    // small meters: HP, and PP for those who have it
-    int rw = roller(c, 0, 0, 0, 0, false, 3, true), my = py + ph - 5 - 17;
-    int mx = x + ow - 7 - rw;
+    std::string lv = fmt("Lv %d", ci.level);
+    outlined(c, x + ow - 8 - c.textWidth(lv), py + 5, lv, 0xf7f7f7);
+    // small meters with totals: HP, and PP for those who have it
+    int rw = roller(c, 0, 0, 0, 0, false, 3, true), mx = x + 42;
+    int hy = ci.maxPp > 0 ? py + 19 : py + 28;
+    outlined(c, mx - 15, hy + 3, "HP", 0xf7f7f7);
+    roller(c, mx, hy, rolled(others[i] * 2, ci.hpRoll), low ? 0xd02828 : 0x101010, true, 3, true);
+    outlined(c, mx + rw + 3, hy + 4, fmt("/%d", ci.maxHp), 0xf7f7f7);
     if (ci.maxPp > 0) {
-      roller(c, mx, my, rolled(others[i] * 2 + 1, ci.ppRoll), 0x101010, true, 3, true);
-      outlined(c, mx - 14, my + 3, "PP", 0xf7f7f7);
-      mx -= rw + 18;
+      outlined(c, mx - 15, py + 39, "PP", 0xf7f7f7);
+      roller(c, mx, py + 37, rolled(others[i] * 2 + 1, ci.ppRoll), 0x101010, true, 3, true);
+      outlined(c, mx + rw + 3, py + 41, fmt("/%d", ci.maxPp), 0xf7f7f7);
     }
-    roller(c, mx, my, rolled(others[i] * 2, ci.hpRoll), low ? 0xd02828 : 0x101010, true, 3, true);
-    outlined(c, mx - 14, my + 3, "HP", 0xf7f7f7);
   }
 
   // Commands, in the game's own layout. Another open menu (Goods, PSI...) takes all the
@@ -719,6 +734,11 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   c.text(10, y0 + 4, ci.name, col::accent);
   c.text(10 + c.textWidth(ci.name) + 8, y0 + 4, fmt("Level %d   Exp %u", ci.level, ci.exp), col::text);
   c.text(10, y0 + 18, fmt("HP %d/%d    PP %d/%d", ci.hp, ci.maxHp, ci.pp, ci.maxPp), col::text);
+  {
+    int nx = g_.expToNext(ci);
+    std::string t = nx < 0 ? std::string("Top level") : fmt("%d exp to next level", nx);
+    c.text(c.w() - 10 - c.textWidth(t), y0 + 18, t, col::accent);
+  }
   c.fill(8, y0 + 34, c.w() - 16, 1, col::dim);
   static const char* sn[7] = {"Offense", "Defense", "Speed", "Guts", "Vitality", "IQ", "Luck"};
   int sv[7] = {ci.offense, ci.defense, ci.speed, ci.guts, ci.vitality, ci.iq, ci.luck};
