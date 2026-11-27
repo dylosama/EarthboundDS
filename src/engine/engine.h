@@ -128,6 +128,7 @@ class Engine {
   uint32_t battleTint_ = 0x6a8a5a;
   bool cmdRecorded_ = false;
   bool battleMenu_ = false;
+  int choosing_ = 0;            // in battle: a command, target or item being picked (frames left)
   bool battleCounted_ = false; // this battle's enemies have been counted in the compendium
   int battleGone_ = 0;
   std::vector<std::pair<int, int>> keyQ_;

@@ -140,11 +140,8 @@ struct Ppu {
   bool bg3Mask;
   int bg3MaskX0, bg3MaskX1, bg3MaskY0, bg3MaskY1;
   // Per-8x8-cell hide mask for BG3, in tilemap cells (32 x 32, scroll applied), when bg3CellMaskOn.
-  // 1 = hidden; 2 = hidden and kept in textPix (CGRAM index per screen pixel, 0 = clear),
-  // so the frontend can show that window somewhere else.
   bool bg3CellMaskOn;
   uint8_t bg3CellMask[32 * 32];
-  uint8_t textPix[256 * 224];
   uint8_t wideObjPixel[PPU_WIDE_W];
   uint8_t wideObjPriority[PPU_WIDE_W];
   uint32_t widePixels[PPU_WIDE_W * 239];
@@ -161,6 +158,10 @@ struct Ppu {
   bool bgLineOk[4];
   uint8_t winLine[6][PPU_WIDE_W];
   bool winAny[6];
+  // each line's window edges ([window][left/right][line]), this picture and the last one,
+  // to carry shapes cut off at the screen's sides on into the margins (ppu_windowEdge)
+  uint8_t winEdges[2][3][240];       // [2] = the line had that window in use and not empty
+  uint8_t winEdgesPrev[2][3][240];
   bool lineFast;
   bool skipRender;   // draw nothing (frames that are never shown)
   uint8_t briLut[32];

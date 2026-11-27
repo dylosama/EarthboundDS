@@ -331,9 +331,9 @@ static void gameFrame(Canvas& c, int x, int y, int w, int h, bool thin) {
   int r[5] = {1, 2, 2, 2, 1};
   if (thin) r[1] = r[2] = r[3] = 1;
   uint32_t col[5] = {blk, olive, white, olive, blk};
-  c.fill(x + 1, y, w - 2, h, blk);   // rounded outer corners
-  c.fill(x, y + 1, w, h - 2, blk);
-  for (int k = 1, i = r[0]; k < 5; i += r[k], k++) c.fill(x + i, y + i, w - 2 * i, h - 2 * i, col[k]);
+  const int R = thin ? 5 : 7;   // round corners, each ring inside rounder by less
+  c.roundFill(x, y, w, h, R, blk);
+  for (int k = 1, i = r[0]; k < 5; i += r[k], k++) c.roundFill(x + i, y + i, w - 2 * i, h - 2 * i, R - i, col[k]);
 }
 
 // The lavender checker inside the game's HP/PP box.
@@ -513,6 +513,11 @@ void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
     if (!shown && !up && gained > 0 && ly + rowH <= y + bh - 10) outlined(c, x + 14, ly, "No stat changes", 0xd8d8d8, s);
   }
 }
+// The battle screen's two big boxes share one layout: the name top left, the member or
+// enemy in a column on the left standing on the same line, the meters to its right.
+static const int kBattleSpriteX = 12, kBattleSpriteW = 60, kBattleMeterX = 94;
+static int battleFeet(int H) { return 4 + H - 14; }
+
 void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   const BattleView& b = battle_;
   if (preBattle_) { drawSwirl(c, 0); swirl_ = 30; return; }   // the battle is on its way
@@ -569,10 +574,11 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     outlined(c, lx + 14, 16, ci.name, 0xf7f7f7, 2);
     std::string lv = fmt("Lv %d", ci.level);
     outlined(c, lx + pw - 14 - c.textWidth(lv), 22, lv, 0xf7f7f7);
-    // HP and PP meters with the totals beside them (Jeff has no PP: HP alone), the member
-    // standing level with them, and the experience still needed underneath.
+    // HP and PP meters with the totals beside them (Jeff has no PP: HP alone); the member
+    // in a column of its own on the left (the enemy box puts the enemy in the same place),
+    // and the experience still needed under the meters.
     bool hasPp = ci.maxPp > 0;
-    const int spW = 36, mx = lx + 12 + spW + 22;   // meters start after the sprite and label
+    int mx = std::min(lx + kBattleMeterX, lx + pw - 10 - roller(c, 0, 0, 0, 0, false) - 3 - c.textWidth(fmt("/%d", std::max(ci.maxHp, ci.maxPp))));   // after the sprite column and label
     int hpY = hasPp ? 40 : 52;
     outlined(c, mx - 20, hpY + 6, "HP", 0xf7f7f7);
     int rw = roller(c, mx, hpY, rolled(active * 2, ci.hpRoll), low ? 0xd02828 : 0x101010, true);
@@ -583,10 +589,10 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       outlined(c, mx + rw + 3, 80, fmt("/%d", ci.maxPp), 0xf7f7f7);
     }
     const Image& sp = g_.sprite(heroSprite(active), 2, down ? 0 : (int)((frame / 12) & 1));   // facing front
-    c.blit(sp, lx + 12 + (spW - sp.w * 2) / 2, std::max(36, 67 - sp.h), 2, down);
+    c.blit(sp, lx + kBattleSpriteX + (kBattleSpriteW - sp.w * 2) / 2, battleFeet(H) - sp.h * 2, 2, down);
     int nx = g_.expToNext(ci);
     std::string t = nx < 0 ? std::string("Top level") : fmt("%d exp to next level", nx);
-    outlined(c, lx + (pw - c.textWidth(t)) / 2, 4 + H - 8 - 16, t, 0xf7f7f7);
+    outlined(c, mx - 20, 4 + H - 8 - 16, t, 0xf7f7f7);
   }  // The enemy box: the same window with the checker in the battle background's colour.
   gameFrame(c, rx, 4, pw, H, false);
   checker(c, rx + 8, 12, pw - 16, H - 16, shade(b.tint, 0.62), shade(b.tint, 0.48));
@@ -599,25 +605,27 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     }
     fxBox_[f.slot] = {rx + 8, 12, pw - 16, H - 16};   // effects land on its box
     if (f.target) hit(rx, 4, pw, H, HFoe, f.slot);   // choosing a target: tap it
-    // the enemy as it looks in battle on the left; its name and HP beside it
-    const int sx = rx + 12, sw = 58, colX = rx + 76, colW = pw - 88;
-    c.blitFit(enemyLook(f.id), sx, 16, sw, H - 24, f.known ? 0 : 0x141020);   // a silhouette until defeated once
+    // the same layout as the member's box: name top left, the enemy in the left column
+    // standing on the member's line, its HP where the member's is
+    const int feet = battleFeet(H), top = 42, nameW = pw - 28;
+    c.blitFit(enemyLook(f.id), rx + kBattleSpriteX, top, kBattleSpriteW, feet - top, f.known ? 0 : 0x141020);   // a silhouette until defeated once
     uint32_t nc = f.target ? kCursor : 0xf7f7f7;
-    if (c.textWidth(f.name, 2) <= colW) outlined(c, colX, 22, f.name, nc, 2);
-    else if (c.textWidth(f.name) <= colW) outlined(c, colX, 26, f.name, nc);
+    if (c.textWidth(f.name, 2) <= nameW) outlined(c, rx + 14, 16, f.name, nc, 2);
+    else if (c.textWidth(f.name) <= nameW) outlined(c, rx + 14, 20, f.name, nc);
     else {   // a long name over two lines
       size_t cut = f.name.rfind(' ', f.name.size() / 2 + 4);
       if (cut == std::string::npos) cut = f.name.size() / 2;
-      outlined(c, colX, 18, f.name.substr(0, cut), nc);
-      outlined(c, colX, 32, f.name.substr(cut + (f.name[cut] == ' ')), nc);
+      outlined(c, rx + 14, 14, f.name.substr(0, cut), nc);
+      outlined(c, rx + 14, 27, f.name.substr(cut + (f.name[cut] == ' ')), nc);
     }
     // its HP on the same meter as the party's ("?" until defeated once)
     int dg = std::max(3, (int)std::to_string(std::max(f.maxHp, f.hp)).size());
     int rw = roller(c, 0, 0, 0, 0, false, dg);
     std::string tot = f.known ? fmt("/%d", f.maxHp) : std::string("/???");
-    outlined(c, colX, 52, "HP", 0xf7f7f7);
-    roller(c, colX, 66, f.hp, 0x101010, true, dg, false, !f.known);
-    outlined(c, colX + rw + 3, 66 + 12, tot, 0xf7f7f7);
+    int colX = std::min(rx + kBattleMeterX, rx + pw - 10 - rw - 3 - c.textWidth(tot));
+    outlined(c, colX - 20, 46, "HP", 0xf7f7f7);
+    roller(c, colX, 40, f.hp, 0x101010, true, dg, false, !f.known);
+    outlined(c, colX + rw + 3, 52, tot, 0xf7f7f7);
   } else {
     for (int i = 0; i < n && 14 + (i + 1) * rowH <= H; i++) {
       const auto& f = b.foes[i];
@@ -679,7 +687,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       c.setClip(x + 5, py + 5, x + ow - 5, py + ph - 5);
       c.blit(sp, x + 7, py + 18 + (ph - 23 - sp.h) / 2);
       c.resetClip();
-      outlined(c, x + 26, py + 5, guestName(gid), 0xf7f7f7);
+      outlined(c, x + 9, py + 5, guestName(gid), 0xf7f7f7);
       outlined(c, x + 42, py + 32, "Guest", 0xd8d8d8);
       continue;
     }
@@ -698,7 +706,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     else if (low) c.frame(x + 4, py + 4, ow - 8, ph - 8, col::hpLow);
     const Image& sp = g_.sprite(heroSprite(others[i]), 2, 0);
     c.blit(sp, x + 7, py + 18 + (ph - 23 - sp.h) / 2, 1, ci.status[0] == 1);
-    outlined(c, x + 26, py + 5, ci.name, 0xf7f7f7);
+    outlined(c, x + 9, py + 5, ci.name, 0xf7f7f7);
     std::string lv = fmt("Lv %d", ci.level);
     outlined(c, x + ow - 8 - c.textWidth(lv), py + 5, lv, 0xf7f7f7);
     // small meters with totals: HP, and PP for those who have it
@@ -712,14 +720,6 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       roller(c, mx, py + 37, rolled(others[i] * 2 + 1, ci.ppRoll), 0x101010, true, 3, true);
       outlined(c, mx + rw + 3, py + 41, fmt("/%d", ci.maxPp), 0xf7f7f7);
     }
-  }
-
-  // The game's message window ("Ness attacks!"), hidden on the top screen, in the room
-  // between the panels and the party row, as large as fits.
-  if (!b.msg.px.empty() && !(!b.menu && b.list.active)) {
-    int top = 4 + H + 6, bot = py - 6, sc = 4;
-    while (sc > 1 && (b.msg.w * sc > c.w() - 8 || b.msg.h * sc > bot - top)) sc--;
-    c.blit(b.msg, (c.w() - b.msg.w * sc) / 2, top + (bot - top - b.msg.h * sc) / 2, sc);
   }
 
   // Commands, in the game's own layout. Another open menu (Goods, PSI...) takes all the
@@ -1951,7 +1951,7 @@ void BottomUI::drawSettings(Canvas& c) {
       {&settings_.smooth, "Smooth scrolling", "Glides the camera between pixels as you walk."},
       {&settings_.wide, "Widescreen", "More world on the top screen (from next start)."},
       {&settings_.battleUi, "Touch battles", "Commands, enemies and HP on this screen."},
-      {&settings_.battleHideTop, "Clean battle view", "Battle menus and messages on this screen only."},
+      {&settings_.battleHideTop, "Clean battle view", "Hide the top command window in battles."},
       {&settings_.popups, "Mission pop-ups", "Announce new and finished missions."},
       {&settings_.modernControls, "Modern controls", "Start menu, A talk, B run, Y bike (see Controls)."},
       {&settings_.menus, "Touch menus", "Game menus as buttons on this screen."},

@@ -42,6 +42,7 @@ class Canvas {
   void fill(int x, int y, int w, int h, uint32_t c);
   void frame(int x, int y, int w, int h, uint32_t c);            // 1px outline
   void panel(int x, int y, int w, int h, uint32_t bg, uint32_t border); // rounded window
+  void roundFill(int x, int y, int w, int h, int r, uint32_t c);        // filled, round corners
   void bar(int x, int y, int w, int h, int val, int max, uint32_t fg, uint32_t bg);
   int text(int x, int y, const std::string& s, uint32_t c, int scale = 1); // returns end x
   int textWidth(const std::string& s, int scale = 1) const;

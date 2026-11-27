@@ -76,7 +76,6 @@ struct BattleView {
   uint32_t tint = 0x6a8a5a;       // main colour of the battle background: the enemy box's checker
   bool won = false;               // every enemy is gone and the party stands: the victory screen
   std::map<int, CharInfo> start;  // each member as the battle began (to show what it brought)
-  Image msg;                      // the game's message window, hidden up top (empty: none open)
 };
 
 // Live state of the game's naming keyboard, read from RAM by the engine.

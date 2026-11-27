@@ -81,6 +81,8 @@ Ppu* ppu_init(Snes* snes) {
   ppu->wideBackdrop = false;
   ppu->forceMain = 0;
   ppu->textLayer = 2;
+  memset(ppu->winEdges, 0, sizeof(ppu->winEdges));
+  memset(ppu->winEdgesPrev, 0, sizeof(ppu->winEdgesPrev));
   ppu->frameStartHook = NULL;
   ppu->frameStartUser = NULL;
   ppu->snapSrc = NULL;
@@ -314,7 +316,7 @@ void ppu_runLine(Ppu* ppu, int line) {
       if(dx >= -4 && dx <= 4) ppu->scrollFixX = dx;
       if(dy >= -4 && dy <= 4) ppu->scrollFixY = dy;
     }
-    if(ppu->bg3CellMaskOn) memset(ppu->textPix, 0, sizeof(ppu->textPix));
+    memcpy(ppu->winEdgesPrev, ppu->winEdges, sizeof(ppu->winEdges));   // see ppu_windowEdge
     ppu->snapH = ppu->bgLayer[0].hScroll;
     ppu->snapV = ppu->bgLayer[0].vScroll;
     if(ppu->frameStartHook) ppu->frameStartHook(ppu->frameStartUser);
@@ -651,13 +653,105 @@ static inline int ppu_bgFetch(Ppu* ppu, int x, int y, int layer) {
 
 // Per-line precomputation (eb-thor speed-up): each layer's pixels and every window mask
 // for the whole line, so the per-pixel compositing loop only does lookups.
+// A window edge the game had to stop at the screen's side (left 0 / right 255) on line y:
+// where it would really be, carried on along its slope from the nearest lines where it is
+// still on screen (lines above from this picture, lines below from the last one). With no
+// such line it runs on past the side (a full-width band or tint).
+int ppu_windowEdge(Ppu* ppu, int w, bool left, int y) {
+  const uint8_t* cur = left ? ppu->winEdges[w][0] : ppu->winEdges[w][1];
+  const uint8_t* prev = left ? ppu->winEdgesPrev[w][0] : ppu->winEdgesPrev[w][1];
+  // [2]: the line had the window in use and not empty (left <= right); other lines say nothing
+  const uint8_t* curOk = ppu->winEdges[w][2];
+  const uint8_t* prevOk = ppu->winEdgesPrev[w][2];
+  int bound = left ? 0 : 255, v = cur[y];
+  if(v != bound) return v;
+  #define CUR_EDGE(i) (curOk[i] && cur[i] != bound)
+  #define PREV_EDGE(i) (prevOk[i] && prev[i] != bound)
+  // A full line right next to lines with the edge on screen is really full: the PSI effects
+  // hatch their shapes, every other line full.
+  if((y > 1 && CUR_EDGE(y - 1)) || (y < 239 && PREV_EDGE(y + 1))) return left ? -10000 : 10000;
+  // Lines below come from the last picture: only while it was cut off here too (the same
+  // shape, a little bigger or smaller), not as an effect starts or changes shape.
+  bool below = prevOk[y] && prev[y] == bound;
+  for(int k = 1; k < 120; k++) {
+    int yu = y - k, yd = y + k;
+    const uint8_t* arr = NULL;
+    const uint8_t* ok = NULL;
+    int at = 0, dir = 0;
+    if(yu >= 1 && CUR_EDGE(yu)) { arr = cur; ok = curOk; at = yu; dir = -1; }
+    else if(below && yd <= 239 && PREV_EDGE(yd)) { arr = prev; ok = prevOk; at = yd; dir = 1; }
+    if(!arr) continue;
+    // The slope, over the next few lines further on that have the edge on screen (skipping
+    // the hatch's full lines; edges also move in steps, the same for a line or two).
+    int far = at;
+    for(int j = 1, found = 0; j <= 24 && found < 8; j++) {
+      int yy = at + dir * j;
+      if(yy < 1 || yy > 239) break;
+      if(ok[yy] && arr[yy] != bound) { far = yy; found++; }
+    }
+    int a = arr[at];
+    double slope = far != at ? (double)(a - arr[far]) / (far > at ? far - at : at - far) : 0;   // per line, towards y
+    int p = a + (int)(slope * k);
+    // Run on to here, an edge that should still be well on screen is another shape's (the
+    // wedges the effects open from the sides): this one reaches past the side, as drawn.
+    if(left) return p < 0 ? p : p < 4 ? 0 : -10000;
+    return p > 255 ? p : p > 251 ? 255 : 10000;
+  }
+  #undef CUR_EDGE
+  #undef PREV_EDGE
+  return left ? -10000 : 10000;
+}
+
+static bool ppu_windowTest(Ppu* ppu, int layer, int x, int l1, int r1, int l2, int r2) {
+  WindowLayer* wl = &ppu->windowLayer[layer];
+  bool t1 = x >= l1 && x <= r1, t2 = x >= l2 && x <= r2;
+  if(wl->window1inversed) t1 = !t1;
+  if(wl->window2inversed) t2 = !t2;
+  if(wl->window1enabled && !wl->window2enabled) return t1;
+  if(!wl->window1enabled && wl->window2enabled) return t2;
+  switch(wl->maskLogic) {
+    case 0: return t1 || t2;
+    case 1: return t1 && t2;
+    case 2: return t1 != t2;
+    default: return t1 == t2;
+  }
+}
+
 static void ppu_prepareLine(Ppu* ppu, int y) {
   int extra = ppu->wideExtra;
+  if(y >= 1 && y <= 239) {   // this line's window edges, for ppu_windowEdge (unused: no edge)
+    bool use1 = false, use2 = false;
+    for(int l = 0; l < 6; l++) { use1 |= ppu->windowLayer[l].window1enabled; use2 |= ppu->windowLayer[l].window2enabled; }
+    ppu->winEdges[0][0][y] = use1 ? ppu->window1left : 0; ppu->winEdges[0][1][y] = use1 ? ppu->window1right : 255;
+    ppu->winEdges[1][0][y] = use2 ? ppu->window2left : 0; ppu->winEdges[1][1][y] = use2 ? ppu->window2right : 255;
+    ppu->winEdges[0][2][y] = use1 && ppu->window1left <= ppu->window1right;
+    ppu->winEdges[1][2][y] = use2 && ppu->window2left <= ppu->window2right;
+  }
+  int e1l = 0, e1r = 255, e2l = 0, e2r = 255;
+  bool edgesDone = false;
   for(int l = 0; l < 6; l++) {
     WindowLayer* wl = &ppu->windowLayer[l];
     ppu->winAny[l] = wl->window1enabled || wl->window2enabled;
     if(!ppu->winAny[l]) continue;
-    for(int x = -extra; x < 256 + extra; x++) ppu->winLine[l][x + PPU_WIDE_MAX] = ppu_getWindowState(ppu, l, x);
+    for(int x = 0; x < 256; x++) ppu->winLine[l][x + PPU_WIDE_MAX] = ppu_getWindowState(ppu, l, x);
+    // The margins. Outside battles each takes its nearest real column. In battles the PSI
+    // effects draw shapes (diamonds, wipes) bigger than the screen through the windows:
+    // their edges run on into the margins along their slope, so the shape carries on
+    // instead of its edge column smearing into flat bars across the sides.
+    if(!ppu->wideWrap || y < 1 || y > 239) {
+      for(int x = -extra; x < 0; x++) ppu->winLine[l][x + PPU_WIDE_MAX] = ppu->winLine[l][PPU_WIDE_MAX];
+      for(int x = 256; x < 256 + extra; x++) ppu->winLine[l][x + PPU_WIDE_MAX] = ppu->winLine[l][PPU_WIDE_MAX + 255];
+      continue;
+    }
+    if(!edgesDone) {
+      edgesDone = true;
+      if(ppu->window1left <= ppu->window1right) { e1l = ppu_windowEdge(ppu, 0, true, y); e1r = ppu_windowEdge(ppu, 0, false, y); }
+      else { e1l = ppu->window1left; e1r = ppu->window1right; }
+      if(ppu->window2left <= ppu->window2right) { e2l = ppu_windowEdge(ppu, 1, true, y); e2r = ppu_windowEdge(ppu, 1, false, y); }
+      else { e2l = ppu->window2left; e2r = ppu->window2right; }
+    }
+    for(int x = -extra; x < 0; x++) ppu->winLine[l][x + PPU_WIDE_MAX] = ppu_windowTest(ppu, l, x, e1l, e1r, e2l, e2r);
+    for(int x = 256; x < 256 + extra; x++) ppu->winLine[l][x + PPU_WIDE_MAX] = ppu_windowTest(ppu, l, x, e1l, e1r, e2l, e2r);
   }
   int m = ppu->mode;
   bool simpleMode = m == 0 || m == 1 || m == 3;
@@ -680,14 +774,8 @@ static void ppu_prepareLine(Ppu* ppu, int y) {
       if(l == ppu->textLayer && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
          y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) { out[x] = 0; continue; }
       // cells of the tilemap itself (scroll included), so a hidden window's cells line up exactly
-      if(l == ppu->textLayer && ppu->bg3CellMaskOn && x >= 0 && x < 256) {
-        uint8_t mk = ppu->bg3CellMask[((ly >> 3) & 31) * 32 + (((x + hs) >> 3) & 31)];
-        if(mk) {
-          if(mk == 2 && y >= 1 && y <= 224) ppu->textPix[(y - 1) * 256 + x] = (uint8_t)ppu_bgFetch(ppu, (x + hs) & 0x3ff, ly, l);
-          out[x] = 0;
-          continue;
-        }
-      }
+      if(l == ppu->textLayer && ppu->bg3CellMaskOn && x >= 0 && x < 256 &&
+         ppu->bg3CellMask[((ly >> 3) & 31) * 32 + (((x + hs) >> 3) & 31)]) { out[x] = 0; continue; }
       out[x] = (uint16_t)ppu_bgFetch(ppu, (x + hs) & 0x3ff, ly, l);
     }
   }
@@ -794,10 +882,9 @@ static int ppu_getPixelForMode7(Ppu* ppu, int x, int layer, bool priority) {
   return pixel;
 }
 
+// The window state at column x, the SNES way: a column outside 0..255 (the widescreen
+// margins) is outside every window. ppu_prepareLine decides what the margins really get.
 static bool ppu_getWindowState(Ppu* ppu, int layer, int x) {
-  // widescreen margins inherit the window state of the nearest real column
-  if(x < 0) x = 0;
-  if(x > 255) x = 255;
   if(!ppu->windowLayer[layer].window1enabled && !ppu->windowLayer[layer].window2enabled) {
     return false;
   }

@@ -1,5 +1,6 @@
 #include "canvas.h"
 #include <algorithm>
+#include <cmath>
 
 namespace ebt {
 
@@ -17,13 +18,24 @@ void Canvas::frame(int x, int y, int w, int h, uint32_t c) {
   fill(x, y, 1, h, c); fill(x + w - 1, y, 1, h, c);
 }
 
+// A box with round corners, the way the game rounds its windows (a quarter circle of
+// radius r, at most half the box).
+void Canvas::roundFill(int x, int y, int w, int h, int r, uint32_t c) {
+  r = std::min({r, w / 2, h / 2});
+  if (r <= 0) { fill(x, y, w, h, c); return; }
+  for (int i = 0; i < r; i++) {
+    double d = r - i - 0.5;
+    int in = r - (int)std::lround(std::sqrt((double)r * r - d * d));
+    fill(x + in, y + i, w - 2 * in, 1, c);
+    fill(x + in, y + h - 1 - i, w - 2 * in, 1, c);
+  }
+  fill(x, y + r, w, h - 2 * r, c);
+}
+
 void Canvas::panel(int x, int y, int w, int h, uint32_t bg, uint32_t border) {
-  fill(x + 2, y + 1, w - 4, h - 2, bg);
-  fill(x + 1, y + 2, w - 2, h - 4, bg);
-  fill(x + 2, y, w - 4, 1, border); fill(x + 2, y + h - 1, w - 4, 1, border);
-  fill(x, y + 2, 1, h - 4, border); fill(x + w - 1, y + 2, 1, h - 4, border);
-  put(x + 1, y + 1, border); put(x + w - 2, y + 1, border);
-  put(x + 1, y + h - 2, border); put(x + w - 2, y + h - 2, border);
+  int r = std::min(5, std::min(w, h) / 3);
+  roundFill(x, y, w, h, r, border);
+  roundFill(x + 1, y + 1, w - 2, h - 2, r - 1, bg);
 }
 
 void Canvas::bar(int x, int y, int w, int h, int val, int max, uint32_t fg, uint32_t bg) {

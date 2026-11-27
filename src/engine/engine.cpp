@@ -547,6 +547,11 @@ bool Engine::updateBattle() {
   v.active = lastActive_;
   if (!cmd && m.active) v.list = m;
   battleMenu_ = cmd;
+  // Something being picked (a command, a target, an item): the only time the command window
+  // can still be up behind another one.
+  bool picking = cmd || m.active || v.allyTarget;
+  for (const auto& f : v.foes) picking = picking || f.target;
+  choosing_ = picking ? 6 : std::max(0, choosing_ - 1);   // and a few frames after, while the game takes it down
   // Keep the command window off the top screen the whole battle: remember its tiles while
   // it is up, then hide the cells that still show exactly those tiles (a window opened over
   // it, like the target choice, changes its cells and so stays visible).
@@ -649,27 +654,6 @@ bool Engine::updateBattle() {
       }
     }
   }
-  // The message window, as the last picture drew it (hidden up top): cropped to what is there.
-  if (bg3Battle_) {
-    const uint8_t* tp = ppu->textPix;
-    int x0 = 256, y0 = 112, x1 = -1, y1 = -1;
-    for (int y = 0; y < 112; y++)
-      for (int x = 0; x < 256; x++)
-        if (tp[y * 256 + x]) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
-    if (x1 >= x0 && x1 - x0 >= 15 && y1 - y0 >= 7) {   // a window, not a stray tile
-      Image& im = v.msg;
-      im.w = x1 - x0 + 1; im.h = y1 - y0 + 1;
-      im.px.assign(im.w * im.h, 0);
-      for (int y = 0; y < im.h; y++)
-        for (int x = 0; x < im.w; x++) {
-          uint8_t i = tp[(y0 + y) * 256 + x0 + x];
-          if (!i) continue;
-          uint16_t c = ppu->cgram[i];
-          auto ch = [](int v5) { return (uint32_t)((v5 << 3) | (v5 >> 2)); };
-          im.px[y * im.w + x] = 0x01000000 | ch(c & 31) << 16 | ch(c >> 5 & 31) << 8 | ch(c >> 10 & 31);
-        }
-    }
-  }
   v.won = battleWon_;
   v.start = battleStart_;
   ui_.setBattle(v);
@@ -688,15 +672,13 @@ void Engine::applyBg3Mask() {
   if (!bg3Battle_) return;
   uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
   auto tile = [&](int i) { return ppu->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff]; };
-  // Rows 14 and down: the HP/PP boxes (the active one rises a little), hidden. Above them,
-  // the message window: hidden too, but kept (2) for the bottom screen to show. While the
-  // command menu or a Goods/PSI list is open (both offered on the bottom screen) nothing up
-  // there is kept.
   std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
-  bool keepText = !bg3List_ && !battleMenu_;
-  for (int y = 0; y < 28; y++)
-    for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = y >= 14 ? 1 : keepText ? 2 : 1;
-  if (!cmdRecorded_ || !keepText) return;
+  for (int y = bg3List_ ? 0 : 14; y < 28; y++)   // the HP/PP boxes (the active one rises a little)
+    for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = 1;
+  // Only while something is being picked: once the turn plays out, the game prints its
+  // messages into the same spot and reuses the command window's tile numbers for their
+  // letters, and matching those punched holes in the message window.
+  if (!cmdRecorded_ || !choosing_) return;
   // The command window (or part of it, as the game puts it back when the target prompt
   // closes): its left border, or at least two of its own label tiles, still in place.
   bool present = true;
