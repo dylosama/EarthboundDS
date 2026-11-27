@@ -560,7 +560,7 @@ bool Engine::updateBattle() {
   auto tile = [&](int x, int y) { return ppu->vram[(map + y * 32 + x) & 0x7fff]; };
   if (cmd) {
     for (int y = 0; y < 8; y++) for (int x = 0; x < 24; x++) cmdTiles_[y * 24 + x] = tile(x, y);
-    cmdRecorded_ = true;
+    cmdRecorded_ = cmdEver_ = true;
     // Its label tiles: text is drawn into tiles of its own, so a tile used once here is the
     // window's (border pieces and blanks repeat; corners share one tile, flipped).
     std::map<int, int> uses;
@@ -723,7 +723,15 @@ void Engine::applyBg3Mask() {
   // Only while something is being picked: once the turn plays out, the game prints its
   // messages into the same spot and reuses the command window's tile numbers for their
   // letters, and matching those punched holes in the message window.
-  if (!cmdRecorded_ || !choosing_) return;
+  // Also whenever the window is back whole (nearly every recorded cell as it was): the game
+  // draws it a frame before its menu takes input, and waiting for that showed it for a frame
+  // each turn. Its tiles are kept from the last battle too, for a battle's first menu.
+  if (!cmdEver_) return;
+  int recN = 0, same = 0;
+  for (int i = 0; i < 8 * 24; i++)
+    if (cmdTiles_[i]) { recN++; same += tile(i) == cmdTiles_[i]; }
+  bool whole = recN > 0 && same * 10 >= recN * 9;
+  if (!whole && (!cmdRecorded_ || !choosing_)) return;
   // The command window (or part of it, as the game puts it back when the target prompt
   // closes): its left border, or at least two of its own label tiles, still in place.
   bool present = true;
@@ -1255,4 +1263,15 @@ bool Engine::loadState(const std::string& path) {
   return ok;
 }
 
+}  // namespace ebt
+
+namespace ebt {
+std::pair<int, int> Engine::cmdLabelsShown() const {
+  Ppu* p = snes_->ppu;
+  uint16_t map = p->bgLayer[p->textLayer].tilemapAdr;
+  int n = 0;
+  for (int i : cmdLabels_)
+    n += p->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff] == cmdTiles_[i] ? (p->bg3CellMaskOn && p->bg3CellMask[(i / 24) * 32 + i % 24] ? 1000 : 1) : 0;   // shown + 1000 * hidden
+  return {n, (int)cmdLabels_.size()};
+}
 }  // namespace ebt

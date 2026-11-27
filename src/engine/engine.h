@@ -18,6 +18,8 @@ enum Button { kB, kY, kSelect, kStart, kUp, kDown, kLeft, kRight, kA, kX, kL, kR
 class Engine {
  public:
   bool anyBanner = false;   // tests: keep any banner's letters as the smash picture (YOU WON! too)
+  // tests: the command window's own label tiles on screen and not hidden (and how many it has)
+  std::pair<int, int> cmdLabelsShown() const;
   Engine();
   ~Engine();
   // saveDir: where the battery save (.srm) and companion data (.ebt) live.
@@ -129,6 +131,7 @@ class Engine {
   int listHold_ = 0;            // frames to keep the list rows hidden
   uint32_t battleTint_ = 0x6a8a5a;
   bool cmdRecorded_ = false;
+  bool cmdEver_ = false;    // cmdTiles_ were recorded at some point (kept across battles)
   bool battleMenu_ = false;
   int choosing_ = 0;            // in battle: a command, target or item being picked (frames left)
   bool battleCounted_ = false; // this battle's enemies have been counted in the compendium
