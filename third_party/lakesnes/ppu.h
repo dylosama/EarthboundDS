@@ -139,6 +139,9 @@ struct Ppu {
   // pixels, so a window the frontend draws elsewhere can be removed from view.
   bool bg3Mask;
   int bg3MaskX0, bg3MaskX1, bg3MaskY0, bg3MaskY1;
+  // Per-8x8-cell hide mask for BG3 on screen (32 x 28 cells), when bg3CellMaskOn.
+  bool bg3CellMaskOn;
+  uint8_t bg3CellMask[32 * 28];
   uint8_t wideObjPixel[PPU_WIDE_W];
   uint8_t wideObjPriority[PPU_WIDE_W];
   uint32_t widePixels[PPU_WIDE_W * 239];

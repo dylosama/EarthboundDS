@@ -417,68 +417,103 @@ void Engine::driveMenu() {
 // +0x0A) in the game's index order, and $1E08 is the selected index.
 namespace {
 const uint32_t kBattlers = 0x9FAC, kBattlerSize = 0x4E;
-const int kCmdPos[6][2] = {{0, 0}, {1, 0}, {1, 1}, {2, 0}, {2, 1}, {0, 1}};   // index -> column, row
 }
 
 bool Engine::updateBattle() {
-  const Ppu* ppu = snes_->ppu;
+  Ppu* ppu = snes_->ppu;
   // Battle screen layout: field tilemaps gone, battle background maps in place.
   bool battle = !ppu->forcedBlank && ppu->mode == 1 && !ppu->bgLayer[0].tilemapWider &&
                 ppu->bgLayer[0].tilemapAdr == 0x5800 && ppu->bgLayer[1].tilemapAdr == 0x5c00;
   if (!battle) {
     battleMenu_ = false;
-    if (++battleGone_ > 120) { battleCounted_ = false; for (auto& l : lastCmdLabels_) l.clear(); for (int& s : lastCmdSlots_) s = -1; }
+    ppu->bg3CellMaskOn = false;
+    if (++battleGone_ > 120) {   // a later battle is a new one
+      battleCounted_ = false; battleFrames_ = 0; cmdRecorded_ = false;
+      lastCmd_ = MenuView(); lastActive_ = 0;
+      for (int& i : prevId_) i = 0;
+    }
     return false;
   }
   battleGone_ = 0;
   const uint8_t* ram = snes_->ram;
   auto w = [&](uint32_t a) { return (int)(ram[a] | ram[a + 1] << 8); };
   BattleView v;
+  v.started = battleFrames_++ == 0;
   std::map<std::string, int> count, seenSoFar;
-  std::vector<int> ids;
+  std::vector<int> slots;
   for (int s = 8; s < 32; s++) {
     uint32_t b = kBattlers + s * kBattlerSize;
-    int id = w(b);
-    if (!ram[b + 0x0C] || ram[b + 0x0E] != 1 || !game_.enemyIsReal(id) || w(b + 0x11) == 0) continue;
-    ids.push_back(id);
+    int id = w(b), hp = w(b + 0x11);
+    bool enemy = ram[b + 0x0C] && ram[b + 0x0E] == 1 && game_.enemyIsReal(id);
+    // Defeated: its HP ran down to 0 in this battle (an enemy that flees keeps its HP).
+    if (enemy && prevId_[s] == id && prevHp_[s] > 0 && hp == 0 && !tracker_.enemiesSeen[id]) {
+      tracker_.enemiesSeen[id] = true;   // the compendium lists enemies once defeated
+      tracker_.dirty = true;
+      ui_.toastCompendium(id, game_.enemyName(id));
+    }
+    prevId_[s] = enemy ? id : 0;
+    prevHp_[s] = hp;
+    if (!enemy || hp == 0) continue;
+    slots.push_back(s);
     count[game_.enemyName(id)]++;
-    if (!tracker_.enemiesSeen[id]) { tracker_.enemiesSeen[id] = true; tracker_.dirty = true; }
   }
-  if (!battleCounted_ && !ids.empty()) {   // one more fight against each kind of enemy here
-    std::set<int> kinds(ids.begin(), ids.end());
+  if (!battleCounted_ && !slots.empty()) {   // one more fight against each kind of enemy here
+    std::set<int> kinds;
+    for (int s : slots) kinds.insert(w(kBattlers + s * kBattlerSize));
     for (int id : kinds) tracker_.fought[id]++;
     tracker_.dirty = true;
     battleCounted_ = true;
   }
-  for (int id : ids) {   // the game tells look-alikes apart as A, B, C...
-    std::string n = game_.enemyName(id);
+  for (int s : slots) {   // the game tells look-alikes apart as A, B, C...
+    uint32_t b = kBattlers + s * kBattlerSize;
     BattleView::Foe f;
-    f.id = id;
+    f.id = w(b);
+    std::string n = game_.enemyName(f.id);
     f.name = count[n] > 1 ? n + " " + (char)('A' + seenSoFar[n]++) : n;
+    f.known = tracker_.enemiesSeen[f.id];
+    f.hp = w(b + 0x11);
+    f.maxHp = std::max(f.hp, game_.enemyInfo(f.id).hp);
     v.foes.push_back(f);
   }
-  // Command menu: the open menu whose first item is "Bash" (every member's menu starts so);
-  // any other open menu (Goods, PSI, targets with names) is shown as a touch list.
+  // Command menu: the open menu whose first item is "Bash" (every member's menu starts so),
+  // kept with the game's own layout (Paula's has Pray, Jeff's Spy...). $89CA = whose turn.
   const MenuView& m = menuNow_;
-  bool cmd = m.active && m.items[0].label == "Bash";
+  bool cmd = m.active && !m.items.empty() && m.items[0].label == "Bash";
   if (cmd) {
-    for (int i = 0; i < 6; i++) {
-      lastCmdLabels_[i] = i < (int)m.items.size() ? m.items[i].label : std::string();
-      lastCmdSlots_[i] = i < (int)m.items.size() ? m.items[i].slot : -1;
-    }
+    lastCmd_ = m;
+    int idx = ram[0x89CA];
+    int id = idx < kMaxParty ? game_.partyMember(idx) : 0;
+    if (id >= 1 && id <= 4) lastActive_ = id;
   }
-  static const char* fallback[6] = {"Bash", "Goods", "Defend", "Auto Fight", "Run Away", "PSI"};
-  for (int i = 0; i < 6; i++) {
-    v.labels[i] = lastCmdLabels_[i].empty() && lastCmdSlots_[i] < 0 ? fallback[i] : lastCmdLabels_[i];
-    v.slots[i] = lastCmdSlots_[i];
-  }
+  v.cmd = lastCmd_;
   v.menu = cmd;
-  v.cursor = cmd ? m.cur : 0;
-  if (!cmd && m.active) v.list = m;  battleMenu_ = v.menu;
+  v.active = lastActive_;
+  if (!cmd && m.active) v.list = m;
+  battleMenu_ = cmd;
+  // Keep the command window off the top screen the whole battle: remember its tiles while
+  // it is up, then hide the cells that still show exactly those tiles (a window opened over
+  // it, like the target choice, changes its cells and so stays visible).
+  uint16_t map = ppu->bgLayer[2].tilemapAdr;
+  auto tile = [&](int x, int y) { return ppu->vram[(map + y * 32 + x) & 0x7fff]; };
+  if (cmd) {
+    for (int y = 0; y < 8; y++) for (int x = 0; x < 24; x++) cmdTiles_[y * 24 + x] = tile(x, y);
+    cmdRecorded_ = true;
+  }
+  bool present = cmdRecorded_;
+  for (int y = 2; y <= 5 && present; y++) present = tile(1, y) == cmdTiles_[y * 24 + 1];   // its left border
+  ppu->bg3CellMaskOn = present && ui_.settings().battleHideTop;
+  if (ppu->bg3CellMaskOn) {
+    std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
+    for (int y = 0; y < 8; y++)
+      for (int x = 0; x < 24; x++) {
+        int rec = cmdTiles_[y * 24 + x] & 0x3ff;   // the menu cursor's cell changes once the menu is left
+        bool cursor = rec == 0x041 || rec == 0x051 || rec == 0x28d || rec == 0x29d;
+        ppu->bg3CellMask[y * 32 + x] = cursor || tile(x, y) == cmdTiles_[y * 24 + x];
+      }
+  }
   ui_.setBattle(v);
   return true;
 }
-
 void Engine::chooseBottomScreen() {
   bool kbLoop = patches_.keyboardActive();
   Ppu* ppu = snes_->ppu;
@@ -557,10 +592,6 @@ void Engine::chooseBottomScreen() {
   }
   if (powerOff_) { ui_.setScreen(Screen::PowerOff); return; }
   if (ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
-    // The bottom screen carries the command menu, so hide the game's copy up top while
-    // it waits for a choice (text layer, window tiles 1-21 x 1-6).
-    ppu->bg3Mask = battleMenu_ && ui_.settings().battleHideTop;
-    ppu->bg3MaskX0 = 8; ppu->bg3MaskX1 = 176; ppu->bg3MaskY0 = 0; ppu->bg3MaskY1 = 56;
     ui_.setScreen(Screen::Battle);
     return;
   }

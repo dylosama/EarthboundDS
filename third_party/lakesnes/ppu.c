@@ -88,6 +88,7 @@ Ppu* ppu_init(Snes* snes) {
   ppu->scrollFixX = ppu->scrollFixY = 0;
   ppu->snapLen[0] = ppu->snapLen[1] = 0;
   ppu->bg3Mask = false;
+  ppu->bg3CellMaskOn = false;
   ppu->bg3MaskX0 = ppu->bg3MaskX1 = ppu->bg3MaskY0 = ppu->bg3MaskY1 = 0;
   ppu_setPixelOutputFormat(ppu, ppu_pixelOutputFormatBGRX);
   return ppu;
@@ -468,6 +469,8 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
     if(layerActive && curLayer < 4 && (x < 0 || x > 255) && !ppu->bgLayer[curLayer].tilemapWider && ppu->mode != 7) layerActive = false;
     if(layerActive && curLayer == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
        y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) layerActive = false;
+    if(layerActive && curLayer == 2 && ppu->bg3CellMaskOn && x >= 0 && x < 256 && y >= 1 && y <= 224 &&
+       ppu->bg3CellMask[((y - 1) >> 3) * 32 + (x >> 3)]) layerActive = false;
     if(layerActive && curLayer < 4 && ppu->bgLineOk[curLayer]) {
       int v = ppu->bgLine[curLayer][x + PPU_WIDE_MAX];
       pixel = (v >> 15) == curPriority ? (v & 0x7fff) : 0;
@@ -658,6 +661,8 @@ static void ppu_prepareLine(Ppu* ppu, int y) {
       if((x < 0 || x > 255) && !bl->tilemapWider) { out[x] = 0; continue; }
       if(l == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
          y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) { out[x] = 0; continue; }
+      if(l == 2 && ppu->bg3CellMaskOn && x >= 0 && x < 256 && y >= 1 && y <= 224 &&
+         ppu->bg3CellMask[((y - 1) >> 3) * 32 + (x >> 3)]) { out[x] = 0; continue; }
       out[x] = (uint16_t)ppu_bgFetch(ppu, (x + hs) & 0x3ff, ly, l);
     }
   }

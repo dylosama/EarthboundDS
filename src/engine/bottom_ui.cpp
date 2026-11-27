@@ -273,11 +273,11 @@ void BottomUI::drawToast(Canvas& c, uint64_t frame) {
   c.fill(x + 3, y + 3, 4, h - 6, t.colour);
   c.text(x + 12, y + 4, t.head, t.colour);
   std::string tap = "Tap to view";
-  if (t.mission && t.head != "Mission complete!") c.text(x + w - 10 - c.textWidth(tap), y + 4, tap, col::dim);
+  if ((t.mission || t.enemy) && t.head != "Mission complete!") c.text(x + w - 10 - c.textWidth(tap), y + 4, tap, col::dim);
   c.setClip(x, y, x + w, y + h - 3);
   c.textWrap(x + 12, y + 20, w - 24, t.body, col::text);
   c.resetClip();
-  if (t.mission) hit(x, y, w, h, HToast, 0);
+  if (t.mission || t.enemy) hit(x, y, w, h, HToast, 0);
   if (--t.timer <= 0) toasts_.erase(toasts_.begin());
 }
 
@@ -298,80 +298,117 @@ static void arrow(Canvas& c, int cx, int cy, int dir, uint32_t col) {   // 0 lef
 
 void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   const BattleView& b = battle_;
+  if (b.started) swirl_ = 48;
   c.clear(0x0e0b1c);
   for (int y = 0; y < c.h(); y += 12)
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
   if (pressedTimer_ > 0) pressedTimer_--;
 
-  // Enemies still standing
-  int n = (int)b.foes.size();
-  int ey = 4, eh = n ? 22 + (n + 1) / 2 * 16 : 36;
-  c.panel(4, ey, c.w() - 8, eh, kWin, kWinBorder);
-  c.text(12, ey + 4, n == 1 ? "Enemy" : n ? fmt("Enemies  (%d)", n) : "Enemies", 0xf89090);
-  if (!n) c.text(12, ey + 18, "...", col::dim);
-  for (int i = 0; i < n; i++) {
-    int x = 14 + (i % 2) * 198, y = ey + 20 + (i / 2) * 16;
-    c.fill(x, y + 4, 5, 5, 0xf06262);
-    c.text(x + 11, y, b.foes[i].name, kWinText);
-  }
-
-  // Party meters
   int members[4], m = 0;
   for (int s = 0; s < kMaxParty && m < 4; s++) {
     int id = g_.partyMember(s);
     if (id >= 1 && id <= 4) members[m++] = id;
   }
-  int py = ey + eh + 6, ph = 64;
-  int pw = m ? (c.w() - 8 - (m - 1) * 4) / m : 0;
-  for (int i = 0; i < m; i++) {
-    int x = 4 + i * (pw + 4);
-    CharInfo ci = g_.character(members[i]);
+  int active = b.active ? b.active : (m ? members[0] : 1);
+
+  // Active member, big, facing the enemies
+  const int topH = 168;
+  c.panel(4, 4, 168, topH, kWin, b.menu ? kCursor : kWinBorder);
+  {
+    CharInfo ci = g_.character(active);
     bool down = ci.status[0] == 1;
     bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
-    c.panel(x, py, pw, ph, down ? 0x2a1420 : low ? 0x2e1a24 : kWin, low && ((frame / 16) & 1) ? col::hpLow : kWinBorder);
-    const Image& sp = g_.sprite(heroSprite(members[i]), 2, down ? 0 : (int)((frame / 16) & 1));
-    c.blit(sp, x + 6, py + ph - 6 - sp.h, 1, down);
-    int tx = x + 26, bw = pw - 32;
-    c.text(tx, py + 4, ci.name, col::accent);
-    c.text(tx, py + 19, "HP", col::dim);
+    const Image& sp = g_.sprite(heroSprite(active), 3, down ? 0 : (int)((frame / 12) & 1));   // facing right
+    c.blit(sp, 14, 34, 3, down);
+    c.text(12, 10, ci.name, kCursor, 2);
+    int tx = 74;
+    c.text(tx, 44, "HP", col::dim);
     std::string hp = fmt("%d", ci.hp);
-    c.text(x + pw - 8 - c.textWidth(hp, 2), py + 14, hp, low ? col::hpLow : kWinText, 2);
-    c.bar(tx, py + 36, bw, 4, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, col::barBg);
-    c.text(tx, py + 44, "PP", col::dim);
+    c.text(164 - c.textWidth(hp, 2), 38, hp, low ? col::hpLow : kWinText, 2);
+    c.bar(tx, 66, 88, 5, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, col::barBg);
+    c.text(tx, 80, "PP", col::dim);
     std::string pp = fmt("%d", ci.pp);
-    c.text(x + pw - 8 - c.textWidth(pp), py + 44, pp, kWinText);
-    c.bar(tx, py + 57, bw, 3, ci.pp, ci.maxPp, col::pp, col::barBg);
+    c.text(164 - c.textWidth(pp, 2), 74, pp, kWinText, 2);
+    c.bar(tx, 102, 88, 4, ci.pp, ci.maxPp, col::pp, col::barBg);
+    if (b.menu) {
+      std::string t = "Your move";
+      c.text(12 + (152 - c.textWidth(t)) / 2, topH - 18, t, kCursor);
+    }
+  }
+  c.text(178, 70, "VS", 0xf06262, 2);
+  // Enemies: HP once you have defeated that kind before (it is then in the compendium)
+  int ex = 206, ew = c.w() - ex - 4;
+  c.panel(ex, 4, ew, topH, kWin, kWinBorder);
+  int n = (int)b.foes.size();
+  int rowH = n <= 4 ? 38 : n <= 6 ? 26 : 19;
+  for (int i = 0; i < n && 8 + i * rowH + rowH <= topH + 4; i++) {
+    const auto& f = b.foes[i];
+    int y = 10 + i * rowH;
+    c.setClip(ex + 4, y, ex + ew - 4, y + rowH);
+    c.text(ex + 8, y, f.name, kWinText);
+    c.resetClip();
+    if (rowH >= 26) {
+      if (f.known) {
+        c.bar(ex + 8, y + 15, ew - 70, 4, f.hp, f.maxHp, 0xf06262, col::barBg);
+        std::string t = fmt("%d/%d", f.hp, f.maxHp);
+        c.text(ex + ew - 8 - c.textWidth(t), y + 11, t, col::dim);
+      } else {
+        c.text(ex + 8, y + 13, "? ? ?", col::dim);
+      }
+    }
+  }
+  if (!n) c.text(ex + 8, 12, "...", col::dim);
+
+  // The rest of the party
+  int py = topH + 10, ph = 0;
+  int others[3], o = 0;
+  for (int i = 0; i < m; i++) if (members[i] != active && o < 3) others[o++] = members[i];
+  if (o) {
+    ph = 40;
+    int pw = (c.w() - 8 - (o - 1) * 4) / o;
+    for (int i = 0; i < o; i++) {
+      int x = 4 + i * (pw + 4);
+      CharInfo ci = g_.character(others[i]);
+      bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
+      c.panel(x, py, pw, ph, kWin, low ? col::hpLow : 0x5a547a);
+      const Image& sp = g_.sprite(heroSprite(others[i]), 2, 0);
+      c.blit(sp, x + 4, py + ph - 4 - sp.h, 1, ci.status[0] == 1);
+      c.text(x + 24, py + 3, ci.name, kWinText);
+      std::string hp = fmt("%d", ci.hp);
+      c.text(x + pw - 6 - c.textWidth(hp), py + 3, hp, low ? col::hpLow : kWinText);
+      c.bar(x + 24, py + 20, pw - 30, 4, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, col::barBg);
+      c.bar(x + 24, py + 29, pw - 30, 3, ci.pp, ci.maxPp, col::pp, col::barBg);
+    }
   }
 
-  // Command menu: the game's own labels, laid out like its window.
-  static const int pos[6][2] = {{0, 0}, {1, 0}, {1, 1}, {2, 0}, {2, 1}, {0, 1}};
-  int cy = py + ph + 8, bw = (c.w() - 8 - 8) / 3, bh = 46;
-  if (!b.menu) {
-    std::string hint = "Waiting for the battle...";
-    c.text((c.w() - c.textWidth(hint)) / 2, cy + 2 * bh + 14, hint, col::dim);
-  }
-  for (int i = 0; i < 6; i++) {
-    if (b.labels[i].empty()) continue;
-    int x = 4 + pos[i][0] * (bw + 4), y = cy + pos[i][1] * (bh + 4);
-    bool sel = b.menu && b.cursor == i;
-    bool pressed = pressedTimer_ > 0 && pressedKey_ == 2000 + i;
-    c.panel(x, y, bw, bh, pressed ? kCursor : sel ? kWinHi : kWin, b.menu ? (sel ? kCursor : kWinBorder) : 0x3a3458);
-    int sc = c.textWidth(b.labels[i], 2) <= bw - 12 ? 2 : 1;
-    int lw = c.textWidth(b.labels[i], sc);
-    uint32_t tc = !b.menu ? 0x4a4468 : pressed ? 0x101018 : sel ? kCursor : kWinText;
-    c.text(x + (bw - lw) / 2, y + (bh - 13 * sc) / 2, b.labels[i], tc, sc);
-    if (sel) arrow(c, x + 9, y + bh / 2, 3, kCursor);
-    if (b.menu) hit(x, y, bw, bh, HBattleCmd, i);
+  // Commands, in the game's own layout; another open menu (Goods, PSI...) replaces them.
+  int cy = py + ph + (ph ? 8 : 0);
+  int ch = c.h() - cy - 4;
+  if (!b.menu && b.list.active) drawMenuItems(c, b.list, 4, cy, c.w() - 8, ch, frame, true);
+  else if (!b.cmd.items.empty()) drawMenuItems(c, b.cmd, 4, cy, c.w() - 8, ch, frame, b.menu);
+  else {
+    std::string t = "Waiting for the battle...";
+    c.text((c.w() - c.textWidth(t)) / 2, cy + ch / 2 - 7, t, col::dim);
   }
 
-  // Another menu open (Goods, PSI...): its choices replace the command grid.
-  if (!b.menu && b.list.active) {
-    c.fill(2, cy - 4, c.w() - 4, c.h() - 54 - cy + 4, 0x0e0b1c);
-    drawMenuItems(c, 4, cy, c.w() - 8, c.h() - 58 - cy, frame);
+  // Battle swirl, opening out from the centre (in the spirit of the game's own)
+  if (swirl_ > 0) {
+    double p = 1.0 - swirl_ / 48.0;
+    double cx = c.w() / 2.0, cyy = c.h() / 2.0, maxR = std::hypot(cx, cyy);
+    static const uint32_t pal[3] = {0x1c1040, 0x6a2c9a, 0xe0a0f0};
+    double t = (48 - swirl_) * 0.09;
+    for (int y = 0; y < c.h(); y += 6)
+      for (int x = 0; x < c.w(); x += 6) {
+        double dx = x + 3 - cx, dy = y + 3 - cyy, r = std::hypot(dx, dy);
+        if (r < (p * 1.6 - 0.25) * maxR) continue;   // the battle screen shows through
+        double a = std::atan2(dy, dx) / (2 * 3.14159265);
+        double band = a * 4 + r / 46.0 - t;
+        band -= std::floor(band);
+        c.fill(x, y, 6, 6, pal[(int)(band * 3) % 3]);
+      }
+    swirl_--;
   }
-  drawPad(c, c.h() - 50);
 }
-
 // Pad: the same buttons as the controller, for targets, lists and text.
 void BottomUI::drawPad(Canvas& c, int padY) {
   struct PadKey { int button, w; const char* label; int arrowDir; };
@@ -395,9 +432,8 @@ static const char* itemKind(const ItemInfo& it);
 // window). A tapped choice goes to the engine, which moves the game's cursor there
 // and confirms, so the game does everything as usual (sounds, prompts, checks).
 
-void BottomUI::drawMenuItems(Canvas& c, int x0, int y0, int w, int h, uint64_t frame) {
+void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w, int h, uint64_t frame, bool enabled) {
   (void)frame;
-  const MenuView& m = screen_ == Screen::Battle ? battle_.list : menu_;
   std::vector<int> xs, ys;
   for (auto& it : m.items) {
     if (std::find(xs.begin(), xs.end(), it.x) == xs.end()) xs.push_back(it.x);
@@ -415,9 +451,9 @@ void BottomUI::drawMenuItems(Canvas& c, int x0, int y0, int w, int h, uint64_t f
     int ry = (int)(std::find(ys.begin(), ys.end(), it.y) - ys.begin());
     int x = x0 + cx * (bw + 4), y = y0 + ry * (bh + 4);
     if (y + bh > y0 + h + 2) continue;
-    bool cur = i == m.cur;
+    bool cur = enabled && i == m.cur;
     bool pressed = pressedTimer_ > 0 && pressedKey_ == 4000 + it.slot;
-    c.panel(x, y, bw, bh, pressed ? kCursor : cur ? kWinHi : kWin, cur ? kCursor : kWinBorder);
+    c.panel(x, y, bw, bh, pressed ? kCursor : cur ? kWinHi : kWin, cur ? kCursor : enabled ? kWinBorder : 0x3a3458);
     int tx = x + 8;
     if (it.itemId) {
       int s = bh >= 40 ? 2 : 1;
@@ -425,13 +461,13 @@ void BottomUI::drawMenuItems(Canvas& c, int x0, int y0, int w, int h, uint64_t f
       tx = x + 10 + 16 * s;
     }
     int sc = bh >= 34 && c.textWidth(it.label, 2) <= bw - (tx - x) - 8 ? 2 : 1;
-    uint32_t tc = pressed ? 0x101018 : cur ? kCursor : kWinText;
+    uint32_t tc = pressed ? 0x101018 : cur ? kCursor : enabled ? kWinText : 0x4a4468;
     int lw = c.textWidth(it.label, sc);
     int lx = it.itemId ? tx : m.goods ? x + 12 + 16 * (bh >= 40 ? 2 : 1) : x + (bw - lw) / 2;
     c.setClip(x, y, x + bw - 4, y + bh);
     c.text(lx, y + (bh - 13 * sc) / 2, it.label, tc, sc);
     c.resetClip();
-    hit(x, y, bw, bh, HMenuItem, it.slot);
+    if (enabled) hit(x, y, bw, bh, HMenuItem, it.slot);
   }
 }
 
@@ -480,11 +516,11 @@ void BottomUI::drawMenuScreen(Canvas& c, uint64_t frame) {
   int padY = c.h() - 50;
   if (menu_.goods) {
     int cardH = 104, cardY = padY - 6 - cardH;
-    drawMenuItems(c, 4, 4, c.w() - 8, cardY - 10, frame);
+    drawMenuItems(c, menu_, 4, 4, c.w() - 8, cardY - 10, frame, true);
     int id = menu_.cur >= 0 ? menu_.items[menu_.cur].itemId : 0;
     drawItemCard(c, 4, cardY, c.w() - 8, cardH, id);
   } else {
-    drawMenuItems(c, 4, 4, c.w() - 8, padY - 12, frame);
+    drawMenuItems(c, menu_, 4, 4, c.w() - 8, padY - 12, frame, true);
   }
   drawPad(c, padY);
 }
@@ -1275,10 +1311,10 @@ void BottomUI::tap(int x, int y) {
         t_.dirty = true;
         break;
       }
-      case HBattleCmd: if (battle_.slots[h.arg] >= 0) menuChoice_ = battle_.slots[h.arg]; pressedKey_ = 2000 + h.arg; pressedTimer_ = 8; break;
       case HMenuItem: menuChoice_ = h.arg; menuSel_ = h.arg; pressedKey_ = 4000 + h.arg; pressedTimer_ = 8; break;
       case HPad: keyReq_.push_back({-1, h.arg}); pressedKey_ = 3000 + h.arg; pressedTimer_ = 8; break;
-      case HToast: tab_ = TabAdventure; advChapter_ = -1; advScroll_ = 0; toasts_.clear(); break;
+      case HToast: if (!toasts_.empty() && toasts_.front().enemy) { tab_ = TabStats; statsPage_ = 2; enemySel_ = toasts_.front().enemy; toasts_.clear(); break; }
+        tab_ = TabAdventure; advChapter_ = -1; advScroll_ = 0; toasts_.clear(); break;
     }
     return;
   }

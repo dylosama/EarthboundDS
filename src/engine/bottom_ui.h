@@ -57,13 +57,17 @@ struct EquipRequest {
 
 // Live battle state, read from RAM and the screen by the engine.
 struct BattleView {
-  struct Foe { std::string name; int id = 0; };
+  struct Foe {
+    std::string name;
+    int id = 0, hp = 0, maxHp = 0;
+    bool known = false;           // defeated before: in the compendium, HP shown
+  };
   std::vector<Foe> foes;          // enemies still standing, in the game's order (A, B, C...)
   bool menu = false;              // a party member's command menu is waiting for a choice
-  int cursor = 0;                 // the game's selected command (index into labels)
-  std::string labels[6];          // command names in the game's index order
-  int slots[6] = {-1, -1, -1, -1, -1, -1};   // their menu items, for steering the cursor
+  MenuView cmd;                   // that command menu as last seen this battle (the game's layout)
   MenuView list;                  // another menu open in battle (Goods, PSI...)
+  int active = 0;                 // character id whose turn it is (0 = not known yet)
+  bool started = false;           // the first frame of a new battle (starts the swirl)
 };
 
 // Live state of the game's naming keyboard, read from RAM by the engine.
@@ -84,6 +88,10 @@ class BottomUI {
   void setTab(int t) { tab_ = t; }
   // A short message on the companion screen (control feedback).
   void toast(const std::string& head, const std::string& body) { toasts_.push_back({head, body, 0xf8cf4a, 120, false}); }
+  // An enemy defeated for the first time: shown after the battle, opens its compendium entry.
+  void toastCompendium(int id, const std::string& name) {
+    toasts_.push_back({"New in the enemy compendium", name + ": tap to see what you know about it.", 0xf06262, 300, false, id});
+  }
   void setInGame(bool v) { inGame_ = v; }
   void setScreen(Screen s) { if (s != screen_) { down_ = false; } screen_ = s; }
   Screen screen() const { return screen_; }
@@ -138,7 +146,7 @@ class BottomUI {
   std::vector<std::string> pinIds_;
   std::vector<std::pair<int, int>> pinPos_;
   std::map<std::string, std::vector<std::vector<std::pair<int, int>>>> destCache_;   // routes per mission
-  struct Toast { std::string head, body; uint32_t colour; int timer; bool mission = true; };
+  struct Toast { std::string head, body; uint32_t colour; int timer; bool mission = true; int enemy = 0; };
   std::vector<Toast> toasts_;
   std::set<std::string> visitFresh_;   // NEW tags kept while the player stays on Adventure
   void drawToast(Canvas& c, uint64_t frame);
@@ -148,6 +156,7 @@ class BottomUI {
   void drawKeyboard(Canvas& c, uint64_t frame);
   void drawBattle(Canvas& c, uint64_t frame);
   BattleView battle_;
+  int swirl_ = 0;               // battle transition frames left
   MenuView menu_;
   int menuChoice_ = -1, menuSel_ = -1;
   int goodsView_ = 0, equipSlotSel_ = -1;
@@ -157,7 +166,7 @@ class BottomUI {
   void drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memberId, int y0);
   void drawMenuScreen(Canvas& c, uint64_t frame);
   void drawPowerOff(Canvas& c);
-  void drawMenuItems(Canvas& c, int x0, int y0, int w, int h, uint64_t frame);
+  void drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w, int h, uint64_t frame, bool enabled);
   void drawPad(Canvas& c, int y);
   void drawItemCard(Canvas& c, int x, int y, int w, int h, int itemId);
   Settings settings_;

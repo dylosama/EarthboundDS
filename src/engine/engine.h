@@ -91,8 +91,12 @@ class Engine {
   int menuGoal_ = -1, menuSteps_ = 0, menuLinger_ = 0;
   int menuWho_ = 0;            // party member last picked in a "Who?" menu
   int menuBad_ = 0, menuLastSlot_ = -1, menuLastBtn_ = -1;   // steering memory for the current choice
-  std::string lastCmdLabels_[6];   // the command menu as last seen this battle
-  int lastCmdSlots_[6] = {-1, -1, -1, -1, -1, -1};
+  MenuView lastCmd_;            // the command menu as last seen this battle
+  int lastActive_ = 0;          // whose turn it was then
+  int prevId_[32] = {}, prevHp_[32] = {};   // enemy slots last frame (defeats)
+  int battleFrames_ = 0;
+  uint16_t cmdTiles_[8 * 24] = {};
+  bool cmdRecorded_ = false;
   bool battleMenu_ = false;
   bool battleCounted_ = false; // this battle's enemies have been counted in the compendium
   int battleGone_ = 0;
