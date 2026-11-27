@@ -325,6 +325,11 @@ static uint32_t shade(uint32_t c, double k) {
 }
 
 // Text with a dark outline, as the game writes on the checker.
+static int outlined2(Canvas& c, int x, int y, const std::string& s, uint32_t col, int scale = 1) {
+  for (int d = 0; d < 4; d++) c.text(x + (d == 0) - (d == 1), y + (d == 2) - (d == 3), s, 0x101010, scale);
+  return c.text(x, y, s, col, scale);
+}
+
 static void outlined(Canvas& c, int x, int y, const std::string& s, uint32_t col, int scale = 1) {
   for (int d = 0; d < 4; d++) c.text(x + (d == 0) - (d == 1), y + (d == 2) - (d == 3), s, 0x101010, scale);
   c.text(x, y, s, col, scale);
@@ -396,9 +401,91 @@ void BottomUI::drawSwirl(Canvas& c, double reveal) {
   swirlT_++;
 }
 
+// After a won battle: each member's box with the experience the battle brought, a level
+// gained and the stats that went up. It fills in as the game hands them out.
+void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
+  const BattleView& b = battle_;
+  c.clear(0x0e0b1c);
+  for (int y = 0; y < c.h(); y += 12)
+    for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
+  std::string title = "YOU WON!";
+  int bob = (int)((frame / 20) % 2);
+  outlined(c, (c.w() - c.textWidth(title, 2)) / 2, 10 - bob, title, kCursor, 2);
+
+  int members[4], m = 0;
+  for (int s = 0; s < kMaxParty && m < 4; s++) {
+    int id = g_.partyMember(s);
+    if (id >= 1 && id <= 4) members[m++] = id;
+  }
+  if (!m) return;
+  const int top = 40, gap = 6;
+  int cols = m == 1 ? 1 : 2, rows = (m + cols - 1) / cols;
+  int bw = (c.w() - 8 - (cols - 1) * gap) / cols, bh = (c.h() - top - 4 - (rows - 1) * gap) / rows;
+  const int s = m == 1 ? 2 : 1;   // one member: everything larger
+  for (int i = 0; i < m; i++) {
+    int id = members[i];
+    int x = 4 + (i % cols) * (bw + gap), y = top + (i / cols) * (bh + gap);
+    CharInfo now = g_.character(id);
+    auto st = b.start.find(id);
+    CharInfo was = st != b.start.end() ? st->second : now;
+    bool up = now.level > was.level;
+    gameFrame(c, x, y, bw, bh, false);
+    checker(c, x + 8, y + 8, bw - 16, bh - 16);
+    if (up && (frame / 15) % 2) c.frame(x + 7, y + 7, bw - 14, bh - 14, kCursor);
+    // name; level, with an arrow when it went up (the game's font has no arrow)
+    outlined(c, x + 14, y + 12, now.name, 0xf7f7f7, 2);
+    {
+      int ly = y + (s == 2 ? 12 : 16);
+      std::string a = fmt("Lv %d", up ? was.level : now.level), bnum = fmt("%d", now.level);
+      int aw = c.textWidth(a, s), arrow = up ? 6 * s + 8 : 0, w = aw + (up ? arrow + c.textWidth(bnum, s) : 0);
+      int lx = x + bw - 14 - w;
+      outlined(c, lx, ly, a, up ? 0xf7f7f7 : 0xf7f7f7, s);
+      if (up) {
+        int ax = lx + aw + 4, ay = ly + 6 * s, hh = 4 * s;
+        for (int k = 0; k <= hh; k++) c.fill(ax + k / 1, ay - (hh - k), 1, 2 * (hh - k) + 1, 0x101010);   // outline
+        for (int k = 0; k < hh; k++) c.fill(ax + k, ay - (hh - 1 - k), 1, 2 * (hh - 1 - k) + 1, kCursor);
+        outlined(c, ax + arrow - 4, ly, bnum, kCursor, s);
+      }
+    }
+    // the member, hopping if they levelled up
+    bool down = now.status[0] == 1;
+    const Image& sp = g_.sprite(heroSprite(id), 2, down ? 0 : (int)((frame / (up ? 8 : 16)) & 1));
+    int sps = s == 2 ? 3 : 2, sy = y + (s == 2 ? 44 : 40);
+    c.blit(sp, x + 14, sy - (up ? (int)((frame / 8) % 2) * 2 : 0), sps, down);
+    // experience
+    int tx = x + 14 + sp.w * sps + 12, ty = sy;
+    long gained = (long)now.exp - (long)was.exp;
+    outlined(c, tx, ty, fmt("+%ld exp", std::max(0L, gained)), 0x8ec8ff, s);
+    int nx = g_.expToNext(now);
+    outlined(c, tx, ty + 14 * s + 2, nx < 0 ? std::string("Top level") : fmt("%d to next level", nx), 0xd8d8d8);
+    if (up && (frame / 20) % 3) outlined(c, tx, ty + 14 * s + 18, "Level up!", kCursor, s);
+    // stats that went up: new value and the gain
+    struct D { const char* k; int a, b; } ds[] = {
+        {"Max HP", was.maxHp, now.maxHp}, {"Max PP", was.maxPp, now.maxPp}, {"Offense", was.offense, now.offense},
+        {"Defense", was.defense, now.defense}, {"Speed", was.speed, now.speed}, {"Guts", was.guts, now.guts},
+        {"Vitality", was.vitality, now.vitality}, {"IQ", was.iq, now.iq}, {"Luck", was.luck, now.luck}};
+    int rowH = 14 * s + (s == 2 ? 4 : 0), colW = (bw - 28) / 2;
+    int ly = std::max(sy + sp.h * sps + 8, ty + 14 * s + 18 + 14 * s + 6), col = 0, shown = 0;
+    for (const auto& d : ds) {
+      if (d.b == d.a) continue;
+      if (ly + rowH > y + bh - 10) break;
+      int cx = x + 14 + col * colW;
+      int ex = outlined2(c, cx, ly, d.k, 0xd8d8d8, s);
+      // one member: the new value and the gain; several (narrow boxes): the gain alone
+      std::string v = s == 2 ? fmt("%d", d.b) : std::string(), g = s == 2 ? fmt(" (%+d)", d.b - d.a) : fmt("%+d", d.b - d.a);
+      int vx = std::max(ex + 6 * s, cx + colW - 10 - c.textWidth(v, s) - c.textWidth(g, s));
+      int gx = v.empty() ? vx : outlined2(c, vx, ly, v, 0xf7f7f7, s);
+      outlined(c, gx, ly, g, d.b > d.a ? 0x9ef09e : 0xff8080, s);
+      shown++;
+      if (++col == 2) { col = 0; ly += rowH; }
+    }
+    if (!shown && !up && gained > 0 && ly + rowH <= y + bh - 10) outlined(c, x + 14, ly, "No stat changes", 0xd8d8d8, s);
+  }
+}
 void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   const BattleView& b = battle_;
   if (preBattle_) { drawSwirl(c, 0); swirl_ = 30; return; }   // the battle is on its way
+  if (b.won) { drawVictory(c, frame); return; }
   if (b.started && swirl_ == 0) { swirl_ = 30; }
   c.clear(0x0e0b1c);
   for (int y = 0; y < c.h(); y += 12)

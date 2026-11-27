@@ -441,16 +441,22 @@ bool Engine::updateBattle() {
     ppu->bg3CellMaskOn = false;
     if (++battleGone_ > 120) {   // a later battle is a new one
       battleCounted_ = false; battleFrames_ = 0; cmdRecorded_ = false;
-      lastCmd_ = MenuView(); lastActive_ = 0;
+      lastCmd_ = MenuView(); lastActive_ = 0; battleWon_ = false; battleStart_.clear();
       for (int& i : prevId_) i = 0;
     }
-    return false;
+    // After a win the victory screen stays a moment while the field comes back.
+    return battleWon_ && battleGone_ < 75;
   }
   battleGone_ = 0;
   const uint8_t* ram = snes_->ram;
   auto w = [&](uint32_t a) { return (int)(ram[a] | ram[a + 1] << 8); };
   BattleView v;
   v.started = battleFrames_++ == 0;
+  if (v.started || battleStart_.empty())   // everyone as the battle begins
+    for (int s = 0; s < kMaxParty; s++) {
+      int id = game_.partyMember(s);
+      if (id >= 1 && id <= 4) battleStart_[id] = game_.character(id);
+    }
   std::map<std::string, int> count, seenSoFar;
   std::vector<int> slots;
   for (int s = 8; s < 32; s++) {
@@ -557,7 +563,16 @@ bool Engine::updateBattle() {
   bg3List_ = (!cmd && m.active) || listHold_ > 0;
   if (listHold_ > 0 && !(!cmd && m.active)) listHold_--;
   bg3Battle_ = ui_.settings().battleHideTop;
-  applyBg3Mask();  ui_.setBattle(v);
+  applyBg3Mask();  // Won: enemies were there and are all gone, and the party is still standing.
+  bool standing = false;
+  for (int s = 0; s < kMaxParty; s++) {
+    int id = game_.partyMember(s);
+    if (id >= 1 && id <= 4 && game_.character(id).status[0] != 1) standing = true;
+  }
+  if (battleCounted_ && v.foes.empty() && standing) battleWon_ = true;
+  v.won = battleWon_;
+  v.start = battleStart_;
+  ui_.setBattle(v);
   return true;
 }
 // The BG3 cells to hide in battle. Worked out as each picture starts (the PPU calls this at

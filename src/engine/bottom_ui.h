@@ -72,6 +72,8 @@ struct BattleView {
   bool started = false;           // the first frame of a new battle (starts the swirl)
   int allyTarget = 0;             // character id the game's target cursor is on (Goods/PSI on a member)
   uint32_t tint = 0x6a8a5a;       // main colour of the battle background: the enemy box's checker
+  bool won = false;               // every enemy is gone and the party stands: the victory screen
+  std::map<int, CharInfo> start;  // each member as the battle began (to show what it brought)
 };
 
 // Live state of the game's naming keyboard, read from RAM by the engine.
@@ -178,6 +180,7 @@ class BottomUI {
   void drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memberId, int y0);
   void drawMenuScreen(Canvas& c, uint64_t frame);
   void drawPowerOff(Canvas& c);
+  void drawVictory(Canvas& c, uint64_t frame);
   void drawDefeated(Canvas& c, uint64_t frame);
   int defeatT_ = 0;             // frames the Defeated screen has been up (fade in)
   void drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w, int h, uint64_t frame, bool enabled);
