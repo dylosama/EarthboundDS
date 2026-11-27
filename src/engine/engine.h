@@ -31,6 +31,7 @@ class Engine {
 
   // Video. Pixels are 0x00RRGGBB.
   const uint32_t* topPixels() const { return top_.data(); }
+  const Patches& patches() const { return patches_; }
   int topW() const { return topW_; }
   int topH() const { return 224; }
   // Sub-pixel scrolling. When the camera is following the walking player, the game

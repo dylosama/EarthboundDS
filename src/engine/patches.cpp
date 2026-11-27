@@ -32,7 +32,7 @@ enum : uint32_t {
   kAttractSeqHi = 0xC4DCA0,        //   party via C4D9DD, so the tracker must ignore it
   kKeyboardLoop = 0xC1E7E5,        // naming keyboard: per-frame input call, D = its locals
   kTextChar = 0xC10CB6,            // window text printer: A = the game text code being drawn
-  kSwirl = 0xC0AE34,               // battle swirl effect on the field (runs every other frame while it plays)
+  kSwirl = 0xC0AE34,               // screen effects on the field: the battle swirl (with the colour window), door fades
   kHaltLoop = 0xC1018C,            // the game waiting forever (after saving and choosing End: "power OFF")
   kMenuLoop = 0xC11BBB,            // menu selection: per-frame input check, D = its locals (D+0x20 = selected item)
 };
@@ -84,7 +84,13 @@ void Patches::onExec(void* mem, uint32_t pc) {
     gSelf->kbDp_ = s->cpu->dp; gSelf->kbFrame_ = s->frames; gSelf->kbSeen_ = true;
     return;
   }
-  if (pc == kSwirl) { gSelf->swirlFrame_ = ((Snes*)mem)->frames; return; }
+  if (pc == kSwirl) {
+    // This routine also runs the screen fades through doors; only the battle swirl draws
+    // with the colour window, so count it only then.
+    Ppu* ppu = ((Snes*)mem)->ppu;
+    if (ppu->windowLayer[5].window1enabled || ppu->windowLayer[5].window2enabled) gSelf->swirlFrame_ = ((Snes*)mem)->frames;
+    return;
+  }
   if (pc == kHaltLoop) { gSelf->haltFrame_ = ((Snes*)mem)->frames; return; }
   if (pc == kMenuLoop) {
     Snes* s = (Snes*)mem;
