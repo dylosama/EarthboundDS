@@ -57,6 +57,9 @@ class GameData {
   std::string decodeScript(size_t fileOffset, int maxBytes = 400) const;
   int realItemCount() const { return realItems_; }
   int realEnemyCount() const { return realEnemies_; }
+  // A PSI ability (the PSI table's index, as battle PSI menus store it) as the game names
+  // it with its level letter, e.g. "PSI Fire [" (the font draws [ \ ] ^ _ as alpha..omega).
+  std::string psiLabel(int ability) const;
   bool itemIsReal(int id) const { return id > 0 && id < kNumItems && !itemNames_[id].empty() && itemNames_[id] != "Null"; }
   bool enemyIsReal(int id) const { return id > 0 && id < kNumEnemies && !enemyNames_[id].empty(); }
   const Font& font() const { return font_; }

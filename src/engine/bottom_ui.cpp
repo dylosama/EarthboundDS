@@ -531,6 +531,12 @@ void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w
   int bw = (w - (cols - 1) * 4) / cols;
   int bh = std::min(46, (h - (rows - 1) * 4) / rows);
   if (bh < 18) bh = 18;
+  // One text size for the whole menu: large only when every label fits large.
+  bool menuBig = bh >= 34;
+  for (const auto& it : m.items) {
+    int room = bw - 16 - (it.itemId ? 2 + 16 * (bh >= 40 ? 2 : 1) : 0);
+    if (c.textWidth(it.label, 2) > room) menuBig = false;
+  }
   for (int i = 0; i < (int)m.items.size(); i++) {
     const auto& it = m.items[i];
     int cx = (int)(std::find(xs.begin(), xs.end(), it.x) - xs.begin());
@@ -546,7 +552,7 @@ void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w
       c.blit(itemIcon(g_, it.itemId), x + 6, y + (bh - 16 * s) / 2, s);
       tx = x + 10 + 16 * s;
     }
-    int sc = bh >= 34 && c.textWidth(it.label, 2) <= bw - (tx - x) - 8 ? 2 : 1;
+    int sc = menuBig ? 2 : 1;
     uint32_t tc = pressed ? 0x101018 : cur ? kCursor : enabled ? kWinText : 0x4a4468;
     int lw = c.textWidth(it.label, sc);
     int lx = it.itemId ? tx : m.goods ? x + 12 + 16 * (bh >= 40 ? 2 : 1) : x + (bw - lw) / 2;

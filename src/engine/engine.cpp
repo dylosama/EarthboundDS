@@ -282,6 +282,12 @@ MenuView Engine::readMenu() {
     while (!it.label.empty() && it.label[0] == ' ') it.label.erase(0, 1);   // the game pads some labels
     while (!it.label.empty() && it.label.back() == ' ') it.label.pop_back();
     if (it.label.empty()) it.label = "?";
+    // Battle PSI lists: the items are just level letters beside names written in the window;
+    // the item keeps the PSI ability, so name it in full ("PSI Fire " + alpha).
+    if (it.label.size() == 1 && it.label[0] >= '[' && it.label[0] <= '_') {
+      std::string psi = game_.psiLabel(w(b + 0x0C));
+      if (!psi.empty()) it.label = psi;
+    }
     std::string name = it.label.substr(0, it.label.find('$'));   // shop lines may carry a price
     while (!name.empty() && name.back() == ' ') name.pop_back();
     int id = game_.findItem(name);

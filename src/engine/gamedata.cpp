@@ -253,3 +253,21 @@ CharInfo GameData::character(int id) const {
 }
 
 }  // namespace ebt
+
+namespace ebt {
+// PSI abilities: 15-byte records (name id, level 1-5, category, target, action, learn levels,
+// menu x/y, description). Names: 25-byte records from name id 1, which is "PSI " + the
+// player's favourite thing (kept at $9829 in RAM).
+std::string GameData::psiLabel(int ability) const {
+  static const size_t kPsiTable = 0x158A50, kPsiNames = 0x158D7A;
+  if (!rom_ || ability <= 0 || ability >= 64 || kPsiTable + ability * 15 + 2 > romSize_) return "";
+  const uint8_t* e = rom_ + kPsiTable + ability * 15;
+  int nameId = e[0], level = e[1];
+  if (nameId <= 0 || nameId > 20 || level < 1 || level > 5) return "";
+  std::string name;
+  if (nameId == 1 && ram_) name = "PSI " + decodeText(ram_ + 0x9829, 6);
+  else name = decodeText(rom_ + kPsiNames + (nameId - 1) * 25, 25);
+  while (!name.empty() && name.back() == ' ') name.pop_back();
+  return name + " " + (char)('[' + level - 1);
+}
+}  // namespace ebt
