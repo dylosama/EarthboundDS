@@ -67,6 +67,9 @@ class GameData {
   // into its room, then the door into that one, and so on (up to a few hops), so an
   // indoor destination can be shown at its building's entrance when you are outside.
   std::vector<std::pair<int, int>> entranceChain(int x, int y) const;
+  // Every door / staircase link in the game: (sx, sy) where it is, (dx, dy) where it leads (world pixels).
+  struct DoorLink { int sx, sy, dx, dy; };
+  std::vector<DoorLink> doorLinks() const { std::vector<DoorLink> v; for (auto& d : doors_) v.push_back({d.sx, d.sy, d.dx, d.dy}); return v; }
 
   // live RAM
   int partyCount() const;

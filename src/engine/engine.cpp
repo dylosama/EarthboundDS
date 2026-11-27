@@ -632,6 +632,11 @@ void Engine::captureMap() {
   mapBuf_.resize((size_t)cols * rows);
   ppu_renderMapLayers(ppu, mapBuf_.data(), xs, ys, k, cols, rows);
   map_.capture(mapBuf_.data(), cols, rows, (camX + xs) / k, (camY + ys) / k);
+  // Indoors (and in caves) the game draws a black void around the rooms; outdoor
+  // scenery never uses pure black. A real share of void means: floor-plan map.
+  size_t black = 0;
+  for (uint32_t p : mapBuf_) black += (p & 0xffffff) == 0;
+  ui_.setIndoorScene(black * 100 >= mapBuf_.size() * 12);
 }
 
 // Test save states (development builds): slot files next to the save.

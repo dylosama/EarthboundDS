@@ -9,6 +9,7 @@
 #include "guide.h"
 #include "tracker.h"
 #include "worldmap.h"
+#include "indoor.h"
 
 namespace ebt {
 
@@ -102,6 +103,7 @@ class BottomUI {
   // Mission unlocks/completions: pop-up when the player is on another tab, badge on Adventure.
   void notify(const std::vector<GuideEvent>& ev);
   void setWorldMap(const WorldMap* m) { wmap_ = m; }
+  void setIndoorScene(bool v) { indoorScene_ = v; }
   // Development builds: test save states (slots 1..3). takeStateRequest: +slot = save, -slot = load, 0 = none.
   void setDebugTools(bool on) { debugTools_ = on; }
   bool debugTools() const { return debugTools_; }
@@ -125,6 +127,10 @@ class BottomUI {
   bool resume_ = false, powerOffSaved_ = false;
   void drawMap(Canvas& c, uint64_t frame);
   const WorldMap* wmap_ = nullptr;
+  IndoorPlan indoor_;           // the building the player is in (Map tab)
+  bool indoorScene_ = false;    // the game is drawing an indoor (void-surrounded) area
+  uint64_t indoorAt_ = 0;
+  int indoorPX_ = -9999, indoorPY_ = -9999;
   int mapZoom_ = 2;              // index into the zoom levels
   bool mapFollow_ = true;        // keep the player centred until the view is dragged
   double mapCX_ = 0, mapCY_ = 0; // view centre in world pixels when not following

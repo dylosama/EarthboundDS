@@ -845,12 +845,19 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   double z = kZoom[mapZoom_];
   if (mapFollow_) { mapCX_ = g_.posX(); mapCY_ = g_.posY(); }
   double cmx = mapCX_ / WorldMap::kScale, cmy = mapCY_ / WorldMap::kScale;   // centre in map pixels
+  // Indoors: only this building, its rooms stitched at their doors (see IndoorPlan).
+  int ppx = g_.posX(), ppy = g_.posY();
+  if (frame - indoorAt_ >= 30 || std::abs(ppx - indoorPX_) > 64 || std::abs(ppy - indoorPY_) > 64) {
+    if (indoorScene_) indoor_.build(*wmap_, g_, ppx, ppy); else indoor_ = IndoorPlan();
+    indoorAt_ = frame; indoorPX_ = ppx; indoorPY_ = ppy;
+  }
+  bool inside = indoorScene_ && indoor_.indoor();
   // the explored map; unseen places stay as the dark checkerboard
   for (int y = top; y < bottom; y++) {
     int my = (int)std::floor(cmy + (y - midY) / z);
     for (int x = 0; x < w; x++) {
       int mx = (int)std::floor(cmx + (x - midX) / z);
-      int32_t v = wmap_->at(mx, my);
+      int32_t v = inside ? indoor_.at(mx, my) : wmap_->at(mx, my);
       c.fill(x, y, 1, 1, v >= 0 ? (uint32_t)v : (((x >> 4) + (y >> 4)) & 1) ? col::bg2 : col::bg);
     }
   }
