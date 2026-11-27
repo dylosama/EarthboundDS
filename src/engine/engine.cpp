@@ -645,7 +645,7 @@ bool Engine::updateBattle() {
     if (banner && !bannerPrev_ && !v.foes.empty()) smashWait_ = 90;
     // The banner's own picture (the game's blue SMAAAASH!! letters), for the bottom screen's
     // smash: its tiles decoded from VRAM in their palette, kept while it is up.
-    if (banner && !v.foes.empty()) {
+    if (banner && (!v.foes.empty() || anyBanner)) {
       Image im;
       im.w = bn * 8; im.h = 16; im.px.assign(im.w * im.h, 0);
       uint16_t tadr = ppu->bgLayer[ppu->textLayer].tileAdr;
@@ -663,6 +663,7 @@ bool Engine::updateBattle() {
               if (!ci) continue;
               uint16_t c = ppu->cgram[(palBase + pal * 4 + ci) & 0xff];
               uint32_t rgb = ((c & 31) << 19) | (((c >> 5) & 31) << 11) | (((c >> 10) & 31) << 3);
+              if ((c & 31) + ((c >> 5) & 31) + ((c >> 10) & 31) < 12) continue;   // the banner's black backing: the letters alone
               im.px[(r * 8 + py) * im.w + k * 8 + px] = 0x01000000 | rgb;
             }
           }
@@ -716,6 +717,7 @@ void Engine::applyBg3Mask() {
   uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
   auto tile = [&](int i) { return ppu->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff]; };
   std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
+  std::memset(ppu->bg3CellSwap, 0, sizeof ppu->bg3CellSwap);
   for (int y = bg3List_ ? 0 : 14; y < 28; y++)   // the HP/PP boxes (the active one rises a little)
     for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = 1;
   // Only while something is being picked: once the turn plays out, the game prints its
@@ -749,6 +751,13 @@ void Engine::applyBg3Mask() {
     for (int j : nb) if (j >= 0 && match[j] && !keep[j]) { keep[j] = 1; q.push_back(j); }
   }
   for (int i = 0; i < 8 * 24; i++) if (keep[i]) ppu->bg3CellMask[(i / 24) * 32 + i % 24] = 1;
+  // A window drawn over it (the target prompt) starts with the game's corner for one
+  // overlapping another window: the outside of the curve filled black like the window under
+  // it. With that window hidden, it gets the plain rounded corner.
+  for (int i = 0; i < 8 * 24; i++) {
+    uint16_t t = tile(i);
+    if (!keep[i] && (t & 0x3ff) == 0x013) ppu->bg3CellSwap[(i / 24) * 32 + i % 24] = (uint16_t)((t & ~0x3ff) | 0x010);
+  }
 }
 
 // New things in the bag (dropped in battle, found in presents, given, bought): a pop-up

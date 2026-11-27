@@ -142,6 +142,8 @@ struct Ppu {
   // Per-8x8-cell hide mask for BG3, in tilemap cells (32 x 32, scroll applied), when bg3CellMaskOn.
   bool bg3CellMaskOn;
   uint8_t bg3CellMask[32 * 32];
+  // With bg3CellMaskOn, a tile drawn in place of the tilemap's at that cell (0 = none)
+  uint16_t bg3CellSwap[32 * 32];
   uint8_t wideObjPixel[PPU_WIDE_W];
   uint8_t wideObjPriority[PPU_WIDE_W];
   uint32_t widePixels[PPU_WIDE_W * 239];

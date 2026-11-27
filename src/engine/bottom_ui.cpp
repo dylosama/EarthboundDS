@@ -787,7 +787,13 @@ void BottomUI::drawFx(Canvas& c) {
           int sc = smashImg_.w * 2 <= w - 6 ? 2 : 1;
           int iw = smashImg_.w * sc, ih = smashImg_.h * sc;
           int ix = std::max(x + 3, cx - iw / 2), iy = cy - ih / 2 - 10 - pop;
-          c.roundFill(ix - 4, iy - 3, iw + 8, ih + 6, 5, 0x101010);   // on dark, as the game shows it
+          // the letters alone, with a thin dark edge so they read on the checker
+          for (int d = 0; d < 4; d++) {
+            int ox = (d == 0) - (d == 1), oy = (d == 2) - (d == 3);
+            for (int yy = 0; yy < smashImg_.h; yy++)
+              for (int xx = 0; xx < smashImg_.w; xx++)
+                if (smashImg_.px[yy * smashImg_.w + xx]) c.fill(ix + xx * sc + ox, iy + yy * sc + oy, sc, sc, 0x101010);
+          }
           c.blit(smashImg_, ix, iy, sc);
         } else label("SMAAAASH!!", 0x5a8cff, 2, -10 - pop);
         break;

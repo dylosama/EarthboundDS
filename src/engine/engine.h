@@ -17,6 +17,7 @@ enum Button { kB, kY, kSelect, kStart, kUp, kDown, kLeft, kRight, kA, kX, kL, kR
 
 class Engine {
  public:
+  bool anyBanner = false;   // tests: keep any banner's letters as the smash picture (YOU WON! too)
   Engine();
   ~Engine();
   // saveDir: where the battery save (.srm) and companion data (.ebt) live.

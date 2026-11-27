@@ -259,6 +259,8 @@ int main(int argc, char** argv) {
     else if (cmd == "lag") { printf("lag %d %d\n", snes->ppu->rawFixX, snes->ppu->rawFixY); }
     else if (cmd == "overclock") { int v; is >> v; snes->overclock = v != 0; }
     else if (cmd == "fxlog") eng.ui().fxLog = true;
+    else if (cmd == "tmap") { Ppu* p = snes->ppu; uint16_t m = p->bgLayer[p->textLayer].tilemapAdr; printf("tmap layer%d h%d v%d\n", p->textLayer, p->bgLayer[p->textLayer].hScroll, p->bgLayer[p->textLayer].vScroll); for (int y = 0; y < 10; y++) { for (int x = 0; x < 32; x++) printf(" %04x", p->vram[(m + y * 32 + x) & 0x7fff]); printf("\n"); } }
+    else if (cmd == "anybanner") eng.anyBanner = true;
     else if (cmd == "fx") { int k, t, a; is >> k >> t >> a; eng.ui().battleFx((ebt::BottomUI::FxKind)k, t, a); }
     else if (cmd == "smashimg") { std::string n; is >> n; const auto& im = eng.ui().smashImage(); printf("smashimg %dx%d\n", im.w, im.h); if (im.w) { std::vector<uint32_t> p(im.px); for (auto& q : p) q = q ? (q & 0xffffff) : 0x202020; writePng(n, p.data(), im.w, im.h, 4); } }
     else if (cmd == "f") printf("frame %u\n", (unsigned)snes->frames);

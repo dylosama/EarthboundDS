@@ -616,6 +616,10 @@ static int ppu_getPixelForBgLayer(Ppu* ppu, int x, int y, int layer, bool priori
     if((x0 & tileHighBitX) && ppu->bgLayer[layer].tilemapWider) tilemapAdr += 0x400;
     if((y & tileHighBitY) && ppu->bgLayer[layer].tilemapHigher) tilemapAdr += ppu->bgLayer[layer].tilemapWider ? 0x800 : 0x400;
     uint16_t tile = ppu->vram[tilemapAdr & 0x7fff];
+    if(layer == ppu->textLayer && ppu->bg3CellMaskOn) {   // eb-thor: a tile swapped in (see bg3CellSwap)
+      uint16_t sw = ppu->bg3CellSwap[((y >> 3) & 31) * 32 + ((x0 >> 3) & 31)];
+      if(sw) tile = sw;
+    }
     bc->prio = (tile & 0x2000) ? 1 : 0;
     int paletteNum = (tile & 0x1c00) >> 10;
     int row = (tile & 0x8000) ? 7 - (y & 0x7) : (y & 0x7);
@@ -792,6 +796,10 @@ static int ppu_getPixelForBgLayerUncached(Ppu* ppu, int x, int y, int layer, boo
   if((x & tileHighBitX) && ppu->bgLayer[layer].tilemapWider) tilemapAdr += 0x400;
   if((y & tileHighBitY) && ppu->bgLayer[layer].tilemapHigher) tilemapAdr += ppu->bgLayer[layer].tilemapWider ? 0x800 : 0x400;
   uint16_t tile = ppu->vram[tilemapAdr & 0x7fff];
+  if(layer == ppu->textLayer && ppu->bg3CellMaskOn) {   // eb-thor: a tile swapped in (see bg3CellSwap)
+    uint16_t sw = ppu->bg3CellSwap[((y >> 3) & 31) * 32 + ((x >> 3) & 31)];
+    if(sw) tile = sw;
+  }
   // check priority, get palette
   if(((bool) (tile & 0x2000)) != priority) return -1; // wrong priority (caller tries the other)
   int paletteNum = (tile & 0x1c00) >> 10;
