@@ -285,11 +285,13 @@ void BottomUI::drawToast(Canvas& c, uint64_t frame) {
   c.fill(x + 3, y + 3, 4, h - 6, t.colour);
   c.text(x + 12, y + 4, t.head, t.colour);
   std::string tap = "Tap to view";
-  if ((t.mission || t.enemy) && t.head != "Mission complete!") c.text(x + w - 10 - c.textWidth(tap), y + 4, tap, col::dim);
+  if ((t.mission || t.enemy || t.item) && t.head != "Mission complete!") c.text(x + w - 10 - c.textWidth(tap), y + 4, tap, col::dim);
   c.setClip(x, y, x + w, y + h - 3);
-  c.textWrap(x + 12, y + 20, w - 24, t.body, col::text);
+  int bx = x + 12;
+  if (t.item) { c.blit(itemIcon(g_, t.item), bx, y + 18); bx += 22; }   // its icon
+  c.textWrap(bx, y + 20, w - 24 - (bx - x - 12), t.body, col::text);
   c.resetClip();
-  if (t.mission || t.enemy) hit(x, y, w, h, HToast, 0);
+  if (t.mission || t.enemy || t.item) hit(x, y, w, h, HToast, 0);
   if (--t.timer <= 0) toasts_.erase(toasts_.begin());
 }
 
@@ -561,6 +563,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       c.frame(rx + 7, 11, pw - 14, H - 14, kCursor);
       c.frame(rx + 8, 12, pw - 16, H - 16, kCursor);
     }
+    if (f.target) hit(rx, 4, pw, H, HFoe, f.slot);   // choosing a target: tap it
     // the enemy as it looks in battle on the left; its name and HP beside it
     const int sx = rx + 12, sw = 58, colX = rx + 76, colW = pw - 88;
     c.blitFit(enemyLook(f.id), sx, 16, sw, H - 24, f.known ? 0 : 0x141020);   // a silhouette until defeated once
@@ -589,6 +592,9 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
         if (blink) c.frame(rx + 10, y - 3, pw - 20, rowH - 2, kCursor);
       }
       uint32_t tc = f.target ? kCursor : 0xf7f7f7;
+      bool choosing = false;
+      for (const auto& o : b.foes) choosing = choosing || o.target;
+      if (choosing) hit(rx + 8, y - 4, pw - 16, rowH, HFoe, f.slot);   // choosing a target: tap one
       c.setClip(rx + 10, y - 3, rx + pw - 10, y + rowH - 5);
       c.blitFit(enemyLook(f.id), rx + 12, y - 3, 22, rowH - 2, f.known ? 0 : 0x141020);   // a small picture of it
       c.setClip(rx + 10, y, rx + pw - 88, y + rowH);
@@ -1748,6 +1754,7 @@ void BottomUI::tap(int x, int y) {
       }
       case HEnemy: enemySel_ = enemySel_ == h.arg ? 0 : h.arg; break;
       case HItemCell: itemSel_ = itemSel_ == h.arg ? 0 : h.arg; break;
+      case HFoe: foeTap_ = h.arg; pressedTimer_ = 6; break;
       case HToggle: {
         bool* v[7] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus};
         if (h.arg >= 0 && h.arg < 7) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
@@ -1784,7 +1791,10 @@ void BottomUI::tap(int x, int y) {
       }
       case HMenuItem: menuChoice_ = h.arg; menuSel_ = h.arg; pressedKey_ = 4000 + h.arg; pressedTimer_ = 8; break;
       case HPad: keyReq_.push_back({-1, h.arg}); pressedKey_ = 3000 + h.arg; pressedTimer_ = 8; break;
-      case HToast: if (!toasts_.empty() && toasts_.front().enemy) { tab_ = TabStats; statsPage_ = 2; enemySel_ = toasts_.front().enemy; showSel_ = true; toasts_.clear(); break; }
+      case HToast: if (!toasts_.empty() && toasts_.front().item) {   // that item in Stats > Items
+          tab_ = TabStats; statsPage_ = 1; itemSel_ = toasts_.front().item; showSel_ = true; toasts_.clear(); break;
+        }
+        if (!toasts_.empty() && toasts_.front().enemy) { tab_ = TabStats; statsPage_ = 2; enemySel_ = toasts_.front().enemy; showSel_ = true; toasts_.clear(); break; }
         tab_ = TabAdventure; advChapter_ = -1; advScroll_ = 0; toasts_.clear(); break;
     }
     return;

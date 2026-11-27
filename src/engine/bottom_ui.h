@@ -63,6 +63,7 @@ struct BattleView {
     int id = 0, hp = 0, maxHp = 0;
     bool known = false;           // defeated before: in the compendium, HP shown
     bool target = false;          // the game's target cursor is on it
+    int slot = 0;                 // its battler slot
   };
   std::vector<Foe> foes;          // enemies still standing, in the game's order (A, B, C...)
   bool menu = false;              // a party member's command menu is waiting for a choice
@@ -95,6 +96,12 @@ class BottomUI {
   // A short message on the companion screen (control feedback).
   void toast(const std::string& head, const std::string& body) { toasts_.push_back({head, body, 0xf8cf4a, 120, false}); }
   // An enemy defeated for the first time: shown after the battle, opens its compendium entry.
+  void toastItem(int id, const std::string& name, int count) {   // something new in the bag
+    std::string what = count > 1 ? name + fmtCount(count) : name;
+    toasts_.push_back({"You got an item!", what, 0x6ad46a, 200, false, 0, id});
+    if (toasts_.size() > 6) toasts_.erase(toasts_.begin(), toasts_.end() - 6);
+  }
+  static std::string fmtCount(int n) { return "  x" + std::to_string(n); }
   void toastCompendium(int id, const std::string& name) {
     toasts_.push_back({"New in the enemy compendium", name + ": tap to see what you know about it.", 0xf06262, 300, false, id});
   }
@@ -106,6 +113,7 @@ class BottomUI {
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
   void setBattle(const BattleView& v) { battle_ = v; }
   void setPreBattle(bool v) { preBattle_ = v; }
+  int takeFoeTap() { int t = foeTap_; foeTap_ = -1; return t; }   // battler slot tapped while choosing a target
   void setMenu(const MenuView& v) { if (v.items.size() != menu_.items.size() || (!v.items.empty() && v.items[0].slot != menu_.items[0].slot)) menuSel_ = -1; menu_ = v; }
   // Menu item the player tapped (its pool slot), -1 = none.
   int takeMenuChoice() { int r = menuChoice_; menuChoice_ = -1; return r; }
@@ -137,7 +145,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -155,7 +163,7 @@ class BottomUI {
   std::vector<std::string> pinIds_;
   std::vector<std::pair<int, int>> pinPos_;
   std::map<std::string, std::vector<std::vector<std::pair<int, int>>>> destCache_;   // routes per mission
-  struct Toast { std::string head, body; uint32_t colour; int timer; bool mission = true; int enemy = 0; };
+  struct Toast { std::string head, body; uint32_t colour; int timer; bool mission = true; int enemy = 0; int item = 0; };
   std::vector<Toast> toasts_;
   std::set<std::string> visitFresh_;   // NEW tags kept while the player stays on Adventure
   void drawToast(Canvas& c, uint64_t frame);
@@ -168,6 +176,7 @@ class BottomUI {
   int swirl_ = 0;               // battle transition frames left
   int swirlT_ = 0;              // swirl animation clock
   bool preBattle_ = false;
+  int foeTap_ = -1;
   std::map<int, double> rollShown_;   // meter values as drawn (member id * 2 + 0 HP / 1 PP)
   double rolled(int key, double v);   // eases a meter towards the game's rolling value      // the game's swirl is on: cover the screen until the battle shows
   void drawSwirl(Canvas& c, double reveal);

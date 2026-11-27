@@ -32,6 +32,7 @@ class Engine {
   // Video. Pixels are 0x00RRGGBB.
   const uint32_t* topPixels() const { return top_.data(); }
   const Patches& patches() const { return patches_; }
+  std::vector<uint8_t> rawText_;   // tests: the last codes the game's text printer drew
   int topW() const { return topW_; }
   int topH() const { return 224; }
   // Sub-pixel scrolling. When the camera is following the walking player, the game
@@ -102,7 +103,12 @@ class Engine {
   bool bg3Battle_ = false;      // hide battle windows on the top screen (applyBg3Mask)
   bool bg3List_ = false;        // ... including the Goods/PSI list rows
   void applyBg3Mask();
-  bool battleWon_ = false;            // this battle was won (victory screen)
+  std::map<int, int> invPrev_;   // the party's goods as last counted (item id -> how many)
+  std::vector<int> invParty_;
+  bool invKnown_ = false;
+  void noticeNewItems();
+  bool battleWon_ = false;
+  int targetWant_ = -1, targetTries_ = 0, targetCool_ = 0, targetDir_ = 0, targetLast_ = -1;   // stepping the target cursor to a tapped enemy            // this battle was won (victory screen)
   std::map<int, CharInfo> battleStart_;   // the party as this battle began
   int equipQuiet_ = 0;          // frames after a bottom-screen equip with no menu screen
   int fadeMix_ = 0;             // how far the top screen has faded to a colour (0..256)

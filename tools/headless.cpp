@@ -163,6 +163,7 @@ int main(int argc, char** argv) {
       std::ofstream il(n + ".items"); for (int i = 1; i < ebt::kNumItems; i++) if (eng.game().itemIsReal(i)) il << i << "|" << eng.game().itemName(i) << "\n";
       std::ofstream el(n + ".enemies"); for (int i = 1; i < ebt::kNumEnemies; i++) if (eng.game().enemyIsReal(i)) el << i << "|" << eng.game().enemyName(i) << "\n";
     }
+    else if (cmd == "rawtext") { for (uint8_t ch : eng.rawText_) { if (ch >= 0x50 && ch < 0xB0) putchar(ch - 0x30); else printf("<%02x>", ch); } printf("\n"); eng.rawText_.clear(); }
     else if (cmd == "seen") { int a, b; is >> a >> b; for (int i = a; i <= b && i < 256; i++) eng.tracker().enemiesSeen.set(i); }   // mark enemies met
     else if (cmd == "doors") { int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1; for (auto& d : eng.game().doorLinks()) if (d.sx >= x0 && d.sx <= x1 && d.sy >= y0 && d.sy <= y1) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }
     else if (cmd == "indoor") { const auto& p = eng.ui().indoorPlan(); printf("indoor %d rooms %d unknown %zu key %d,%d pos %d,%d\n", p.indoor(), p.rooms(), p.unknown().size(), p.keyX(), p.keyY(), eng.game().posX(), eng.game().posY()); printf("  %s\n", p.describe().c_str()); }

@@ -492,6 +492,7 @@ bool Engine::updateBattle() {
     f.hp = w(b + 0x11);
     f.maxHp = std::max(f.hp, game_.enemyInfo(f.id).hp);
     f.target = ram[b + 0x4A] == 1;   // set on the battler the target cursor points at
+    f.slot = s;
     v.foes.push_back(f);
   }
   for (int s = 0; s < 8; s++) {   // party battlers: +0 = character id
@@ -574,6 +575,27 @@ bool Engine::updateBattle() {
   bool gained = false;
   for (auto& kv : battleStart_) gained = gained || game_.character(kv.first).exp > kv.second.exp;
   if (battleCounted_ && v.foes.empty() && standing && gained) battleWon_ = true;
+  // A tapped enemy while choosing a target: step the game's cursor over to it, then confirm.
+  {
+    int cur = -1;
+    for (const auto& f : v.foes) if (f.target) cur = f.slot;
+    int tap = ui_.takeFoeTap();
+    if (tap >= 0 && cur >= 0) { targetWant_ = tap; targetTries_ = 0; targetCool_ = 0; targetDir_ = 0; targetLast_ = -1; }
+    if (targetWant_ >= 0 && cur < 0) targetWant_ = -1;   // the choice is over
+    if (targetWant_ >= 0 && keyQ_.empty() && --targetCool_ <= 0) {
+      // Right walks along a row; back-row enemies need Up (or Down). When a press no longer
+      // moves the cursor, try the next direction.
+      static const int dirs[4] = {kRight, kUp, kLeft, kDown};
+      if (cur == targetWant_) { keyQ_.push_back({-1, kA}); targetWant_ = -1; }
+      else if (++targetTries_ > 20) targetWant_ = -1;
+      else {
+        if (cur == targetLast_) targetDir_ = (targetDir_ + 1) % 4;
+        targetLast_ = cur;
+        keyQ_.push_back({-1, dirs[targetDir_]});
+        targetCool_ = 8;
+      }
+    }
+  }
   v.won = battleWon_;
   v.start = battleStart_;
   ui_.setBattle(v);
@@ -623,6 +645,27 @@ void Engine::applyBg3Mask() {
     for (int j : nb) if (j >= 0 && match[j] && !keep[j]) { keep[j] = 1; q.push_back(j); }
   }
   for (int i = 0; i < 8 * 24; i++) if (keep[i]) ppu->bg3CellMask[(i / 24) * 32 + i % 24] = 1;
+}
+
+// New things in the bag (dropped in battle, found in presents, given, bought): a pop-up
+// each. The whole party's goods are counted together, so passing items between members
+// or equipping does not count; a member joining or leaving starts the count afresh.
+void Engine::noticeNewItems() {
+  std::map<int, int> have;
+  std::vector<int> party;
+  for (int s = 0; s < kMaxParty; s++) {
+    int id = game_.partyMember(s);
+    if (id < 1 || id > 4) continue;
+    party.push_back(id);
+    for (uint8_t it : game_.character(id).items) if (game_.itemIsReal(it)) have[it]++;
+  }
+  if (party != invParty_ || !invKnown_) { invParty_ = party; invPrev_ = have; invKnown_ = true; return; }
+  for (auto& kv : have) {
+    auto p = invPrev_.find(kv.first);
+    int before = p == invPrev_.end() ? 0 : p->second;
+    if (kv.second > before) ui_.toastItem(kv.first, game_.itemName(kv.first), kv.second - before);
+  }
+  invPrev_ = have;
 }
 
 void Engine::chooseBottomScreen() {
@@ -970,6 +1013,7 @@ void Engine::runFrame(bool shown) {
   // Every character the game prints feeds the guide's dialogue triggers.
   std::vector<uint8_t> printed = patches_.takeText();
   if (playing) for (uint8_t ch : printed) guide_.onTextChar(ch, tracker_);
+  for (uint8_t ch : printed) { rawText_.push_back(ch); if (rawText_.size() > 400) rawText_.erase(rawText_.begin()); }
   // After saving, "End" makes the game ask for the power to be switched off, and it then
   // waits forever. Offer the console's reset instead (the save is already written).
   if (!printed.empty()) {
@@ -982,6 +1026,7 @@ void Engine::runFrame(bool shown) {
   haltFrames_ = patches_.halted() ? haltFrames_ + 1 : 0;
   if (haltFrames_ >= 60) powerOff_ = true;
   ui_.setPowerOffSaved(powerOffSaved_);
+  if (playing && frame_ % 10 == 0) noticeNewItems();
   if (playing) {
     tracker_.update(game_);
     if (frame_ % 30 == 0) {
@@ -1073,6 +1118,7 @@ bool Engine::loadState(const std::string& path) {
     // a snapshot starts mid-game: no naming flow, no opening in progress
     startFlow_ = namingSeq_ = newGame_ = kbSigValid_ = false;
     powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
+    invKnown_ = false;   // its goods are where the count starts, not news
     lastFileSelects_ = patches_.fileSelectCount();
   }
   return ok;
