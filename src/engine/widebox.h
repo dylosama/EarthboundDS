@@ -1,0 +1,53 @@
+// The game's message windows, widened into the widescreen margins.
+//
+// The field dialogue window and the battle message window have line breaks written for
+// their width. When a message runs over more than one line, the game's window is hidden and
+// a wide copy is drawn in its place: the game's own rendered text (read back from VRAM, so
+// font, colours, names and the typing all stay the game's), split into words at the spaces
+// and laid out again across the wide box. Lines that start a message (with the bullet) start
+// a paragraph; the indented lines after them join on.
+//
+// Only a plain message window is replaced, and only while nothing overlaps it: any other
+// window over it (a Yes/No choice, a menu, a battle banner) and the game's own window shows
+// as it is.
+#pragma once
+#include <cstdint>
+#include <vector>
+
+struct Ppu;
+
+namespace ebt {
+
+class WideBox {
+ public:
+  // The game's message windows, in tilemap cells, with their text lines (16 px each).
+  struct Shape { int x, y, w, h, lines; bool always; };   // always: wide even for one line
+  static const Shape kField, kBattle;
+
+  // At the start of a picture, with VRAM as it will be drawn: looks for the window `shape`
+  // on the text layer and, when the wide box replaces it, hides its cells in
+  // ppu->bg3CellMask (returns true). Does not clear the mask.
+  bool prepare(Ppu* ppu, bool allowed, const Shape& shape);
+  // After the picture: the wide box over the top screen (fixed[] marks pixels that must not
+  // follow the smooth scroll).
+  void draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const;
+  bool active() const { return active_; }
+
+ private:
+  struct Glyphs {   // one source text line: ink pixels (0 = none) of a strip 16 high
+    int w = 0;
+    bool banner = false;   // a picture in its own colours (SMAAAASH!!), not text
+    std::vector<uint32_t> px;
+  };
+  Shape shape_ = kField;
+  bool active_ = false;
+  bool session_ = false;   // this window went wide; it stays wide until it closes
+  int gone_ = 0;           // pictures since the window was last seen
+  int topY_ = 0;           // the box's top on screen
+  int bright_ = 15;
+  uint32_t corner_[64] = {}, hEdge_[64] = {}, vEdge_[64] = {}, blank_[64] = {};
+  std::vector<std::pair<int, std::vector<uint32_t>>> prompt_;   // bottom-edge pieces: cells from the right, pixels
+  std::vector<Glyphs> lines_;   // the source lines, as the game drew them
+};
+
+}  // namespace ebt

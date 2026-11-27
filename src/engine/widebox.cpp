@@ -1,0 +1,214 @@
+#include "widebox.h"
+
+#include <algorithm>
+#include <cstring>
+
+extern "C" {
+#include "snes.h"
+#include "ppu.h"
+}
+
+namespace ebt {
+
+namespace {
+
+// One 8x8 tile of the text layer, decoded: 0x01RRGGBB per pixel, 0 where transparent;
+// idx (optional) gets each pixel's colour number.
+void decodeTile(const Ppu* p, uint16_t e, uint32_t* out, uint8_t* idx = nullptr) {
+  uint16_t tadr = p->bgLayer[p->textLayer].tileAdr;
+  int palBase = p->mode == 0 ? p->textLayer * 32 : 0;   // mode 0 gives each layer its own 32 colours
+  int ch = e & 0x3ff, pal = (e >> 10) & 7;
+  bool hf = e & 0x4000, vf = e & 0x8000;
+  for (int py = 0; py < 8; py++) {
+    uint16_t wd = p->vram[(tadr + ch * 8 + (vf ? 7 - py : py)) & 0x7fff];
+    for (int px = 0; px < 8; px++) {
+      int bit = hf ? px : 7 - px;
+      int ci = ((wd >> bit) & 1) | (((wd >> (8 + bit)) & 1) << 1);
+      uint16_t c = p->cgram[(palBase + pal * 4 + ci) & 0xff];
+      uint32_t rgb = ((c & 31) << 19) | (((c >> 5) & 31) << 11) | (((c >> 10) & 31) << 3);
+      out[py * 8 + px] = ci ? (0x01000000 | rgb) : 0;
+      if (idx) idx[py * 8 + px] = (uint8_t)ci;
+    }
+  }
+}
+
+
+}  // namespace
+
+const WideBox::Shape WideBox::kField = {12, 1, 19, 8, 3, false};
+const WideBox::Shape WideBox::kBattle = {4, 1, 24, 6, 2, true};
+
+bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
+  active_ = false;
+  if (!allowed) { session_ = false; gone_ = 0; return false; }
+  uint16_t map = p->bgLayer[p->textLayer].tilemapAdr;
+  auto T = [&](int x, int y) { return (uint16_t)p->vram[(map + (y & 31) * 32 + (x & 31)) & 0x7fff]; };
+  if (s.x != shape_.x || s.y != shape_.y || s.w != shape_.w || s.h != shape_.h) { shape_ = s; session_ = false; gone_ = 0; }
+  const int x0 = s.x, y0 = s.y, x1 = s.x + s.w - 1, y1 = s.y + s.h - 1, stripW = (s.w - 2) * 8;
+  // The window, whole and with nothing over it: its frame pieces where they belong, and
+  // only text (or blank) inside. A prompt piece may sit in its bottom edge.
+  bool ok = T(x0, y0) == 0x3c10 && T(x1, y0) == 0x7c10 && T(x0, y1) == 0xbc10 && T(x1, y1) == 0xfc10;
+  for (int x = x0 + 1; ok && x < x1; x++) {
+    uint16_t b = T(x, y1);
+    ok = T(x, y0) == 0x3c11 && (b == 0xbc11 || ((b & 0xfc00) == 0x3c00 && (b & 0x3ff) >= 0x14 && (b & 0x3ff) <= 0x1f));
+  }
+  for (int y = y0 + 1; ok && y < y1; y++) {
+    ok = T(x0, y) == 0x3c12 && T(x1, y) == 0x7c12;
+    for (int x = x0 + 1; ok && x < x1; x++) {
+      uint16_t t = T(x, y);
+      ok = (t & (s.always ? 0xe000 : 0xfc00)) == 0x2000 && (t & 0x3ff) >= 0x40;   // in battle, text in any colours (the SMAAAASH!! banner)
+    }
+  }
+  if (!ok) {
+    if (++gone_ > 2) session_ = false;
+    return false;
+  }
+  gone_ = 0;
+  // Its text lines, as drawn: ink is any pixel that differs from the blank tile.
+  uint32_t tile[64];
+  uint8_t idx[64], blankIdx[64];
+  decodeTile(p, 0x2040, blank_, blankIdx);
+  lines_.assign(s.lines, Glyphs());
+  bool wrapped = false;
+  for (int k = 0; k < s.lines; k++) {
+    Glyphs& g = lines_[k];
+    g.w = stripW;
+    g.px.assign(16 * stripW, 0);
+    int first = -1;
+    for (int r = 0; r < 2; r++)
+      for (int c = 0; c < s.w - 2; c++) {
+        uint16_t te = T(x0 + 1 + c, y0 + 1 + 2 * k + r);
+        if (te & 0x1c00) g.banner = true;
+        decodeTile(p, te, tile, idx);
+        for (int i = 0; i < 64; i++)
+          if (idx[i] != blankIdx[i]) {
+            int px = c * 8 + i % 8;
+            g.px[(r * 8 + i / 8) * stripW + px] = tile[i] ? tile[i] : 0x01000000;
+            if (first < 0 || px < first) first = px;
+          }
+      }
+    if (first >= 5) wrapped = true;   // an indented line: the game broke a message to fit
+  }
+  if (wrapped || s.always) session_ = true;
+  if (!session_) return false;
+  decodeTile(p, 0x3c10, corner_);
+  decodeTile(p, 0x3c11, hEdge_);
+  decodeTile(p, 0x3c12, vEdge_);
+  prompt_.clear();
+  for (int x = x0 + 1; x < x1; x++) {
+    uint16_t b = T(x, y1);
+    if (b == 0xbc11) continue;
+    std::vector<uint32_t> px(64);
+    decodeTile(p, b, px.data());
+    prompt_.push_back({x1 - x, px});
+  }
+  topY_ = y0 * 8 - p->bgLayer[p->textLayer].vScroll - 1;   // screen row 0 is the picture's line 1
+  bright_ = p->forcedBlank ? 0 : p->brightness;
+  for (int y = y0; y <= y1; y++)
+    for (int x = x0; x <= x1; x++) p->bg3CellMask[(y & 31) * 32 + (x & 31)] = 1;
+  active_ = true;
+  return true;
+}
+
+void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
+  if (!active_ || bright_ <= 0) return;
+  (void)extra;
+  const int cols = std::min(64, (topW - 16) / 8), boxL = (topW - cols * 8) / 2, rows = shape_.h;
+  auto shade = [&](uint32_t c) {
+    if (bright_ >= 15) return c & 0xffffff;
+    uint32_t r = (c >> 16 & 255) * bright_ / 15, g = (c >> 8 & 255) * bright_ / 15, b = (c & 255) * bright_ / 15;
+    return r << 16 | g << 8 | b;
+  };
+  auto put = [&](int x, int y, uint32_t c) {
+    if (!c || x < 0 || x >= topW || y < 0 || y >= 224) return;
+    top[y * topW + x] = shade(c);
+    fixed[y * topW + x] = 1;
+  };
+  auto cell = [&](int cx, int cy, const uint32_t* px, bool hf, bool vf) {
+    for (int i = 0; i < 64; i++) {
+      int sx = i % 8, sy = i / 8;
+      put(boxL + cx * 8 + (hf ? 7 - sx : sx), topY_ + cy * 8 + (vf ? 7 - sy : sy), px[i]);
+    }
+  };
+  // The frame, as the game draws its windows, then the blank inside.
+  for (int cy = 0; cy < rows; cy++)
+    for (int cx = 0; cx < cols; cx++) {
+      bool l = cx == 0, r = cx == cols - 1, t = cy == 0, b = cy == rows - 1;
+      if ((l || r) && (t || b)) cell(cx, cy, corner_, r, b);
+      else if (t || b) cell(cx, cy, hEdge_, false, b);
+      else if (l || r) cell(cx, cy, vEdge_, r, false);
+      else cell(cx, cy, blank_, false, false);
+    }
+  for (const auto& pr : prompt_) cell(cols - 1 - pr.first, rows - 1, pr.second.data(), false, false);
+
+  // Words: runs of ink with less than three clear columns inside; a wider gap is a space.
+  struct Word { int line, c0, c1, gap; bool starts; };
+  std::vector<Word> words;
+  int contIndent = 1000, spaceW = 0, spaces = 0;
+  for (int k = 0; k < (int)lines_.size(); k++) {
+    const Glyphs& g = lines_[k];
+    std::vector<char> ink(g.w, 0);
+    for (int x = 0; x < g.w; x++)
+      for (int y = 0; y < 16 && !ink[x]; y++) ink[x] = g.px[y * g.w + x] != 0;
+    int x = 0;
+    bool firstWord = true;
+    while (x < g.w) {
+      if (!ink[x]) { x++; continue; }
+      int s = x, e = x, clear = 0;
+      for (int xx = x; xx < g.w; xx++) {
+        if (ink[xx]) { e = xx; clear = 0; }
+        else if (++clear >= 3) break;
+      }
+      if (firstWord) {
+        bool starts = s < 5 || g.banner;   // the bullet at the line's start: a new message (a banner stands alone)
+        if (!starts) contIndent = std::min(contIndent, s);
+        words.push_back({k, s, e, 0, starts});
+        firstWord = false;
+      } else {
+        int gp = s - (words.back().c1 + 1);
+        words.push_back({k, s, e, gp, false});
+        spaceW += gp; spaces++;
+      }
+      x = e + 1;
+    }
+  }
+  if (contIndent == 1000) contIndent = 8;
+  // The tail of a message the game has scrolled up, above a new message: the wide box showed
+  // that message whole already, so it goes, and the new one keeps its place on the top line.
+  int firstStart = -1;
+  for (const Word& w : words) if (w.starts && !lines_[w.line].banner) { firstStart = w.line; break; }
+  if (firstStart > 0)
+    words.erase(std::remove_if(words.begin(), words.end(), [&](const Word& w) { return w.line < firstStart && !lines_[w.line].banner; }), words.end());
+  int space = spaces ? std::max(3, std::min(8, spaceW / spaces)) : 4;
+  // Lay them out again across the wide box: a message starts a line, its words follow on.
+  const int maxW = cols * 8 - 16;
+  struct Placed { int word, x; };
+  std::vector<std::vector<Placed>> out;
+  int x = 0, prevLine = -1;
+  for (int i = 0; i < (int)words.size(); i++) {
+    const Word& w = words[i];
+    int width = w.c1 - w.c0 + 1;
+    bool newLine = w.line != prevLine;
+    if (out.empty() || (newLine && w.starts)) { out.push_back({}); x = w.starts ? w.c0 : contIndent; }
+    else {
+      int gap = newLine ? space : w.gap;
+      if (x + gap + width > maxW) { out.push_back({}); x = contIndent; }
+      else x += gap;
+    }
+    out.back().push_back({i, x});
+    x += width;
+    prevLine = w.line;
+  }
+  int first = std::max(0, (int)out.size() - shape_.lines);
+  for (int li = first; li < (int)out.size(); li++) {
+    int y0 = topY_ + 8 + 16 * (li - first);
+    for (const Placed& pl : out[li]) {
+      const Word& w = words[pl.word];
+      const Glyphs& g = lines_[w.line];
+      for (int yy = 0; yy < 16; yy++)
+        for (int xx = w.c0; xx <= w.c1; xx++) put(boxL + 8 + pl.x + (xx - w.c0), y0 + yy, g.px[yy * g.w + xx]);
+    }
+  }
+}
+
+}  // namespace ebt

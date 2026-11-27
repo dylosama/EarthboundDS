@@ -442,7 +442,7 @@ bool Engine::updateBattle() {
   battleBg_ = modeZero ? 0x0e : 0x03;   // every layer but the text one (mode 0 blends BG3 with BG4 on the sub screen)
   // Battle backgrounds repeat seamlessly side to side (the game scrolls them round), so let
   // them fill the widescreen margins; text windows stay out.
-  ppu->wideWrap = battle ? battleBg_ : 0;
+  if (battle) ppu->wideWrap = battleBg_;
   if (!battle) {
     battleMenu_ = false;
     bg3Battle_ = false;
@@ -713,13 +713,24 @@ void Engine::applyBg3Mask() {
   // band, leaving black where its text and HP windows sit. With those windows on the bottom
   // screen the bands are just empty, so the background fills the screen instead.
   ppu->forceMain = bg3Battle_ ? (battleBg_ & 0x06) : 0;   // mode 1: BG2; mode 0: BG2 and BG3
-  if (!bg3Battle_) return;
+  if (!bg3Battle_) {
+    // On the field: the dialogue window, widened when a message runs over lines.
+    bool allow = game_.partyMember(0) != 0 && wideExtra_ > 0 && ppu->textLayer == 2 && ppu->mode == 1 && !patches_.keyboardActive();
+    if (allow) {
+      std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
+      std::memset(ppu->bg3CellSwap, 0, sizeof ppu->bg3CellSwap);
+    }
+    ppu->bg3CellMaskOn = wide_.prepare(ppu, allow, WideBox::kField);
+    return;
+  }
   uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
   auto tile = [&](int i) { return ppu->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff]; };
   std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
   std::memset(ppu->bg3CellSwap, 0, sizeof ppu->bg3CellSwap);
   for (int y = bg3List_ ? 0 : 14; y < 28; y++)   // the HP/PP boxes (the active one rises a little)
     for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = 1;
+  // The battle message window, widened when a message runs over lines.
+  wide_.prepare(ppu, wideExtra_ > 0, WideBox::kBattle);
   // Only while something is being picked: once the turn plays out, the game prints its
   // messages into the same spot and reuses the command window's tile numbers for their
   // letters, and matching those punched holes in the message window.
@@ -808,6 +819,23 @@ void Engine::noticeNewItems() {
 void Engine::chooseBottomScreen() {
   bool kbLoop = patches_.keyboardActive();
   Ppu* ppu = snes_->ppu;
+  // Fixed screens (file select, naming): a background that repeats side to side (the
+  // checkerboard) wraps seamlessly, so let it fill the widescreen margins. A battle
+  // background sets its own below.
+  ppu->wideWrap = 0;
+  if (!ppu->forcedBlank && ppu->mode == 1 && !ppu->bgLayer[0].tilemapWider) {
+    for (int l = 0; l < 2; l++) {
+      const BgLayer& bl = ppu->bgLayer[l];
+      if (!ppu->layer[l].mainScreenEnabled || bl.tilemapWider || bl.bigTiles) continue;
+      if ((bl.tilemapAdr & 0x7fff) + 32 * 32 > 0x8000) continue;
+      const uint16_t* m = &ppu->vram[bl.tilemapAdr & 0x7fff];
+      for (int per = 1; per <= 16; per <<= 1) {
+        bool rep = true;
+        for (int i = 0; rep && i < 32 * 32; i++) rep = m[i] == m[(i & ~31) | ((i + per) & 31)];
+        if (rep) { ppu->wideWrap |= 1 << l; break; }
+      }
+    }
+  }
   // The game pauses its keyboard loop for a few frames while it redraws (after a
   // letter, or when switching case); during those frames the loop test alone would
   // let the original keyboard flash on the top screen. So remember what the
@@ -1125,6 +1153,7 @@ void Engine::runFrame(bool shown) {
   for (int y = 0; y < 224; y++)
     memcpy(&top_[y * topW_], &ppu->widePixels[y * PPU_WIDE_W + off], topW_ * sizeof(uint32_t));
   computeSmoothScroll();
+  wide_.draw(top_.data(), topFixed_.data(), topW_, wideExtra_);
   // Fades to a colour (the white flash when the party is sent home, and the like): the
   // whole picture lifts, so even its darkest pixel is bright, while a normal scene always
   // has near-black outlines somewhere. Follow that in the margins and on the bottom screen.

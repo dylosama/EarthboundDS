@@ -6,6 +6,7 @@
 #include <vector>
 #include "bottom_ui.h"
 #include "patches.h"
+#include "widebox.h"
 #include "worldmap.h"
 
 struct Snes;
@@ -132,6 +133,7 @@ class Engine {
   uint32_t battleTint_ = 0x6a8a5a;
   bool cmdRecorded_ = false;
   bool cmdEver_ = false;    // cmdTiles_ were recorded at some point (kept across battles)
+  WideBox wide_;            // the field text box across the widescreen
   bool battleMenu_ = false;
   int choosing_ = 0;            // in battle: a command, target or item being picked (frames left)
   bool battleCounted_ = false; // this battle's enemies have been counted in the compendium
