@@ -25,10 +25,13 @@ uniform int scale;
 uniform ivec2 shift;
 uniform ivec2 size;
 uniform int useMask;
+uniform ivec2 origin;
 out vec4 color;
 void main() {
   ivec2 op = ivec2(gl_FragCoord.xy);
   op.y = size.y * scale - 1 - op.y;
+  op -= origin;
+  if (any(lessThan(op, ivec2(0))) || any(greaterThanEqual(op, size * scale))) { color = vec4(0.0, 0.0, 0.0, 1.0); return; }
   ivec2 f = op / scale;
   vec3 c = texelFetch(img, f, 0).bgr;
   if (useMask == 1) {
@@ -90,6 +93,7 @@ bool GlPresenter::program() {
   uUseMask_ = glGetUniformLocation(prog_, "useMask");
   uImg_ = glGetUniformLocation(prog_, "img");
   uMask_ = glGetUniformLocation(prog_, "mask");
+  uOrigin_ = glGetUniformLocation(prog_, "origin");
   return true;
 }
 
@@ -103,7 +107,7 @@ void GlPresenter::dropSurface(int which) {
 }
 
 bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int w, int h, int scale,
-                          const uint8_t* fixed, int shiftX, int shiftY) {
+                          const uint8_t* fixed, int shiftX, int shiftY, int originX, int originY) {
   if (failed_) return false;
   if (ctx_ == EGL_NO_CONTEXT && !init()) { failed_ = true; GLOG("gl: unavailable, using CPU copy"); return false; }
   if (surfWin_[which] != win) dropSurface(which);
@@ -159,6 +163,7 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
   glUniform2i(uShift_, shiftX, shiftY);
   glUniform2i(uSize_, w, h);
   glUniform1i(uUseMask_, useMask ? 1 : 0);
+  glUniform2i(uOrigin_, originX, originY);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   if (!eglSwapBuffers(dpy_, surf_[which])) {
     GLOG("gl: swap failed on screen %d (0x%x)", which, eglGetError());

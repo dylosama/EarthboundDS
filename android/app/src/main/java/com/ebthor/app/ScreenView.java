@@ -44,6 +44,7 @@ final class ScreenView extends FrameLayout implements SurfaceHolder.Callback {
         }
         int x = (int) (e.getX() * srcW / Math.max(1, surface.getWidth()));
         int y = (int) (e.getY() * srcH / Math.max(1, surface.getHeight()));
+        MainActivity.noteInput();
         Native.touch(x, y, a);
     }
 

@@ -36,6 +36,51 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     private boolean ltDown, rtDown;
     private long lastBack;
     private boolean redirecting;   // this instance only hands over to one on the main display
+
+    // ---- screen care (OLED) ------------------------------------------------
+    // Left alone with the picture standing still, both screens dim after 5 minutes, and
+    // after 15 the system's own screen timeout may turn them off (the game pauses and
+    // saves as it does for any screen-off). A credits roll or cutscene keeps moving, so it
+    // is never dimmed. Any button, stick or touch brings full brightness straight back.
+    private static final int DIM_AFTER_S = 5 * 60, SLEEP_AFTER_S = 15 * 60, STILL_FOR_S = 60;
+    private static final float DIM_LEVEL = 0.08f;
+    private static volatile long lastInputMs = android.os.SystemClock.uptimeMillis();
+    private static MainActivity instance;
+    private boolean dimmed, sleepAllowed;
+    private final android.os.Handler idleHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable idleCheck = new Runnable() {
+        @Override public void run() {
+            if (!running) return;
+            int idle = (int) ((android.os.SystemClock.uptimeMillis() - lastInputMs) / 1000);
+            boolean still = Native.stillSeconds() >= STILL_FOR_S;
+            applyIdle(idle >= DIM_AFTER_S && still, idle >= SLEEP_AFTER_S && still);
+            idleHandler.postDelayed(this, 5000);
+        }
+    };
+
+    /** Any player input: wakes the screens from idle dimming. Main thread. */
+    static void noteInput() {
+        lastInputMs = android.os.SystemClock.uptimeMillis();
+        MainActivity a = instance;
+        if (a != null && (a.dimmed || a.sleepAllowed)) a.applyIdle(false, false);
+    }
+
+    private void applyIdle(boolean dim, boolean sleep) {
+        if (dim == dimmed && sleep == sleepAllowed) return;
+        dimmed = dim;
+        sleepAllowed = sleep;
+        applyIdleTo(getWindow());
+        if (presentation != null) applyIdleTo(presentation.getWindow());
+    }
+
+    private void applyIdleTo(android.view.Window w) {
+        if (w == null) return;
+        WindowManager.LayoutParams lp = w.getAttributes();
+        lp.screenBrightness = dimmed ? DIM_LEVEL : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        w.setAttributes(lp);
+        if (sleepAllowed) w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
     // Paces emulation to the display: every refresh is passed to the native loop.
     private final android.view.Choreographer.FrameCallback vsyncTick = new android.view.Choreographer.FrameCallback() {
         @Override public void doFrame(long t) {
@@ -141,11 +186,18 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         registerDebugReceiver();
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) Native.setDebug(true);
         android.view.Choreographer.getInstance().postFrameCallback(vsyncTick);
+        instance = this;
+        noteInput();
+        idleHandler.postDelayed(idleCheck, 5000);
     }
 
     // Development hook, debug builds only: from a computer,
     //   adb shell am broadcast -a com.ebthor.app.DEBUG --es save NAME   (or --es load NAME)
     // writes / restores NAME.st in the app's external files folder.
+    // Only the adb shell may send it (the sender must hold DUMP, which ordinary apps cannot
+    // get), and NAME is a plain file name, so nothing outside that folder is touched.
+    private static boolean plainName(String n) { return n != null && n.matches("[A-Za-z0-9_-]{1,40}"); }
+
     private void registerDebugReceiver() {
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
         android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
@@ -153,8 +205,8 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
                 File dir = getExternalFilesDir(null);
                 if (dir == null) return;
                 String s = i.getStringExtra("save"), l = i.getStringExtra("load");
-                if (s != null) Native.saveState(new File(dir, s + ".st").getAbsolutePath());
-                if (l != null) Native.loadState(new File(dir, l + ".st").getAbsolutePath());
+                if (plainName(s)) Native.saveState(new File(dir, s + ".st").getAbsolutePath());
+                if (plainName(l)) Native.loadState(new File(dir, l + ".st").getAbsolutePath());
                 if (i.hasExtra("dump")) Native.dumpFrames(dir.getAbsolutePath());
                 String h = i.getStringExtra("hold");   // --es hold LEFT --ei frames 120
                 if (h != null) {
@@ -165,8 +217,9 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             }
         };
         android.content.IntentFilter f = new android.content.IntentFilter("com.ebthor.app.DEBUG");
-        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, android.content.Context.RECEIVER_EXPORTED);
-        else registerReceiver(r, f);
+        String perm = android.Manifest.permission.DUMP;
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, perm, null, android.content.Context.RECEIVER_EXPORTED);
+        else registerReceiver(r, f, perm, null);
     }
 
     /** Use the second display when there is one, otherwise share this screen. */
@@ -188,6 +241,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             try {
                 presentation = new BottomPresentation(this, second);
                 presentation.show();
+                if (dimmed || sleepAllowed) applyIdleTo(presentation.getWindow());
             } catch (WindowManager.InvalidDisplayException e) {
                 presentation = null;
                 second = null;
@@ -219,8 +273,19 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         for (int i = 0; i < held.length; i++) if (held[i] > 0) { held[i] = 0; Native.button(i, false); }   // nothing stays stuck down
         java.util.Arrays.fill(dir, false);
         Native.setPaused(true);
+        idleHandler.removeCallbacks(idleCheck);
     }
-    @Override protected void onResume() { super.onResume(); finishRedirect(); if (running) { Native.setPaused(false); attachBottom(); } }
+    @Override protected void onResume() {
+        super.onResume();
+        finishRedirect();
+        if (running) {
+            Native.setPaused(false);
+            attachBottom();
+            noteInput();   // back from the screen turning off or another app: full brightness
+            idleHandler.removeCallbacks(idleCheck);
+            idleHandler.postDelayed(idleCheck, 5000);
+        }
+    }
     @Override protected void onDestroy() {
         if (presentation != null) presentation.dismiss();
         if (running) displays.unregisterDisplayListener(this);
@@ -274,6 +339,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         if (!running) return super.dispatchKeyEvent(e);
+        noteInput();
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         if (down && e.getRepeatCount() == 0) android.util.Log.i("ebthor", "key " + KeyEvent.keyCodeToString(code));
@@ -300,7 +366,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     }
 
     private void setDir(int i, int button, boolean on) {
-        if (dir[i] != on) { dir[i] = on; press(button, on); }
+        if (dir[i] != on) { dir[i] = on; press(button, on); noteInput(); }
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
@@ -315,13 +381,14 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         // Right stick scrolls the companion screen.
         float ry = e.getAxisValue(MotionEvent.AXIS_RZ);
         int sd = ry < -0.6f ? -1 : ry > 0.6f ? 1 : 0;
-        if (sd != scrollDir) { scrollDir = sd; if (sd != 0) Native.uiAction(sd < 0 ? Native.UI_SCROLL_UP : Native.UI_SCROLL_DOWN); }
+        if (sd != scrollDir) { scrollDir = sd; noteInput(); if (sd != 0) Native.uiAction(sd < 0 ? Native.UI_SCROLL_UP : Native.UI_SCROLL_DOWN); }
         // Analog-only triggers. The Thor sends L2/R2 as keys *and* as GAS/BRAKE
         // axes; acting on both switched tabs twice, so skip axes when keys exist.
         InputDevice dev = e.getDevice();
         if (dev != null && dev.hasKeys(KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2)[0]) return true;
         boolean lt = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.5f;
         boolean rt = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)) > 0.5f;
+        if (lt != ltDown || rt != rtDown) noteInput();
         if (lt && !ltDown) Native.uiAction(Native.UI_PREV_TAB);
         if (rt && !rtDown) Native.uiAction(Native.UI_NEXT_TAB);
         ltDown = lt; rtDown = rt;

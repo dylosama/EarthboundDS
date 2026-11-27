@@ -12,7 +12,8 @@ class GlPresenter {
  public:
   // false: GL is unavailable for this window, use the CPU path for it instead.
   bool present(int which, ANativeWindow* win, const uint32_t* px, int w, int h, int scale,
-               const uint8_t* fixed, int shiftX, int shiftY);
+               const uint8_t* fixed, int shiftX, int shiftY, int originX = 0, int originY = 0);
+  // origin: the picture moved by that many buffer pixels (right, down); the rest is black.
   void shutdown();
 
  private:
@@ -29,5 +30,5 @@ class GlPresenter {
   ANativeWindow* badWin_[2] = {nullptr, nullptr};   // windows GL could not take
   GLuint prog_ = 0, tex_[2] = {0, 0}, mask_[2] = {0, 0};
   int texW_[2] = {0, 0}, texH_[2] = {0, 0}, maskW_[2] = {0, 0}, maskH_[2] = {0, 0};
-  GLint uScale_ = -1, uShift_ = -1, uSize_ = -1, uUseMask_ = -1, uImg_ = -1, uMask_ = -1;
+  GLint uScale_ = -1, uShift_ = -1, uSize_ = -1, uUseMask_ = -1, uImg_ = -1, uMask_ = -1, uOrigin_ = -1;
 };

@@ -35,6 +35,7 @@ AAudioStream* gAudio = nullptr;
 const int kRate = 48000, kFramesPerTick = kRate / 60;
 void raisePriority();
 void pinToCores(int first, int last);
+void bottomShift(int& dx, int& dy);
 
 // Integer-upscale src into the window buffer (nearest), letting the compositor
 // do the final fit. Keeps pixels crisp without a GL dependency.
@@ -165,11 +166,15 @@ void renderLoop() {
     // The bottom screen often does not change between frames: skip identical ones.
     static std::vector<uint32_t> lastBottom;
     static ANativeWindow* lastBottomWin = nullptr;
-    if (gWin[1] != lastBottomWin || local[1].px != lastBottom) {
-      if (gl.present(1, gWin[1], local[1].px.data(), local[1].w, local[1].h, 3, nullptr, 0, 0)) { if (gWin[1]) gPresentOk[1]++; }
+    static int lastOx = -1, lastOy = -1;
+    int ox, oy;
+    bottomShift(ox, oy);
+    if (gWin[1] != lastBottomWin || local[1].px != lastBottom || ox != lastOx || oy != lastOy) {
+      if (gl.present(1, gWin[1], local[1].px.data(), local[1].w, local[1].h, 3, nullptr, 0, 0, ox, oy)) { if (gWin[1]) gPresentOk[1]++; }
       else present(1, gWin[1], local[1].px.data(), local[1].w, local[1].h, 3);
       lastBottom = local[1].px;
       lastBottomWin = gWin[1];
+      lastOx = ox; lastOy = oy;
     }
     if (local[0].vsync) {   // on time = posted early enough to be shown at the next refresh
       struct timespec ts;
@@ -181,6 +186,36 @@ void renderLoop() {
     int us = (int)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count();
     if (us > gPresentMaxUs) gPresentMaxUs = us;
   }
+}
+
+// Screen care (OLED): how long the game picture has stayed nearly still, for the idle
+// dimming in Java (a credits roll or a cutscene keeps moving, so it never dims those).
+// A sparse grid of the top picture is compared frame to frame.
+std::atomic<int64_t> gLastMotionMs{0};
+int64_t nowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+void noteMotion(const uint32_t* px, int w, int h) {
+  static std::vector<uint32_t> prev;
+  const int step = 8;
+  size_t n = (size_t)((w + step - 1) / step) * ((h + step - 1) / step);
+  if (prev.size() != n) { prev.assign(n, 0); gLastMotionMs = nowMs(); }
+  size_t i = 0, changed = 0;
+  for (int y = 0; y < h; y += step)
+    for (int x = 0; x < w; x += step, i++) {
+      uint32_t c = px[(size_t)y * w + x];
+      changed += c != prev[i];
+      prev[i] = c;
+    }
+  if (changed * 100 > n * 3) gLastMotionMs = nowMs();   // over 3% of the picture changed
+}
+
+// Bottom screen pixel shift (OLED): the companion's panels stay in place for hours, so the
+// whole picture moves by up to two pixels, one step every few minutes.
+void bottomShift(int& dx, int& dy) {
+  static const int kOrbit[8][2] = {{0, 0}, {1, 0}, {2, 1}, {2, 2}, {1, 2}, {0, 1}, {1, 1}, {2, 0}};
+  int k = (int)((nowMs() / (3 * 60 * 1000)) % 8);
+  dx = kOrbit[k][0]; dy = kOrbit[k][1];
 }
 
 void publish(int i, const uint32_t* src, int w, int h) {
@@ -300,6 +335,7 @@ void loop() {
       gPending[0].fixed.assign(gEngine->topFixed(), gEngine->topFixed() + (size_t)gEngine->topW() * gEngine->topH());
       publish(1, gEngine->bottomPixels(), gEngine->bottomW(), gEngine->bottomH());
       gHavePending = true;
+      noteMotion(gEngine->topPixels(), gEngine->topW(), gEngine->topH());
     }
     if (audioOn) {
       aaudio_result_t r = AAudioStream_write(gAudio, samples.data(), n, 0);   // never block the video clock
@@ -421,6 +457,11 @@ JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_loadState(JNIEnv* env, jcl
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_vsync(JNIEnv*, jclass, jlong frameTimeNanos) {
   { std::lock_guard<std::mutex> l(gVsLock); gVsTime = frameTimeNanos; gVsCount++; }
   gVsCv.notify_one();
+}
+
+JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_stillSeconds(JNIEnv*, jclass) {
+  int64_t t = gLastMotionMs.load();
+  return t ? (jint)((nowMs() - t) / 1000) : 0;
 }
 
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_topWidth(JNIEnv*, jclass) { return gEngine ? gEngine->topW() : 256; }

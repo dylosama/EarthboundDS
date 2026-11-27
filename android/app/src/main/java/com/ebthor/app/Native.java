@@ -15,6 +15,7 @@ final class Native {
     static native void touch(int x, int y, int action);
     static native void uiAction(int action);
     static native void setPaused(boolean paused);
+    static native int stillSeconds();   // how long the game picture has stayed nearly still
     static native int topWidth();
     static native int topHeight();
     static native int bottomWidth();
