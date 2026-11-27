@@ -777,7 +777,9 @@ void Engine::captureMap() {
   // scenery never uses pure black. A real share of void means: floor-plan map.
   size_t black = 0;
   for (uint32_t p : mapBuf_) black += (p & 0xffffff) == 0;
-  ui_.setIndoorScene(black * 100 >= mapBuf_.size() * 12);
+  bool indoorScene = black * 100 >= mapBuf_.size() * 12;
+  ui_.setIndoorScene(indoorScene);
+  map_.markKind((camX + xs) / k, (camY + ys) / k, cols, rows, indoorScene);
 }
 
 // Test save states (development builds): slot files next to the save.

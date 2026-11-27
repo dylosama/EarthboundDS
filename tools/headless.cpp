@@ -140,7 +140,9 @@ int main(int argc, char** argv) {
       }
       uint32_t money = 9999999;
       for (int k = 0; k < 4; k++) { r[0x9831 + k] = (money >> (8 * k)) & 0xff; r[0x9835 + k] = (money >> (8 * k)) & 0xff; }
-    }    else if (cmd == "swirl") { const Ppu* p = snes->ppu; printf("swirl %d frame %u win", eng.patches().swirling() ? 1 : 0, (unsigned)snes->frames);
+    }    else if (cmd == "doors") { int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1; for (auto& d : eng.game().doorLinks()) if (d.sx >= x0 && d.sx <= x1 && d.sy >= y0 && d.sy <= y1) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }
+    else if (cmd == "indoor") { const auto& p = eng.ui().indoorPlan(); printf("indoor %d rooms %d unknown %zu key %d,%d pos %d,%d\n", p.indoor(), p.rooms(), p.unknown().size(), p.keyX(), p.keyY(), eng.game().posX(), eng.game().posY()); printf("  %s\n", p.describe().c_str()); }
+    else if (cmd == "swirl") { const Ppu* p = snes->ppu; printf("swirl %d frame %u win", eng.patches().swirling() ? 1 : 0, (unsigned)snes->frames);
       for (int i = 0; i < 6; i++) printf(" %d%d%d%d", p->windowLayer[i].window1enabled, p->windowLayer[i].window2enabled, p->windowLayer[i].window1inversed, p->windowLayer[i].window2inversed);
       printf(" w1 %d-%d w2 %d-%d main%d%d%d%d bright%d cm%d\n", p->window1left, p->window1right, p->window2left, p->window2right, p->layer[0].mainScreenWindowed, p->layer[1].mainScreenWindowed, p->layer[2].mainScreenWindowed, p->layer[3].mainScreenWindowed, p->brightness, p->clipMode); }
     else if (cmd == "equip") {   // equip member slot item name...: as the Goods tab's Equip view asks

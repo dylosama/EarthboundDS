@@ -1089,6 +1089,17 @@ void BottomUI::drawControls(Canvas& c) {
 }
 
 // ---- map --------------------------------------------------------------------
+// Whose place a building is, by where its entrance leads (world pixels, see IndoorPlan).
+struct KnownBuilding { int x, y; const char* name; };
+static const KnownBuilding kBuildings[] = {
+    {7784, 336, "Ness's house"},
+};
+static std::string buildingName(int kx, int ky) {
+  for (const auto& b : kBuildings)
+    if (b.name && std::abs(b.x - kx) <= 32 && std::abs(b.y - ky) <= 32) return b.name;
+  return "Indoors";
+}
+
 static const double kZoom[4] = {0.5, 1, 2, 3};   // canvas pixels per map pixel (1 map px = 4 world px)
 
 void BottomUI::drawMap(Canvas& c, uint64_t frame) {
@@ -1102,8 +1113,6 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     return;
   }
   double z = kZoom[mapZoom_];
-  if (mapFollow_) { mapCX_ = g_.posX(); mapCY_ = g_.posY(); }
-  double cmx = mapCX_ / WorldMap::kScale, cmy = mapCY_ / WorldMap::kScale;   // centre in map pixels
   // Indoors: only this building, its rooms stitched at their doors (see IndoorPlan).
   int ppx = g_.posX(), ppy = g_.posY();
   if (frame - indoorAt_ >= 30 || std::abs(ppx - indoorPX_) > 64 || std::abs(ppy - indoorPY_) > 64) {
@@ -1111,6 +1120,23 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     indoorAt_ = frame; indoorPX_ = ppx; indoorPY_ = ppy;
   }
   bool inside = indoorScene_ && indoor_.indoor();
+  // A world position as drawn: indoors, moved with its room on the floor plan.
+  const int S = WorldMap::kScale;
+  auto onMap = [&](int wx, int wy, int& ox, int& oy) {
+    ox = wx; oy = wy;
+    if (!inside) return true;
+    int qx, qy;
+    if (!indoor_.toPlan(wx / S, wy / S, qx, qy)) return false;
+    ox = qx * S + wx % S; oy = qy * S + wy % S;
+    return true;
+  };
+  int meX, meY;
+  onMap(ppx, ppy, meX, meY);
+  if (mapFollow_) {   // indoors the whole building is in view; outdoors, follow the player
+    if (inside) { mapCX_ = indoor_.centreX() * S; mapCY_ = indoor_.centreY() * S; }
+    else { mapCX_ = meX; mapCY_ = meY; }
+  }
+  double cmx = mapCX_ / WorldMap::kScale, cmy = mapCY_ / WorldMap::kScale;   // centre in map pixels
   // the explored map; unseen places stay as the dark checkerboard
   for (int y = top; y < bottom; y++) {
     int my = (int)std::floor(cmy + (y - midY) / z);
@@ -1143,9 +1169,10 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
           if (bestD < 0 || d < bestD) { bestD = d; best = p; }
         }
         // Indoors the map shows only this building: a goal elsewhere has no place on it.
-        if (inside && indoor_.at(best.first / WorldMap::kScale, best.second / WorldMap::kScale) < 0) continue;
+        int fwx, fwy;
+        if (!onMap(best.first, best.second, fwx, fwy)) continue;
         int x, y;
-        toCanvas(best.first, best.second, x, y);
+        toCanvas(fwx, fwy, x, y);
         bool sel = o.id == mapSel_;
         uint32_t fc = o.side ? col::sideC : col::mainC;
         pinIds_.push_back(o.id);
@@ -1175,8 +1202,15 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
       }
     }
   // the player: lead character's sprite with a pulsing ring
+  // unexplored rooms of this building: a "?" on each
+  if (inside)
+    for (const auto& b : indoor_.unknown()) {
+      int bx, by;
+      toCanvas((b.x + b.w / 2) * S, (b.y + b.h / 2) * S, bx, by);
+      c.text(bx - c.textWidth("?") / 2, by - 6, "?", IndoorPlan::kUnknownEdge + 0x303030);
+    }
   int px, py;
-  toCanvas(g_.posX(), g_.posY(), px, py);
+  toCanvas(meX, meY, px, py);
   int r = 9 + (int)((frame / 6) % 6);
   for (int a = 0; a < 48; a++) {
     double t = a * 3.14159265 / 24;
@@ -1185,6 +1219,12 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   const Image& sp = g_.sprite(heroSprite(g_.partyMember(0)), 2, (int)((frame / 14) & 1));
   c.blit(sp, px - sp.w / 2, py - sp.h);
   c.resetClip();
+  if (inside) {   // whose place this is
+    std::string name = buildingName(indoor_.keyX(), indoor_.keyY());
+    int bw = c.textWidth(name) + 20;
+    c.panel(6, top + 6, bw, 22, col::panel, col::accent);
+    c.text(16, top + 11, name, col::accent);
+  }
   // footer: selected mission, zoom and recentre
   c.panel(0, bottom, w, foot, col::panel, col::border);
   std::string sel;

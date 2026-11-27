@@ -22,6 +22,10 @@ class WorldMap {
   // Map pixel colour at map coordinates, or -1 if never seen.
   int32_t at(int mx, int my) const;
   bool empty() const { return chunks_.empty(); }
+  // Whether an area was seen as an indoor scene (rooms in a black void) or the outdoors:
+  // 1 = indoors, 2 = outdoors, 3 = both, 0 = not known.
+  void markKind(int mx0, int my0, int cols, int rows, bool indoor);
+  int kindAt(int mx, int my) const;
   bool dirty() const { return dirty_; }
   bool save(const std::string& path);
   bool load(const std::string& path);
@@ -29,6 +33,7 @@ class WorldMap {
  private:
   struct Chunk { std::vector<uint16_t> px; };   // RGB565, 0 = unseen
   std::map<uint32_t, Chunk> chunks_;
+  std::map<uint32_t, uint8_t> kind_;   // per chunk, see kindAt
   bool dirty_ = false;
   mutable uint32_t lastKey_ = 0xffffffff;          // one-chunk lookup cache for drawing
   mutable const Chunk* lastChunk_ = nullptr;

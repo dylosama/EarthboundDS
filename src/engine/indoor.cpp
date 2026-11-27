@@ -1,19 +1,35 @@
 #include "indoor.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <deque>
 
 namespace ebt {
 
 namespace {
 const int kMaxRoomCells = 20000;   // more than this is the open outdoors, not a room
-const int kMaxRooms = 16;
+const int kMaxRooms = 24;
+const int kUnknownW = 40, kUnknownH = 28;   // an unexplored room's stand-in, map pixels
 inline uint32_t pack(int x, int y) { return (uint32_t)(x & 0xffff) << 16 | (uint32_t)(y & 0xffff); }
 }
 
 bool IndoorPlan::Room::has(int mx, int my) const {
   if (mx < minX || mx > maxX || my < minY || my > maxY) return false;
+  if (unknown) return true;
   return std::binary_search(cells.begin(), cells.end(), pack(mx, my));
+}
+
+bool IndoorPlan::Room::near(int mx, int my, int r) const {
+  for (int dy = -r; dy <= r; dy++)
+    for (int dx = -r; dx <= r; dx++)
+      if (has(mx + dx, my + dy)) return true;
+  return false;
+}
+
+int IndoorPlan::roomAt(int mx, int my) const {
+  for (size_t i = 0; i < rooms_.size(); i++)
+    if (!rooms_[i].unknown && rooms_[i].near(mx, my, 2)) return (int)i;
+  return -1;
 }
 
 bool IndoorPlan::flood(const WorldMap& map, int sx, int sy, Room& out) const {
@@ -55,69 +71,164 @@ bool IndoorPlan::flood(const WorldMap& map, int sx, int sy, Room& out) const {
   return true;
 }
 
+// Anything recorded within r pixels of (mx, my)?
+static bool seenNear(const WorldMap& map, int mx, int my, int r) {
+  for (int dy = -r; dy <= r; dy++)
+    for (int dx = -r; dx <= r; dx++)
+      if (map.at(mx + dx, my + dy) >= 0) return true;
+  return false;
+}
+
 bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
   rooms_.clear();
+  unknown_.clear();
   plan_.clear();
   indoor_ = false;
   Room first;
   if (!flood(map, px / WorldMap::kScale, py / WorldMap::kScale, first)) return false;
-  // a room that small but with no door at all is more likely a patch of outdoors seen
-  // through a gap; doors confirm it is a building
   rooms_.push_back(first);
   auto doors = g.doorLinks();
-  for (size_t i = 0; i < rooms_.size() && (int)rooms_.size() < kMaxRooms; i++) {
-    for (auto& d : doors) {
-      Room& a = rooms_[i];
-      int dmx = d.sx / WorldMap::kScale, dmy = d.sy / WorldMap::kScale;
-      bool inA = false;
-      for (int dy = -2; dy <= 2 && !inA; dy++)
-        for (int dx = -2; dx <= 2 && !inA; dx++) inA = a.has(dmx + dx, dmy + dy);
-      if (!inA) continue;
-      int tmx = d.dx / WorldMap::kScale, tmy = d.dy / WorldMap::kScale;
-      bool known = false;
-      for (auto& r : rooms_)
-        for (int dy = -2; dy <= 2 && !known; dy++)
-          for (int dx = -2; dx <= 2 && !known; dx++) known = r.has(tmx + dx, tmy + dy);
-      if (known) continue;
-      Room b;
-      if (!flood(map, tmx, tmy, b)) continue;   // leads outdoors, or not explored yet
-      // put b's arrival point next to a's door, then push it out until nothing overlaps
-      Room& aa = rooms_[i];
-      b.offX = aa.offX + dmx - tmx;
-      b.offY = aa.offY + dmy - tmy;
-      double cx = (aa.minX + aa.maxX) / 2.0 + aa.offX, cy = (aa.minY + aa.maxY) / 2.0 + aa.offY;
-      double vx = dmx + aa.offX - cx, vy = dmy + aa.offY - cy, len = std::hypot(vx, vy);
+  const int S = WorldMap::kScale;
+
+  // 1. The building: every room the doors join to this one. Explored rooms are flooded
+  //    from the map; a door into a place never seen gives an unexplored room.
+  std::vector<Edge> edges;
+  for (size_t i = 0; i < rooms_.size(); i++) {
+    if (rooms_[i].unknown) continue;   // an unexplored room's own doors are not known
+    for (int k = 0; k < (int)doors.size(); k++) {
+      const auto& d = doors[k];
+      if (!rooms_[i].near(d.sx / S, d.sy / S, 2)) continue;
+      int tx = d.dx / S, ty = d.dy / S;
+      int j = -1;
+      for (size_t r = 0; r < rooms_.size() && j < 0; r++) {
+        const Room& o = rooms_[r];
+        if (o.unknown ? (std::abs(tx - (o.minX + kUnknownW / 2)) < kUnknownW && std::abs(ty - (o.minY + kUnknownH / 2)) < kUnknownH)
+                      : o.near(tx, ty, 2)) j = (int)r;
+      }
+      if (j < 0) {
+        if ((int)rooms_.size() >= kMaxRooms) continue;
+        // The way out: a place only ever seen as the outdoors (a small explored patch of
+        // street would otherwise pass for a room).
+        if (map.kindAt(tx, ty) == 2) continue;
+        Room b;
+        if (flood(map, tx, ty, b)) {
+          // an explored room (it may be a room of this building we already hold)
+        } else if (!seenNear(map, tx, ty, 3)) {
+          b = Room();   // never seen: a stand-in of a standard size around where the door leads
+          b.unknown = true;
+          b.minX = tx - kUnknownW / 2; b.maxX = b.minX + kUnknownW - 1;
+          b.minY = ty - kUnknownH / 2; b.maxY = b.minY + kUnknownH - 1;
+        } else {
+          continue;   // the open outdoors: the way out
+        }
+        rooms_.push_back(std::move(b));
+        j = (int)rooms_.size() - 1;
+      }
+      if (j != (int)i) edges.push_back({k, (int)i, j});
+    }
+  }
+
+  // 2. Its entrance: a door from outside the building (not in any of its rooms) into one
+  //    of them. The layout always grows from there, so it is the same from every room.
+  //    Best a door from a place seen as the outdoors; then any door from outside all of
+  //    its rooms (explored or not).
+  int root = -1;
+  auto inBuilding = [&](int mx, int my) {
+    for (const Room& r : rooms_) if (r.near(mx, my, 2)) return true;
+    return false;
+  };
+  for (int pass = 0; pass < 2 && root < 0; pass++)
+    for (int k = 0; k < (int)doors.size() && root < 0; k++) {
+      const auto& d = doors[k];
+      int r = roomAt(d.dx / S, d.dy / S);
+      if (r < 0 || inBuilding(d.sx / S, d.sy / S)) continue;
+      int kind = map.kindAt(d.sx / S, d.sy / S);
+      if (pass == 0 ? kind != 2 : kind == 1) continue;
+      root = r;
+      keyX_ = d.dx; keyY_ = d.dy;
+    }
+  if (root < 0) {   // no entrance seen: the explored room nearest the map's top-left
+    for (size_t i = 0; i < rooms_.size(); i++) {
+      if (rooms_[i].unknown) continue;
+      if (root < 0 || std::make_pair(rooms_[i].minY, rooms_[i].minX) < std::make_pair(rooms_[root].minY, rooms_[root].minX)) root = (int)i;
+    }
+    keyX_ = rooms_[root].minX * S; keyY_ = rooms_[root].minY * S;
+  }
+
+  // 3. Lay it out from the entrance room, room by room in door-table order: each new room
+  //    with its door next to the door it is reached by, moved out until nothing overlaps.
+  std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) { return a.door < b.door; });
+  std::vector<char> placed(rooms_.size(), 0);
+  std::vector<int> order{root};
+  placed[root] = 1;
+  rooms_[root].offX = rooms_[root].offY = 0;
+  auto overlaps = [&](const Room& r, size_t self) {
+    for (size_t o = 0; o < rooms_.size(); o++) {
+      if (o == self || !placed[o]) continue;
+      const Room& q = rooms_[o];
+      if (r.minX + r.offX - 3 <= q.maxX + q.offX && r.maxX + r.offX + 3 >= q.minX + q.offX &&
+          r.minY + r.offY - 3 <= q.maxY + q.offY && r.maxY + r.offY + 3 >= q.minY + q.offY) return true;
+    }
+    return false;
+  };
+  for (size_t n = 0; n < order.size(); n++) {
+    int u = order[n];
+    for (const Edge& e : edges) {
+      if (e.from != u && e.to != u) continue;
+      int v = e.from == u ? e.to : e.from;
+      if (placed[v]) continue;
+      const auto& d = doors[e.door];
+      // the door's two ends: (pu) in room u, (pv) in room v
+      int pux = (e.from == u ? d.sx : d.dx) / S, puy = (e.from == u ? d.sy : d.dy) / S;
+      int pvx = (e.from == u ? d.dx : d.sx) / S, pvy = (e.from == u ? d.dy : d.sy) / S;
+      Room& a = rooms_[u];
+      Room& b = rooms_[v];
+      b.offX = a.offX + pux - pvx;
+      b.offY = a.offY + puy - pvy;
+      double cx = (a.minX + a.maxX) / 2.0 + a.offX, cy = (a.minY + a.maxY) / 2.0 + a.offY;
+      double vx = pux + a.offX - cx, vy = puy + a.offY - cy, len = std::hypot(vx, vy);
       if (len < 1) { vx = 1; vy = 0; len = 1; }
       vx /= len; vy /= len;
-      auto overlaps = [&](const Room& r) {
-        for (auto& o : rooms_)
-          if (r.minX + r.offX - 3 <= o.maxX + o.offX && r.maxX + r.offX + 3 >= o.minX + o.offX &&
-              r.minY + r.offY - 3 <= o.maxY + o.offY && r.maxY + r.offY + 3 >= o.minY + o.offY) return true;
-        return false;
-      };
       double fx = b.offX, fy = b.offY;
-      for (int step = 0; step < 400 && overlaps(b); step++) {
+      for (int step = 0; step < 400 && overlaps(b, v); step++) {
         fx += vx * 2; fy += vy * 2;
         b.offX = (int)std::lround(fx); b.offY = (int)std::lround(fy);
       }
-      rooms_.push_back(std::move(b));
+      placed[v] = 1;
+      order.push_back(v);
     }
   }
   indoor_ = true;
-  // render the plan once
+
+  // 4. Render the plan once.
   int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
-  for (auto& r : rooms_) {
+  for (size_t i = 0; i < rooms_.size(); i++) {
+    if (!placed[i]) continue;
+    const Room& r = rooms_[i];
     x0 = std::min(x0, r.minX + r.offX); y0 = std::min(y0, r.minY + r.offY);
     x1 = std::max(x1, r.maxX + r.offX); y1 = std::max(y1, r.maxY + r.offY);
   }
   planX_ = x0; planY_ = y0; planW_ = x1 - x0 + 1; planH_ = y1 - y0 + 1;
   plan_.assign((size_t)planW_ * planH_, -1);
-  for (auto& r : rooms_)
+  for (size_t i = 0; i < rooms_.size(); i++) {
+    if (!placed[i]) continue;
+    const Room& r = rooms_[i];
+    if (r.unknown) {
+      int bx = r.minX + r.offX, by = r.minY + r.offY, bw = r.maxX - r.minX + 1, bh = r.maxY - r.minY + 1;
+      unknown_.push_back({bx, by, bw, bh});
+      for (int y = 0; y < bh; y++)
+        for (int x = 0; x < bw; x++) {
+          bool edge = x == 0 || y == 0 || x == bw - 1 || y == bh - 1;
+          plan_[(size_t)(by + y - planY_) * planW_ + (bx + x - planX_)] = edge ? kUnknownEdge : kUnknownFill;
+        }
+      continue;
+    }
     for (uint32_t cell : r.cells) {
       int mx = (int16_t)(cell >> 16), my = (int16_t)(cell & 0xffff);
       int qx = mx + r.offX - planX_, qy = my + r.offY - planY_;
       plan_[(size_t)qy * planW_ + qx] = map.at(mx, my);
     }
+  }
   return true;
 }
 
@@ -125,6 +236,23 @@ int32_t IndoorPlan::at(int qx, int qy) const {
   qx -= planX_; qy -= planY_;
   if (qx < 0 || qy < 0 || qx >= planW_ || qy >= planH_) return -1;
   return plan_[(size_t)qy * planW_ + qx];
+}
+
+bool IndoorPlan::toPlan(int mx, int my, int& qx, int& qy) const {
+  int r = roomAt(mx, my);
+  if (r < 0) return false;
+  qx = mx + rooms_[r].offX; qy = my + rooms_[r].offY;
+  return true;
+}
+
+std::string IndoorPlan::describe() const {
+  std::string s;
+  char buf[160];
+  for (const Room& r : rooms_) {
+    std::snprintf(buf, sizeof buf, " [%s %d,%d-%d,%d off %d,%d]", r.unknown ? "?" : "room", r.minX * 4, r.minY * 4, r.maxX * 4, r.maxY * 4, r.offX, r.offY);
+    s += buf;
+  }
+  return s;
 }
 
 }  // namespace ebt

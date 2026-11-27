@@ -1,10 +1,16 @@
 // Indoor floor plans for the Map tab. EarthBound packs every building's rooms side by
 // side in one region of its world map, so drawing that region shows bits of unrelated
-// buildings. Instead: find the room the player is in (an island of explored map, since
-// the black void around rooms is never recorded), follow the game's door table to the
-// rooms joined to it, and lay those out next to their doors like a floor plan.
+// buildings. Instead: find the rooms of the building the player is in (islands of
+// explored map, since the black void around rooms is never recorded), joined by the
+// game's door table, and lay them out next to their doors like a floor plan.
+//
+// The layout is the same whichever room the player stands in: it always grows from the
+// building's entrance room (the one a door from outside leads into), adding rooms in the
+// door table's order. Rooms a door leads to but the player has not seen yet are drawn as
+// grey "?" rooms of a standard size until they are explored.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 #include "gamedata.h"
 #include "worldmap.h"
@@ -17,20 +23,39 @@ class IndoorPlan {
   bool build(const WorldMap& map, const GameData& g, int px, int py);
   bool indoor() const { return indoor_; }
   int rooms() const { return (int)rooms_.size(); }
-  // The plan is drawn in "plan" map pixels: the current room keeps its own map
-  // coordinates, joined rooms are moved next to their doors. -1 = nothing there.
+  // The plan in "plan" map pixels: -1 = nothing there. Unexplored rooms are grey.
   int32_t at(int qx, int qy) const;
+  // Where a world map pixel appears on the plan (its room's offset added); false if it
+  // is not in one of this building's explored rooms.
+  bool toPlan(int mx, int my, int& qx, int& qy) const;
+  // Unexplored rooms, in plan map pixels (for their "?" labels).
+  struct Box { int x, y, w, h; };
+  const std::vector<Box>& unknown() const { return unknown_; }
+  // The building's identity: where its entrance leads (world pixels), stable for a building.
+  int keyX() const { return keyX_; }
+  int centreX() const { return planX_ + planW_ / 2; }   // the middle of the whole plan, map pixels
+  int centreY() const { return planY_ + planH_ / 2; }
+  int keyY() const { return keyY_; }
+
+  std::string describe() const;   // tests: rooms with their own bounds (world pixels) and offsets
+  static constexpr uint32_t kUnknownFill = 0x34304a, kUnknownEdge = 0x5a547a;
 
  private:
   struct Room {
     int minX = 0, minY = 0, maxX = -1, maxY = -1;   // map pixels, own coordinates
     int offX = 0, offY = 0;                         // where it sits in the plan
     std::vector<uint32_t> cells;                    // packed (mx, my) of its pixels, sorted
+    bool unknown = false;                           // not explored: a standard grey box
     bool has(int mx, int my) const;
+    bool near(int mx, int my, int r) const;
   };
+  struct Edge { int door, from, to; };   // door index, room indices
   bool flood(const WorldMap& map, int mx, int my, Room& out) const;   // false: too big (outdoors)
+  int roomAt(int mx, int my) const;      // index of the room holding (mx, my), -1 if none
   bool indoor_ = false;
   std::vector<Room> rooms_;
+  std::vector<Box> unknown_;
+  int keyX_ = 0, keyY_ = 0;
   // the plan rendered once, so drawing is a lookup
   int planX_ = 0, planY_ = 0, planW_ = 0, planH_ = 0;
   std::vector<int32_t> plan_;

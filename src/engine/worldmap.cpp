@@ -1,5 +1,6 @@
 #include "worldmap.h"
 #include <cstdlib>
+#include <algorithm>
 #include <cstdio>
 
 namespace ebt {
@@ -31,6 +32,21 @@ void WorldMap::capture(const uint32_t* px, int cols, int rows, int mx0, int my0)
     }
   }
 }
+void WorldMap::markKind(int mx0, int my0, int cols, int rows, bool indoor) {
+  for (int cy = std::max(0, my0) / kChunk; cy <= std::max(0, my0 + rows - 1) / kChunk; cy++)
+    for (int cx = std::max(0, mx0) / kChunk; cx <= std::max(0, mx0 + cols - 1) / kChunk; cx++) {
+      uint8_t& k = kind_[key(cx, cy)];
+      uint8_t v = k | (indoor ? 1 : 2);
+      if (v != k) { k = v; dirty_ = true; }
+    }
+}
+
+int WorldMap::kindAt(int mx, int my) const {
+  if (mx < 0 || my < 0) return 0;
+  auto it = kind_.find(key(mx / kChunk, my / kChunk));
+  return it == kind_.end() ? 0 : it->second;
+}
+
 int32_t WorldMap::at(int mx, int my) const {
   if (mx < 0 || my < 0) return -1;
   uint32_t k = key(mx / kChunk, my / kChunk);
@@ -49,11 +65,16 @@ int32_t WorldMap::at(int mx, int my) const {
 bool WorldMap::save(const std::string& path) {
   FILE* f = std::fopen(path.c_str(), "wb");
   if (!f) return false;
-  std::fwrite("EBMAP2", 1, 6, f);
+  std::fwrite("EBMAP3", 1, 6, f);
+  uint32_t n = (uint32_t)chunks_.size();
+  std::fwrite(&n, 4, 1, f);
   for (auto& kv : chunks_) {
     std::fwrite(&kv.first, 4, 1, f);
     std::fwrite(kv.second.px.data(), 2, kChunk * kChunk, f);
   }
+  n = (uint32_t)kind_.size();
+  std::fwrite(&n, 4, 1, f);
+  for (auto& kv : kind_) { std::fwrite(&kv.first, 4, 1, f); std::fwrite(&kv.second, 1, 1, f); }
   std::fclose(f);
   dirty_ = false;
   return true;
@@ -63,10 +84,12 @@ bool WorldMap::load(const std::string& path) {
   FILE* f = std::fopen(path.c_str(), "rb");
   if (!f) return false;
   char magic[6];
-  bool ok = std::fread(magic, 1, 6, f) == 6 && (std::string(magic, 6) == "EBMAP1" || std::string(magic, 6) == "EBMAP2");
-  bool v1 = ok && std::string(magic, 6) == "EBMAP1";
-  uint32_t k;
-  while (ok && std::fread(&k, 4, 1, f) == 1) {
+  std::string m = std::fread(magic, 1, 6, f) == 6 ? std::string(magic, 6) : std::string();
+  bool ok = m == "EBMAP1" || m == "EBMAP2" || m == "EBMAP3";
+  bool v1 = m == "EBMAP1", v3 = m == "EBMAP3";
+  uint32_t k, count = 0xffffffff;   // older files: chunks until the end
+  if (v3 && std::fread(&count, 4, 1, f) != 1) ok = false;
+  for (uint32_t i = 0; ok && i < count && std::fread(&k, 4, 1, f) == 1; i++) {
     Chunk ch;
     ch.px.resize(kChunk * kChunk);
     if (std::fread(ch.px.data(), 2, kChunk * kChunk, f) != (size_t)kChunk * kChunk) break;
@@ -91,6 +114,13 @@ bool WorldMap::load(const std::string& path) {
     }
     chunks_[k] = std::move(ch);
   }
+  uint32_t kn = 0;
+  if (v3 && std::fread(&kn, 4, 1, f) == 1)
+    for (uint32_t i = 0; i < kn; i++) {
+      uint8_t v;
+      if (std::fread(&k, 4, 1, f) != 1 || std::fread(&v, 1, 1, f) != 1) break;
+      kind_[k] = v;
+    }
   std::fclose(f);
   if (!v1) dirty_ = false;   // a cleaned old map is saved again in the new format
   return ok;

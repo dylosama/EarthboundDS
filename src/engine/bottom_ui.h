@@ -118,6 +118,7 @@ class BottomUI {
   void notify(const std::vector<GuideEvent>& ev);
   void setWorldMap(const WorldMap* m) { wmap_ = m; }
   void setIndoorScene(bool v) { indoorScene_ = v; }
+  const IndoorPlan& indoorPlan() const { return indoor_; }   // tests
   // Development builds: test save states (slots 1..3). takeStateRequest: +slot = save, -slot = load, 0 = none.
   void setDebugTools(bool on) { debugTools_ = on; }
   bool debugTools() const { return debugTools_; }
