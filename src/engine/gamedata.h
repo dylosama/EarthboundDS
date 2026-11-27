@@ -69,6 +69,7 @@ class GameData {
   std::string textCorpus() const;
   // Experience still needed for the next level (-1 at the top level or if unknown).
   int expToNext(const CharInfo& ci) const;
+  std::string petName() const;   // the name the player gave the dog ($9819)
   bool itemIsReal(int id) const { return id > 0 && id < kNumItems && !itemNames_[id].empty() && itemNames_[id] != "Null"; }
   bool enemyIsReal(int id) const { return id > 0 && id < kNumEnemies && !enemyNames_[id].empty(); }
   const Font& font() const { return font_; }

@@ -923,11 +923,37 @@ void BottomUI::drawDefeated(Canvas& c, uint64_t frame) {
   }
 }
 
+// Party characters who follow without fighting (ids 5 and up in the party list). Their
+// names are the enemy-table entries the game uses when they act in battle; the dog has the
+// name the player chose. Sprite groups from the ROM's sprite table.
+int BottomUI::guestSprite(int id) const {
+  switch (id) {
+    case 5: return 44;    // Pokey
+    case 6: return 45;    // Picky
+    case 7: return 40;    // the dog
+    case 8: return 48;    // Tony
+    case 9: return 46;    // Bubble Monkey
+    case 10: return 41;   // Dungeon Man
+    case 16: case 17: return 39;   // the bears
+    default: return id >= 11 && id <= 15 ? 42 : 0;   // the Flying Men
+  }
+}
+std::string BottomUI::guestName(int id) const {
+  if (id == 7) {   // the dog: the name the player gave it
+    std::string s = g_.petName();
+    return s.empty() ? std::string("Your dog") : s;
+  }
+  static const int enemyOf[18] = {0, 0, 0, 0, 0, 161, 162, 160, 163, 164, 165, 166, 166, 166, 166, 166, 167, 168};
+  return id >= 5 && id <= 17 ? g_.enemyName(enemyOf[id]) : std::string("Guest");
+}
+
 void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   int members[4], n = 0;
-  for (int s = 0; inGame_ && s < kMaxParty && n < 4; s++) {
+  std::vector<int> guests;
+  for (int s = 0; inGame_ && s < kMaxParty; s++) {
     int id = g_.partyMember(s);
-    if (id >= 1 && id <= 4) members[n++] = id;
+    if (id >= 1 && id <= 4 && n < 4) members[n++] = id;
+    else if (id >= 5 && id <= 17 && guestSprite(id)) guests.push_back(id);
   }
   if (n == 0) {
     c.panel(40, 140, c.w() - 80, 40, col::panel, col::border);
@@ -940,7 +966,22 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   for (int i = 0; i < 4; i++) {
     int x = 2 + i * (cw + gap), y = kContentY;
     bool sel = i == selMember_ && i < n;
-    if (i >= n) { c.panel(x, y, cw, ch, col::panel, col::dim); continue; }
+    if (i >= n) {   // an empty slot: someone tagging along who does not fight, if any
+      int gi = i - n;
+      if (gi < (int)guests.size()) {
+        int gid = guests[gi];
+        c.panel(x, y, cw, ch, 0x1c1836, 0x5a547a);
+        const Image& sp = g_.sprite(guestSprite(gid), 2, (int)((frame / 18) & 1));
+        c.blit(sp, x + 6 + (32 - sp.w * 2) / 2, y + ch - 8 - sp.h * 2, 2);
+        std::string nm = guestName(gid);
+        c.setClip(x + 40, y, x + cw - 4, y + ch);
+        outlined(c, x + 42, y + 7, nm, 0xf7f7f7);
+        c.resetClip();
+        c.text(x + 42, y + 22, "Guest", 0x8ec8ff);
+        c.textWrap(x + 42, y + 38, cw - 46, "Following you", col::dim, true, 12);
+      } else c.panel(x, y, cw, ch, col::panel, col::dim);
+      continue;
+    }
     // the battle screen's window and meters, on a plain inside
     gameFrame(c, x, y, cw, ch, true);
     c.fill(x + 5, y + 5, cw - 10, ch - 10, sel ? 0x2a2450 : 0x161230);

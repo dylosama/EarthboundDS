@@ -174,6 +174,8 @@ class BottomUI {
   void drawToast(Canvas& c, uint64_t frame);
   bool anyUnseen() const;
   int heroSprite(int id) const;
+  int guestSprite(int id) const;          // someone following who does not fight
+  std::string guestName(int id) const;
   void drawAmbient(Canvas& c);
   void drawKeyboard(Canvas& c, uint64_t frame);
   void drawBattle(Canvas& c, uint64_t frame);

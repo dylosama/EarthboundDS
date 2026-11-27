@@ -414,3 +414,11 @@ std::string GameData::textCorpus() const {
   return s;
 }
 }  // namespace ebt
+namespace ebt {
+std::string GameData::petName() const {
+  if (!ram_) return "";
+  std::string s = decodeText(ram_ + 0x9819, 6);
+  while (!s.empty() && s.back() == ' ') s.pop_back();
+  return s;
+}
+}  // namespace ebt
