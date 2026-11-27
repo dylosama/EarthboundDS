@@ -118,7 +118,13 @@ class BottomUI {
   // Battle effects shown over whoever they happened to: target > 0 is an enemy's battler slot,
   // < 0 a party member (-character id), 0 the middle of the screen.
   enum FxKind { FxDamage, FxHeal, FxSmash, FxMiss, FxDodge, FxMortal, FxDefeated };
-  void battleFx(FxKind k, int target, int amount = 0) { fx_.push_back({k, target, amount, 0}); if (fx_.size() > 12) fx_.erase(fx_.begin()); }
+  bool fxLog = false;   // tests: print each effect as it is added
+  void setSmashImage(const Image& im) { smashImg_ = im; }
+  const Image& smashImage() const { return smashImg_; }   // the game's SMAAAASH!! as it shows it
+  void battleFx(FxKind k, int target, int amount = 0) {
+    if (fxLog) printf("fx kind%d target%d amount%d\n", (int)k, target, amount);
+    fx_.push_back({k, target, amount, 0}); if (fx_.size() > 12) fx_.erase(fx_.begin());
+  }
   int takeFoeTap() { int t = foeTap_; foeTap_ = -1; return t; }   // battler slot tapped while choosing a target
   void setMenu(const MenuView& v) { if (v.items.size() != menu_.items.size() || (!v.items.empty() && v.items[0].slot != menu_.items[0].slot)) menuSel_ = -1; menu_ = v; }
   // Menu item the player tapped (its pool slot), -1 = none.
@@ -188,6 +194,7 @@ class BottomUI {
   int foeTap_ = -1;
   struct Fx { int kind, target, amount, age; };
   std::vector<Fx> fx_;
+  Image smashImg_;
   std::map<int, std::array<int, 4>> fxBox_;   // where each target's box is drawn (x, y, w, h)
   void drawFx(Canvas& c);
   std::map<int, double> rollShown_;   // meter values as drawn (member id * 2 + 0 HP / 1 PP)

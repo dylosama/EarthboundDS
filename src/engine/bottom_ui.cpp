@@ -681,6 +681,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     int x = 4 + i * (ow + 4);
     if (i >= o && i - o < (int)guests.size()) {   // a follower
       int gid = guests[i - o];
+      fxBox_[-100 - gid] = {x, py, ow, ph};   // its hits show here
       gameFrame(c, x, py, ow, ph, true);
       checker(c, x + 5, py + 5, ow - 10, ph - 10);
       const Image& sp = g_.sprite(guestSprite(gid), 2, (int)((frame / 18) & 1));
@@ -742,12 +743,18 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
 }
 
 // Effects over the battle boxes: numbers rising from whoever was hit or healed, the game's
-// SMAAAASH!! as a starburst, misses, mortal blows and knock-outs.
+// SMAAAASH!! in its own letters, misses, mortal blows and knock-outs.
 void BottomUI::drawFx(Canvas& c) {
+  auto lifeOf = [](const Fx& e) { return e.kind == FxSmash ? 70 : e.kind == FxMortal ? 90 : 60; };
   for (auto it = fx_.begin(); it != fx_.end();) {
-    Fx& e = *it;
-    int life = e.kind == FxSmash ? 70 : e.kind == FxMortal ? 90 : 60;
-    if (++e.age > life) { it = fx_.erase(it); continue; }
+    if (++it->age > lifeOf(*it)) it = fx_.erase(it);
+    else ++it;
+  }
+  // a smash first, so the number it did shows over it rather than under
+  for (int pass = 0; pass < 2; pass++)
+  for (Fx& e : fx_) {
+    if ((e.kind == FxSmash) != (pass == 0)) continue;
+    int life = lifeOf(e);
     auto bx = fxBox_.find(e.target);
     int x, y, w, h;
     if (bx != fxBox_.end()) { x = bx->second[0]; y = bx->second[1]; w = bx->second[2]; h = bx->second[3]; }
@@ -769,21 +776,20 @@ void BottomUI::drawFx(Canvas& c) {
         if (e.kind == FxDamage && e.age < 10 && (e.age / 2) % 2 == 0) c.frame(x + 1, y + 1, w - 2, h - 2, 0xff5050);   // the hit
         int rise = (int)(t * 26);
         std::string s = fmt(e.kind == FxDamage ? "-%d" : "+%d", e.amount);
-        if (t < 0.85 || (e.age / 3) % 2) label(s, e.kind == FxDamage ? 0xff6a5a : 0x7dff8a, 2, -rise);
+        // under a smash the number sits below the banner, rising less
+        int dy = smashed ? 24 - rise / 3 : -rise;
+        if (t < 0.85 || (e.age / 3) % 2) label(s, e.kind == FxDamage ? 0xff6a5a : 0x7dff8a, 2, dy);
         break;
       }
-      case FxSmash: {   // a spiky yellow burst, popping in
-        double grow = std::min(1.0, e.age / 8.0);
-        int r = (int)(std::min(w, h) * 0.55 * grow) + 10;
-        for (int a = 0; a < 360; a += 3) {
-          double rad = a * 3.14159265 / 180;
-          int rr = (a / 15) % 2 ? r : r * 6 / 10;
-          for (int k = 0; k < rr; k += 2) {
-            int px = cx + (int)(std::cos(rad) * k), py = cy + (int)(std::sin(rad) * k * 0.7);
-            c.fill(px, py, 2, 2, k > rr - 4 ? 0xff7a1a : 0xffe45a);
-          }
-        }
-        if (grow >= 1.0) label("SMAAAASH!!", 0xff3a2a, 2, -6);
+      case FxSmash: {   // the game's own SMAAAASH!! letters, popping in over the box
+        int pop = e.age < 6 ? 6 - e.age : 0;
+        if (smashImg_.w) {
+          int sc = smashImg_.w * 2 <= w - 6 ? 2 : 1;
+          int iw = smashImg_.w * sc, ih = smashImg_.h * sc;
+          int ix = std::max(x + 3, cx - iw / 2), iy = cy - ih / 2 - 10 - pop;
+          c.roundFill(ix - 4, iy - 3, iw + 8, ih + 6, 5, 0x101010);   // on dark, as the game shows it
+          c.blit(smashImg_, ix, iy, sc);
+        } else label("SMAAAASH!!", 0x5a8cff, 2, -10 - pop);
         break;
       }
       case FxMiss: case FxDodge:
@@ -794,10 +800,9 @@ void BottomUI::drawFx(Canvas& c) {
         break;
       case FxDefeated:
         if (e.age < 8 && e.age % 2 == 0) c.fill(x + 2, y + 2, w - 4, h - 4, 0xffffff);   // a white flash
-        label("DEFEATED!", 0xffe45a, 1, smashed ? 16 : (int)(-t * 10));
+        label("DEFEATED!", 0xffe45a, 1, smashed ? 42 : (int)(-t * 10));
         break;
     }
-    ++it;
   }
 }
 // Pad: the same buttons as the controller, for targets, lists and text.

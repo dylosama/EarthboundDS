@@ -115,6 +115,7 @@ class Engine {
   std::map<int, int> memberHp_;   // battle effects: each member's HP as last seen
   bool bannerPrev_ = false;
   int smashWait_ = 0, mortalWait_ = 0;
+  int guestHp_[8] = {-1, -1, -1, -1, -1, -1, -1, -1};   // party-side guest battlers HP (-1 none)
   std::string battleTxt_;
   void battleText(const std::vector<uint8_t>& printed);
   int targetWant_ = -1, targetTries_ = 0, targetCool_ = 0, targetDir_ = 0, targetLast_ = -1;   // stepping the target cursor to a tapped enemy            // this battle was won (victory screen)

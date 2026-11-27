@@ -450,6 +450,7 @@ bool Engine::updateBattle() {
     if (++battleGone_ > 120) {   // a later battle is a new one
       battleCounted_ = false; battleFrames_ = 0; cmdRecorded_ = false;
       lastCmd_ = MenuView(); lastActive_ = 0; battleWon_ = false; battleStart_.clear(); memberHp_.clear(); smashWait_ = mortalWait_ = 0;
+      for (int& g : guestHp_) g = -1;
       for (int& i : prevId_) i = 0;
       for (int& i : stable_) i = 0;
       battleKinds_.clear();
@@ -611,21 +612,63 @@ bool Engine::updateBattle() {
     }
     memberHp_[id] = now;
   }
+  // Guests who fight alongside (Buzz Buzz, and Pokey and Picky can be hit too): their battler
+  // slots on the party side; a hit or a heal shows on their tile.
+  for (int s = 0; s < 8; s++) {
+    uint32_t b = kBattlers + s * kBattlerSize;
+    int bid = w(b), hp = w(b + 0x11);
+    bool guest = ram[b + 0x0C] && ram[b + 0x0E] == 0 && bid >= 0x80;   // a party-side battler that is not a member
+    int gid = ram[b + 0x0F] >= 5 && ram[b + 0x0F] <= 17 ? ram[b + 0x0F] : 18;
+    int& prev = guestHp_[s];
+    if (guest && prev >= 0 && hp != prev && battleFrames_ > 2) {
+      if (hp < prev) ui_.battleFx(BottomUI::FxDamage, -100 - gid, prev - hp);
+      else ui_.battleFx(BottomUI::FxHeal, -100 - gid, hp - prev);
+    }
+    prev = guest ? hp : -1;
+  }
   // The game's big-letter banner (SMAAAASH!!, YOU WON!): a run of consecutive tiles with the
   // row under it 0x10 further on. While enemies stand it is a smash; it lands on the next hit.
   {
     bool banner = false;
+    int bx = 0, by = 0, bn = 0;
     for (int y = 0; y < 10 && !banner; y++)
       for (int x = 0; x + 4 < 32 && !banner; x++) {
         int run = 0;
-        for (int k = 0; k < 5; k++) {
+        for (int k = 0; x + k < 32; k++) {
           int a = tile(x + k, y) & 0x3ff, b = tile(x + k, y + 1) & 0x3ff;
           if (a < 0x40 || b != a + 0x10 || (k && a != (tile(x + k - 1, y) & 0x3ff) + 1)) break;
           run++;
         }
-        banner = run == 5;
+        banner = run >= 5;
+        if (banner) { bx = x; by = y; bn = run; }
       }
     if (banner && !bannerPrev_ && !v.foes.empty()) smashWait_ = 90;
+    // The banner's own picture (the game's blue SMAAAASH!! letters), for the bottom screen's
+    // smash: its tiles decoded from VRAM in their palette, kept while it is up.
+    if (banner && !v.foes.empty()) {
+      Image im;
+      im.w = bn * 8; im.h = 16; im.px.assign(im.w * im.h, 0);
+      uint16_t tadr = ppu->bgLayer[ppu->textLayer].tileAdr;
+      int palBase = ppu->mode == 0 ? ppu->textLayer * 32 : 0;   // 2bpp: mode 0 gives each layer its own 32 colours
+      for (int k = 0; k < bn; k++)
+        for (int r = 0; r < 2; r++) {
+          uint16_t e = tile(bx + k, by + r);
+          int ch = e & 0x3ff, pal = (e >> 10) & 7;
+          bool hf = e & 0x4000, vf = e & 0x8000;
+          for (int py = 0; py < 8; py++) {
+            uint16_t wd = ppu->vram[(tadr + ch * 8 + (vf ? 7 - py : py)) & 0x7fff];
+            for (int px = 0; px < 8; px++) {
+              int bit = hf ? px : 7 - px;
+              int ci = ((wd >> bit) & 1) | (((wd >> (8 + bit)) & 1) << 1);
+              if (!ci) continue;
+              uint16_t c = ppu->cgram[(palBase + pal * 4 + ci) & 0xff];
+              uint32_t rgb = ((c & 31) << 19) | (((c >> 5) & 31) << 11) | (((c >> 10) & 31) << 3);
+              im.px[(r * 8 + py) * im.w + k * 8 + px] = 0x01000000 | rgb;
+            }
+          }
+        }
+      ui_.setSmashImage(im);
+    }
     // A banner that comes up once every enemy is gone is the game's YOU WON!: the victory
     // screen shows with it (experience fills in as the game hands it out).
     if (banner && !bannerPrev_ && v.foes.empty() && battleCounted_ && standing) battleWon_ = true;

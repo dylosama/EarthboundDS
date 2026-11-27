@@ -258,6 +258,10 @@ int main(int argc, char** argv) {
     else if (cmd == "judder") { std::string j = eng.takeJudderNote(); if (!j.empty()) printf("%s\n", j.c_str()); }
     else if (cmd == "lag") { printf("lag %d %d\n", snes->ppu->rawFixX, snes->ppu->rawFixY); }
     else if (cmd == "overclock") { int v; is >> v; snes->overclock = v != 0; }
+    else if (cmd == "fxlog") eng.ui().fxLog = true;
+    else if (cmd == "fx") { int k, t, a; is >> k >> t >> a; eng.ui().battleFx((ebt::BottomUI::FxKind)k, t, a); }
+    else if (cmd == "smashimg") { std::string n; is >> n; const auto& im = eng.ui().smashImage(); printf("smashimg %dx%d\n", im.w, im.h); if (im.w) { std::vector<uint32_t> p(im.px); for (auto& q : p) q = q ? (q & 0xffffff) : 0x202020; writePng(n, p.data(), im.w, im.h, 4); } }
+    else if (cmd == "f") printf("frame %u\n", (unsigned)snes->frames);
     else if (cmd == "heardtext") printf("text: %s\n", eng.guide().recentText().c_str());
     else if (cmd == "say") {   // feed text to the guide as if the game printed it
       std::string rest; std::getline(is, rest);
