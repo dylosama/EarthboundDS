@@ -203,9 +203,9 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, col::bg2);
 
   static const char* names[TabCount] = {"Party", "Goods", "Map", "Adventure", "Stats", "Settings"};
-  int tw = c.w() / TabCount;
   for (int i = 0; i < TabCount; i++) {
-    int x = i * tw + 1, w = tw - 2;
+    int x0 = i * c.w() / TabCount, x1 = (i + 1) * c.w() / TabCount;   // spread over the full width
+    int x = x0 + 1, w = x1 - x0 - 2;
     bool sel = i == tab_;
     // Adventure pulses while it holds a mission the player has not looked at yet.
     bool badge = i == TabAdventure && !sel && anyUnseen();
@@ -296,9 +296,70 @@ static void arrow(Canvas& c, int cx, int cy, int dir, uint32_t col) {   // 0 lef
   }
 }
 
+// The game's window look (its HP/PP box): black edge, olive frame with a white line in it.
+static void gameFrame(Canvas& c, int x, int y, int w, int h, bool thin) {
+  const uint32_t blk = 0x101010, olive = 0x9ca584, white = 0xf7f7f7;
+  int r[5] = {1, 2, 2, 2, 1};
+  if (thin) r[1] = r[2] = r[3] = 1;
+  uint32_t col[5] = {blk, olive, white, olive, blk};
+  c.fill(x + 1, y, w - 2, h, blk);   // rounded outer corners
+  c.fill(x, y + 1, w, h - 2, blk);
+  for (int k = 1, i = r[0]; k < 5; i += r[k], k++) c.fill(x + i, y + i, w - 2 * i, h - 2 * i, col[k]);
+}
+
+// The lavender checker inside the game's HP/PP box.
+static void checker(Canvas& c, int x, int y, int w, int h) {
+  c.fill(x, y, w, h, 0x9494ef);
+  for (int yy = 0; yy < h; yy += 6)
+    for (int xx = ((yy / 6) & 1) * 6; xx < w; xx += 12)
+      c.fill(x + xx, y + yy, std::min(6, w - xx), std::min(6, h - yy), 0x9484ad);
+}
+
+// Text with a dark outline, as the game writes on the checker.
+static void outlined(Canvas& c, int x, int y, const std::string& s, uint32_t col, int scale = 1) {
+  for (int d = 0; d < 4; d++) c.text(x + (d == 0) - (d == 1), y + (d == 2) - (d == 3), s, 0x101010, scale);
+  c.text(x, y, s, col, scale);
+}
+
+// Rolling-number cells like the game's HP/PP meter: three white cells, blank before the
+// first digit. Returns the width; draw = false only measures.
+static int roller(Canvas& c, int x, int y, int v, uint32_t col, bool draw) {
+  const int cw = 17, ch = 24, n = 3, wTot = n * cw + 2;
+  if (!draw) return wTot;
+  v = std::max(0, std::min(999, v));
+  c.fill(x, y, wTot, ch + 2, 0x101010);
+  for (int i = 0; i < n; i++) {
+    int cx = x + 1 + i * cw;
+    c.fill(cx, y + 1, cw - 1, ch, 0xf7f7f7);
+    c.fill(cx, y + ch - 3, cw - 1, 3, 0x9ca584);
+    int p = n - 1 - i, d = v; for (int k = 0; k < p; k++) d /= 10;
+    bool show = d > 0 || p == 0;
+    if (show) { std::string s(1, (char)('0' + d % 10)); c.text(cx + (cw - 1 - c.textWidth(s, 2)) / 2, y + 2, s, col, 2); }
+  }
+  return wTot;
+}
+// The swirl into battle, in the spirit of the game's own: covers the screen, and opens out
+// from the centre as reveal goes from 0 to 1.
+void BottomUI::drawSwirl(Canvas& c, double reveal) {
+  double cx = c.w() / 2.0, cy = c.h() / 2.0, maxR = std::hypot(cx, cy);
+  static const uint32_t pal[3] = {0x1c1040, 0x6a2c9a, 0xe0a0f0};
+  double t = swirlT_ * 0.09;
+  for (int y = 0; y < c.h(); y += 6)
+    for (int x = 0; x < c.w(); x += 6) {
+      double dx = x + 3 - cx, dy = y + 3 - cy, r = std::hypot(dx, dy);
+      if (r < (reveal * 1.6 - 0.25) * maxR) continue;   // the battle screen shows through
+      double a = std::atan2(dy, dx) / (2 * 3.14159265);
+      double band = a * 4 + r / 46.0 - t;
+      band -= std::floor(band);
+      c.fill(x, y, 6, 6, pal[(int)(band * 3) % 3]);
+    }
+  swirlT_++;
+}
+
 void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   const BattleView& b = battle_;
-  if (b.started) swirl_ = 48;
+  if (preBattle_) { drawSwirl(c, 0); swirl_ = 30; return; }   // the battle is on its way
+  if (b.started && swirl_ == 0) { swirl_ = 30; }
   c.clear(0x0e0b1c);
   for (int y = 0; y < c.h(); y += 12)
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
@@ -310,104 +371,96 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     if (id >= 1 && id <= 4) members[m++] = id;
   }
   int active = b.active ? b.active : (m ? members[0] : 1);
+  int n = (int)b.foes.size();
 
-  // Active member, big, facing the enemies
-  const int topH = 168;
-  c.panel(4, 4, 168, topH, kWin, b.menu ? kCursor : kWinBorder);
+  // Two equal panels in the style of the game's HP/PP box (which the top screen no longer
+  // shows): the active member against the enemies, with the VS badge between them. Their
+  // height fits the enemies (one: a large name; several: a row each).
+  const int gap = 30, pw = (c.w() - 8 - gap) / 2, lx = 4, rx = c.w() - 4 - pw;
+  int rowH = n <= 4 ? 26 : 20;
+  int need = n <= 1 ? 100 : 20 + n * rowH;
+  const int H = std::min(184, std::max(118, need));
+  gameFrame(c, lx, 4, pw, H, false);
+  checker(c, lx + 8, 12, pw - 16, H - 16);
+  if (b.menu) c.frame(lx + 7, 11, pw - 14, H - 14, kCursor);
   {
     CharInfo ci = g_.character(active);
     bool down = ci.status[0] == 1;
     bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
-    const Image& sp = g_.sprite(heroSprite(active), 3, down ? 0 : (int)((frame / 12) & 1));   // facing right
-    c.blit(sp, 14, 34, 3, down);
-    c.text(12, 10, ci.name, kCursor, 2);
-    int tx = 74;
-    c.text(tx, 44, "HP", col::dim);
-    std::string hp = fmt("%d", ci.hp);
-    c.text(164 - c.textWidth(hp, 2), 38, hp, low ? col::hpLow : kWinText, 2);
-    c.bar(tx, 66, 88, 5, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, col::barBg);
-    c.text(tx, 80, "PP", col::dim);
-    std::string pp = fmt("%d", ci.pp);
-    c.text(164 - c.textWidth(pp, 2), 74, pp, kWinText, 2);
-    c.bar(tx, 102, 88, 4, ci.pp, ci.maxPp, col::pp, col::barBg);
-    if (b.menu) {
-      std::string t = "Your move";
-      c.text(12 + (152 - c.textWidth(t)) / 2, topH - 18, t, kCursor);
-    }
+    outlined(c, lx + 14, 16, ci.name, 0xf7f7f7, 2);
+    const Image& sp = g_.sprite(heroSprite(active), 3, down ? 0 : (int)((frame / 12) & 1));
+    c.blit(sp, lx + 12, 4 + H - 9 - sp.h * 3, 3, down);
+    int dx = lx + pw - 12 - roller(c, 0, 0, 0, 0, false);
+    outlined(c, dx - 26, 46, "HP", 0xf7f7f7);
+    roller(c, dx, 40, ci.hp, low ? 0xd02828 : 0x101010, true);
+    outlined(c, dx - 26, 74, "PP", 0xf7f7f7);
+    roller(c, dx, 68, ci.pp, 0x101010, true);
   }
-  c.text(178, 70, "VS", 0xf06262, 2);
-  // Enemies: HP once you have defeated that kind before (it is then in the compendium)
-  int ex = 206, ew = c.w() - ex - 4;
-  c.panel(ex, 4, ew, topH, kWin, kWinBorder);
-  int n = (int)b.foes.size();
-  int rowH = n <= 4 ? 38 : n <= 6 ? 26 : 19;
-  for (int i = 0; i < n && 8 + i * rowH + rowH <= topH + 4; i++) {
-    const auto& f = b.foes[i];
-    int y = 10 + i * rowH;
-    c.setClip(ex + 4, y, ex + ew - 4, y + rowH);
-    c.text(ex + 8, y, f.name, kWinText);
-    c.resetClip();
-    if (rowH >= 26) {
-      if (f.known) {
-        c.bar(ex + 8, y + 15, ew - 70, 4, f.hp, f.maxHp, 0xf06262, col::barBg);
-        std::string t = fmt("%d/%d", f.hp, f.maxHp);
-        c.text(ex + ew - 8 - c.textWidth(t), y + 11, t, col::dim);
-      } else {
-        c.text(ex + 8, y + 13, "? ? ?", col::dim);
-      }
+  gameFrame(c, rx, 4, pw, H, false);
+  c.fill(rx + 8, 12, pw - 16, H - 16, 0x101010);
+  if (n == 1) {   // one enemy: its name large, HP underneath once known
+    const auto& f = b.foes[0];
+    int sc = c.textWidth(f.name, 2) <= pw - 24 ? 2 : 1;
+    c.text(rx + (pw - c.textWidth(f.name, sc)) / 2, 30, f.name, 0xf7f7f7, sc);
+    if (f.known) {
+      c.bar(rx + 16, 66, pw - 32, 6, f.hp, f.maxHp, 0xf06262, col::barBg);
+      std::string t = fmt("HP %d / %d", f.hp, f.maxHp);
+      c.text(rx + (pw - c.textWidth(t)) / 2, 78, t, col::dim);
+    } else {
+      std::string t = "HP  ? ? ?";
+      c.text(rx + (pw - c.textWidth(t)) / 2, 72, t, col::dim);
     }
+  } else {
+    for (int i = 0; i < n && 14 + (i + 1) * rowH <= H; i++) {
+      const auto& f = b.foes[i];
+      int y = 14 + i * rowH;
+      c.setClip(rx + 10, y, rx + pw - 10, y + rowH);
+      c.text(rx + 14, y, f.name, 0xf7f7f7);
+      c.resetClip();
+      if (f.known) c.bar(rx + 14, y + 14, pw - 28, 4, f.hp, f.maxHp, 0xf06262, col::barBg);
+      else c.text(rx + pw - 14 - c.textWidth("? ? ?"), y, "? ? ?", col::dim);
+    }
+    if (!n) c.text(rx + 14, 16, "...", col::dim);
   }
-  if (!n) c.text(ex + 8, 12, "...", col::dim);
-
+  // VS badge in the gap between the panels
+  int bw = gap - 2, bx = lx + pw + 1, by = 4 + H / 2 - 10;
+  c.panel(bx, by, bw, 20, 0x2a1420, 0xf06262);
+  c.text(bx + (bw - c.textWidth("VS")) / 2, by + 3, "VS", 0xf06262);
   // The rest of the party
-  int py = topH + 10, ph = 0;
+  int py = 4 + H + 6, ph = 0;
   int others[3], o = 0;
   for (int i = 0; i < m; i++) if (members[i] != active && o < 3) others[o++] = members[i];
   if (o) {
     ph = 40;
-    int pw = (c.w() - 8 - (o - 1) * 4) / o;
+    int ow = (c.w() - 8 - (o - 1) * 4) / o;
     for (int i = 0; i < o; i++) {
-      int x = 4 + i * (pw + 4);
+      int x = 4 + i * (ow + 4);
       CharInfo ci = g_.character(others[i]);
       bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
-      c.panel(x, py, pw, ph, kWin, low ? col::hpLow : 0x5a547a);
+      gameFrame(c, x, py, ow, ph, true);
+      checker(c, x + 5, py + 5, ow - 10, ph - 10);
+      if (low) c.frame(x + 4, py + 4, ow - 8, ph - 8, col::hpLow);
       const Image& sp = g_.sprite(heroSprite(others[i]), 2, 0);
-      c.blit(sp, x + 4, py + ph - 4 - sp.h, 1, ci.status[0] == 1);
-      c.text(x + 24, py + 3, ci.name, kWinText);
+      c.blit(sp, x + 7, py + ph - 6 - sp.h, 1, ci.status[0] == 1);
+      outlined(c, x + 26, py + 6, ci.name, 0xf7f7f7);
       std::string hp = fmt("%d", ci.hp);
-      c.text(x + pw - 6 - c.textWidth(hp), py + 3, hp, low ? col::hpLow : kWinText);
-      c.bar(x + 24, py + 20, pw - 30, 4, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, col::barBg);
-      c.bar(x + 24, py + 29, pw - 30, 3, ci.pp, ci.maxPp, col::pp, col::barBg);
+      outlined(c, x + ow - 9 - c.textWidth(hp), py + 6, hp, low ? 0xff8080 : 0xf7f7f7);
+      c.bar(x + 26, py + 22, ow - 34, 4, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, 0x101010);
+      c.bar(x + 26, py + 29, ow - 34, 3, ci.pp, ci.maxPp, col::pp, 0x101010);
     }
   }
 
   // Commands, in the game's own layout; another open menu (Goods, PSI...) replaces them.
   int cy = py + ph + (ph ? 8 : 0);
-  int ch = c.h() - cy - 4;
-  if (!b.menu && b.list.active) drawMenuItems(c, b.list, 4, cy, c.w() - 8, ch, frame, true);
+  int ch = std::min(c.h() - cy - 4, 140);
+  if (!b.menu && b.list.active) drawMenuItems(c, b.list, 4, cy, c.w() - 8, c.h() - cy - 4, frame, true);
   else if (!b.cmd.items.empty()) drawMenuItems(c, b.cmd, 4, cy, c.w() - 8, ch, frame, b.menu);
   else {
     std::string t = "Waiting for the battle...";
-    c.text((c.w() - c.textWidth(t)) / 2, cy + ch / 2 - 7, t, col::dim);
+    c.text((c.w() - c.textWidth(t)) / 2, cy + 40, t, col::dim);
   }
 
-  // Battle swirl, opening out from the centre (in the spirit of the game's own)
-  if (swirl_ > 0) {
-    double p = 1.0 - swirl_ / 48.0;
-    double cx = c.w() / 2.0, cyy = c.h() / 2.0, maxR = std::hypot(cx, cyy);
-    static const uint32_t pal[3] = {0x1c1040, 0x6a2c9a, 0xe0a0f0};
-    double t = (48 - swirl_) * 0.09;
-    for (int y = 0; y < c.h(); y += 6)
-      for (int x = 0; x < c.w(); x += 6) {
-        double dx = x + 3 - cx, dy = y + 3 - cyy, r = std::hypot(dx, dy);
-        if (r < (p * 1.6 - 0.25) * maxR) continue;   // the battle screen shows through
-        double a = std::atan2(dy, dx) / (2 * 3.14159265);
-        double band = a * 4 + r / 46.0 - t;
-        band -= std::floor(band);
-        c.fill(x, y, 6, 6, pal[(int)(band * 3) % 3]);
-      }
-    swirl_--;
-  }
+  if (swirl_ > 0) { drawSwirl(c, 1.0 - swirl_ / 30.0); swirl_--; }
 }
 // Pad: the same buttons as the controller, for targets, lists and text.
 void BottomUI::drawPad(Canvas& c, int padY) {

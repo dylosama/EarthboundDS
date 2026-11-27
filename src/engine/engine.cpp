@@ -501,14 +501,23 @@ bool Engine::updateBattle() {
   }
   bool present = cmdRecorded_;
   for (int y = 2; y <= 5 && present; y++) present = tile(1, y) == cmdTiles_[y * 24 + 1];   // its left border
-  ppu->bg3CellMaskOn = present && ui_.settings().battleHideTop;
-  if (ppu->bg3CellMaskOn) {
+  // The bottom screen also shows the party's HP/PP and the battle Goods/PSI lists, so their
+  // windows go too: the HP/PP boxes fill BG3 rows 17-27, a list rows 0-16. The enemy target
+  // prompt is not a menu, so it stays.
+  bool hide = ui_.settings().battleHideTop;
+  bool list = !cmd && m.active;
+  ppu->bg3CellMaskOn = hide;
+  if (hide) {
     std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
+    for (int y = list ? 0 : 17; y < 28; y++)
+      for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = 1;
+  }
+  if (hide && present) {
     for (int y = 0; y < 8; y++)
       for (int x = 0; x < 24; x++) {
         int rec = cmdTiles_[y * 24 + x] & 0x3ff;   // the menu cursor's cell changes once the menu is left
         bool cursor = rec == 0x041 || rec == 0x051 || rec == 0x28d || rec == 0x29d;
-        ppu->bg3CellMask[y * 32 + x] = cursor || tile(x, y) == cmdTiles_[y * 24 + x];
+        if (cursor || tile(x, y) == cmdTiles_[y * 24 + x]) ppu->bg3CellMask[y * 32 + x] = 1;
       }
   }
   ui_.setBattle(v);
@@ -591,11 +600,22 @@ void Engine::chooseBottomScreen() {
     ppu->bg3MaskX0 = 0; ppu->bg3MaskX1 = 256; ppu->bg3MaskY0 = 0; ppu->bg3MaskY1 = 224;
   }
   if (powerOff_) { ui_.setScreen(Screen::PowerOff); return; }
+  // The game's swirl into a battle: start ours with it (the battle screen follows ~1.5 s later).
+  if (patches_.swirling() && !battleMenu_ && battleGone_ > 0) preBattle_ = 120;
   if (ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
+    preBattle_ = 0;
+    ui_.setPreBattle(false);
     ui_.setScreen(Screen::Battle);
     return;
   }
   battleMenu_ = false;
+  if (preBattle_ > 0 && ui_.settings().battleUi && patches_.inGame()) {   // swirl until the battle shows
+    preBattle_--;
+    ui_.setPreBattle(true);
+    ui_.setScreen(Screen::Battle);
+    return;
+  }
+  ui_.setPreBattle(false);
   // "Yep" on the summary fades the screen out into the opening cutscene (the party is
   // only filled in a few seconds later): end the naming screens the moment it fades.
   if (namingSeq_ && (ppu->forcedBlank || ppu->brightness < 15)) namingSeq_ = false;

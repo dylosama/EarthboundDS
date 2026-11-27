@@ -25,6 +25,8 @@ class Patches {
   bool menuActive() const;
   // The game is spinning in its wait-forever loop (it wants the power switched off).
   bool halted() const;
+  // The game's battle swirl is playing on the field (a battle is about to start).
+  bool swirling() const;
   uint16_t menuDp() const { return menuDp_; }
   uint16_t keyboardDp() const { return kbDp_; }
   // Game text codes printed since the last call (every character the game draws in a window).
@@ -39,7 +41,7 @@ class Patches {
   int fileSelects_ = 0;
   uint16_t kbDp_ = 0;
   uint16_t menuDp_ = 0;
-  uint32_t haltFrame_ = 0;
+  uint32_t haltFrame_ = 0, swirlFrame_ = 0;
   uint32_t menuFrame_ = 0;
   bool menuSeen_ = false;
   uint32_t kbFrame_ = 0;

@@ -95,6 +95,7 @@ class Engine {
   int lastActive_ = 0;          // whose turn it was then
   int prevId_[32] = {}, prevHp_[32] = {};   // enemy slots last frame (defeats)
   int battleFrames_ = 0;
+  int preBattle_ = 0;           // frames left of the pre-battle swirl (no battle yet)
   uint16_t cmdTiles_[8 * 24] = {};
   bool cmdRecorded_ = false;
   bool battleMenu_ = false;

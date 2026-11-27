@@ -99,6 +99,7 @@ class BottomUI {
   void setNameEntry(const NameEntryView& v) { entry_ = v; }
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
   void setBattle(const BattleView& v) { battle_ = v; }
+  void setPreBattle(bool v) { preBattle_ = v; }
   void setMenu(const MenuView& v) { if (v.items.size() != menu_.items.size() || (!v.items.empty() && v.items[0].slot != menu_.items[0].slot)) menuSel_ = -1; menu_ = v; }
   // Menu item the player tapped (its pool slot), -1 = none.
   int takeMenuChoice() { int r = menuChoice_; menuChoice_ = -1; return r; }
@@ -157,6 +158,9 @@ class BottomUI {
   void drawBattle(Canvas& c, uint64_t frame);
   BattleView battle_;
   int swirl_ = 0;               // battle transition frames left
+  int swirlT_ = 0;              // swirl animation clock
+  bool preBattle_ = false;      // the game's swirl is on: cover the screen until the battle shows
+  void drawSwirl(Canvas& c, double reveal);
   MenuView menu_;
   int menuChoice_ = -1, menuSel_ = -1;
   int goodsView_ = 0, equipSlotSel_ = -1;
