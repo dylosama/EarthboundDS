@@ -76,6 +76,7 @@ struct BattleView {
   uint32_t tint = 0x6a8a5a;       // main colour of the battle background: the enemy box's checker
   bool won = false;               // every enemy is gone and the party stands: the victory screen
   std::map<int, CharInfo> start;  // each member as the battle began (to show what it brought)
+  Image msg;                      // the game's message window, hidden up top (empty: none open)
 };
 
 // Live state of the game's naming keyboard, read from RAM by the engine.
@@ -113,6 +114,7 @@ class BottomUI {
   void setNameEntry(const NameEntryView& v) { entry_ = v; }
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
   void setBattle(const BattleView& v) { battle_ = v; }
+  const BattleView& battleView() const { return battle_; }
   void setPreBattle(bool v) { preBattle_ = v; }
   // Battle effects shown over whoever they happened to: target > 0 is an enemy's battler slot,
   // < 0 a party member (-character id), 0 the middle of the screen.
@@ -170,6 +172,7 @@ class BottomUI {
   std::map<std::string, std::vector<std::vector<std::pair<int, int>>>> destCache_;   // routes per mission
   struct Toast { std::string head, body; uint32_t colour; int timer; bool mission = true; int enemy = 0; int item = 0; };
   std::vector<Toast> toasts_;
+  int toastHold_ = 0;                  // frames before the next pop-up, after one was tapped
   std::set<std::string> visitFresh_;   // NEW tags kept while the player stays on Adventure
   void drawToast(Canvas& c, uint64_t frame);
   bool anyUnseen() const;

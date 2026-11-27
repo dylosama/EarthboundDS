@@ -621,6 +621,9 @@ bool Engine::updateBattle() {
         banner = run == 5;
       }
     if (banner && !bannerPrev_ && !v.foes.empty()) smashWait_ = 90;
+    // A banner that comes up once every enemy is gone is the game's YOU WON!: the victory
+    // screen shows with it (experience fills in as the game hands it out).
+    if (banner && !bannerPrev_ && v.foes.empty() && battleCounted_ && standing) battleWon_ = true;
     bannerPrev_ = banner;
     if (smashWait_ > 0) smashWait_--;
     if (mortalWait_ > 0) mortalWait_--;
@@ -646,6 +649,27 @@ bool Engine::updateBattle() {
       }
     }
   }
+  // The message window, as the last picture drew it (hidden up top): cropped to what is there.
+  if (bg3Battle_) {
+    const uint8_t* tp = ppu->textPix;
+    int x0 = 256, y0 = 112, x1 = -1, y1 = -1;
+    for (int y = 0; y < 112; y++)
+      for (int x = 0; x < 256; x++)
+        if (tp[y * 256 + x]) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+    if (x1 >= x0 && x1 - x0 >= 15 && y1 - y0 >= 7) {   // a window, not a stray tile
+      Image& im = v.msg;
+      im.w = x1 - x0 + 1; im.h = y1 - y0 + 1;
+      im.px.assign(im.w * im.h, 0);
+      for (int y = 0; y < im.h; y++)
+        for (int x = 0; x < im.w; x++) {
+          uint8_t i = tp[(y0 + y) * 256 + x0 + x];
+          if (!i) continue;
+          uint16_t c = ppu->cgram[i];
+          auto ch = [](int v5) { return (uint32_t)((v5 << 3) | (v5 >> 2)); };
+          im.px[y * im.w + x] = 0x01000000 | ch(c & 31) << 16 | ch(c >> 5 & 31) << 8 | ch(c >> 10 & 31);
+        }
+    }
+  }
   v.won = battleWon_;
   v.start = battleStart_;
   ui_.setBattle(v);
@@ -664,10 +688,15 @@ void Engine::applyBg3Mask() {
   if (!bg3Battle_) return;
   uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
   auto tile = [&](int i) { return ppu->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff]; };
+  // Rows 14 and down: the HP/PP boxes (the active one rises a little), hidden. Above them,
+  // the message window: hidden too, but kept (2) for the bottom screen to show. While the
+  // command menu or a Goods/PSI list is open (both offered on the bottom screen) nothing up
+  // there is kept.
   std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
-  for (int y = bg3List_ ? 0 : 14; y < 28; y++)   // the HP/PP boxes (the active one rises a little)
-    for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = 1;
-  if (!cmdRecorded_) return;
+  bool keepText = !bg3List_ && !battleMenu_;
+  for (int y = 0; y < 28; y++)
+    for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = y >= 14 ? 1 : keepText ? 2 : 1;
+  if (!cmdRecorded_ || !keepText) return;
   // The command window (or part of it, as the game puts it back when the target prompt
   // closes): its left border, or at least two of its own label tiles, still in place.
   bool present = true;
@@ -685,10 +714,10 @@ void Engine::applyBg3Mask() {
     bool cursor = rec == 0x041 || rec == 0x051 || rec == 0x28d || rec == 0x29d;
     match[i] = cursor || tile(i) == cmdTiles_[i];
   }
+  // (Only cells joined to its own labels: the message window shares its border and blank
+  // tiles at the same spots, and going by those alone blanked it out.)
   std::vector<int> q;
   for (int l : cmdLabels_) if (tile(l) == cmdTiles_[l] && !keep[l]) { keep[l] = 1; q.push_back(l); }
-  if (q.empty() && present)   // drawn again but its text not yet: the whole matching window
-    for (int i = 0; i < 8 * 24; i++) keep[i] = match[i];
   for (size_t k = 0; k < q.size(); k++) {
     int i = q[k], x = i % 24, y = i / 24;
     const int nb[4] = {x > 0 ? i - 1 : -1, x < 23 ? i + 1 : -1, y > 0 ? i - 24 : -1, y < 7 ? i + 24 : -1};

@@ -75,6 +75,7 @@ int main(int argc, char** argv) {
     }
     else if (cmd == "bshot") { std::string n; is >> n; writePng(n, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 2); }
     else if (cmd == "wide") { int e; is >> e; eng.setWidescreen(e); }
+    else if (cmd == "bstate") { const auto& bv = eng.ui().battleView(); printf("bstate f%u screen %d won %d foes %zu msg %dx%d\n", (unsigned)snes->frames, (int)eng.ui().screen(), bv.won, bv.foes.size(), bv.msg.w, bv.msg.h); }
     else if (cmd == "ppu") { Ppu* p = snes->ppu; printf("mode %d", p->mode); for (int i = 0; i < 4; i++) printf(" | bg%d h%d v%d map%04x %c%c tiles%04x main%d", i + 1, p->bgLayer[i].hScroll, p->bgLayer[i].vScroll, p->bgLayer[i].tilemapAdr, p->bgLayer[i].tilemapWider ? 'W' : '-', p->bgLayer[i].tilemapHigher ? 'H' : '-', p->bgLayer[i].tileAdr, p->layer[i].mainScreenEnabled);
       printf(" | sub %d%d%d%d%d math %d%d%d%d%d%d add%d subtr%d half%d fixed %d,%d,%d | battle %d text %d\n", p->layer[0].subScreenEnabled, p->layer[1].subScreenEnabled, p->layer[2].subScreenEnabled, p->layer[3].subScreenEnabled, p->layer[4].subScreenEnabled,
              p->mathEnabled[0], p->mathEnabled[1], p->mathEnabled[2], p->mathEnabled[3], p->mathEnabled[4], p->mathEnabled[5], p->addSubscreen, p->subtractColor, p->halfColor, p->fixedColorR, p->fixedColorG, p->fixedColorB,

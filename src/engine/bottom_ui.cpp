@@ -282,9 +282,13 @@ void BottomUI::notify(const std::vector<GuideEvent>& ev) {
 }
 void BottomUI::drawToast(Canvas& c, uint64_t frame) {
   (void)frame;
-  if (toasts_.empty()) return;
-  // On the Adventure tab the list itself shows what changed (NEW tags), so no pop-up there.
-  if (tab_ == TabAdventure) { toasts_.clear(); return; }
+  // On the Adventure tab the list itself shows what changed (NEW tags): no mission pop-ups
+  // there (enemy and item ones still come).
+  if (tab_ == TabAdventure)
+    toasts_.erase(std::remove_if(toasts_.begin(), toasts_.end(), [](const Toast& t) { return !t.enemy && !t.item; }), toasts_.end());
+  if (toasts_.empty()) { toastHold_ = 0; return; }
+  // Just after a tap: the player is looking at what they opened, so the next one waits.
+  if (toastHold_ > 0) { toastHold_--; return; }
   Toast& t = toasts_.front();
   int shown = std::min(14, toasts_.front().timer);   // slide out over the last frames
   int y = 30 - (14 - shown) * 5;
@@ -480,7 +484,9 @@ void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
     // experience
     int tx = x + 14 + sp.w * sps + 12, ty = sy;
     long gained = (long)now.exp - (long)was.exp;
-    outlined(c, tx, ty, fmt("+%ld exp", std::max(0L, gained)), 0x8ec8ff, s);
+    // (the victory screen comes up with the game's YOU WON!, a moment before it hands out exp)
+    if (gained > 0) outlined(c, tx, ty, fmt("+%ld exp", gained), 0x8ec8ff, s);
+    else outlined(c, tx, ty, "Counting exp...", 0xa0a0b8, s);
     int nx = g_.expToNext(now);
     outlined(c, tx, ty + 14 * s + 2, nx < 0 ? std::string("Top level") : fmt("%d to next level", nx), 0xd8d8d8);
     if (up && (frame / 20) % 3) outlined(c, tx, ty + 14 * s + 18, "Level up!", kCursor, s);
@@ -706,6 +712,14 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       roller(c, mx, py + 37, rolled(others[i] * 2 + 1, ci.ppRoll), 0x101010, true, 3, true);
       outlined(c, mx + rw + 3, py + 41, fmt("/%d", ci.maxPp), 0xf7f7f7);
     }
+  }
+
+  // The game's message window ("Ness attacks!"), hidden on the top screen, in the room
+  // between the panels and the party row, as large as fits.
+  if (!b.msg.px.empty() && !(!b.menu && b.list.active)) {
+    int top = 4 + H + 6, bot = py - 6, sc = 4;
+    while (sc > 1 && (b.msg.w * sc > c.w() - 8 || b.msg.h * sc > bot - top)) sc--;
+    c.blit(b.msg, (c.w() - b.msg.w * sc) / 2, top + (bot - top - b.msg.h * sc) / 2, sc);
   }
 
   // Commands, in the game's own layout. Another open menu (Goods, PSI...) takes all the
@@ -1937,7 +1951,7 @@ void BottomUI::drawSettings(Canvas& c) {
       {&settings_.smooth, "Smooth scrolling", "Glides the camera between pixels as you walk."},
       {&settings_.wide, "Widescreen", "More world on the top screen (from next start)."},
       {&settings_.battleUi, "Touch battles", "Commands, enemies and HP on this screen."},
-      {&settings_.battleHideTop, "Clean battle view", "Hide the top command window in battles."},
+      {&settings_.battleHideTop, "Clean battle view", "Battle menus and messages on this screen only."},
       {&settings_.popups, "Mission pop-ups", "Announce new and finished missions."},
       {&settings_.modernControls, "Modern controls", "Start menu, A talk, B run, Y bike (see Controls)."},
       {&settings_.menus, "Touch menus", "Game menus as buttons on this screen."},
@@ -2052,11 +2066,16 @@ void BottomUI::tap(int x, int y) {
       }
       case HMenuItem: menuChoice_ = h.arg; menuSel_ = h.arg; pressedKey_ = 4000 + h.arg; pressedTimer_ = 8; break;
       case HPad: keyReq_.push_back({-1, h.arg}); pressedKey_ = 3000 + h.arg; pressedTimer_ = 8; break;
-      case HToast: if (!toasts_.empty() && toasts_.front().item) {   // that item in Stats > Items
-          tab_ = TabStats; statsPage_ = 1; itemSel_ = toasts_.front().item; showSel_ = true; toasts_.clear(); break;
-        }
-        if (!toasts_.empty() && toasts_.front().enemy) { tab_ = TabStats; statsPage_ = 2; enemySel_ = toasts_.front().enemy; showSel_ = true; toasts_.clear(); break; }
-        tab_ = TabAdventure; advChapter_ = -1; advScroll_ = 0; toasts_.clear(); break;
+      case HToast: {   // open what it is about; the rest of the queue follows 3 s later, one by one
+        if (toasts_.empty()) break;
+        Toast t = toasts_.front();
+        toasts_.erase(toasts_.begin());
+        toastHold_ = 180;
+        if (t.item) { tab_ = TabStats; statsPage_ = 1; itemSel_ = t.item; showSel_ = true; }   // Stats > Items
+        else if (t.enemy) { tab_ = TabStats; statsPage_ = 2; enemySel_ = t.enemy; showSel_ = true; }
+        else { tab_ = TabAdventure; advChapter_ = -1; advScroll_ = 0; }
+        break;
+      }
     }
     return;
   }

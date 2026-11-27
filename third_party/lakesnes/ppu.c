@@ -314,6 +314,7 @@ void ppu_runLine(Ppu* ppu, int line) {
       if(dx >= -4 && dx <= 4) ppu->scrollFixX = dx;
       if(dy >= -4 && dy <= 4) ppu->scrollFixY = dy;
     }
+    if(ppu->bg3CellMaskOn) memset(ppu->textPix, 0, sizeof(ppu->textPix));
     ppu->snapH = ppu->bgLayer[0].hScroll;
     ppu->snapV = ppu->bgLayer[0].vScroll;
     if(ppu->frameStartHook) ppu->frameStartHook(ppu->frameStartUser);
@@ -679,8 +680,14 @@ static void ppu_prepareLine(Ppu* ppu, int y) {
       if(l == ppu->textLayer && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
          y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) { out[x] = 0; continue; }
       // cells of the tilemap itself (scroll included), so a hidden window's cells line up exactly
-      if(l == ppu->textLayer && ppu->bg3CellMaskOn && x >= 0 && x < 256 &&
-         ppu->bg3CellMask[((ly >> 3) & 31) * 32 + (((x + hs) >> 3) & 31)]) { out[x] = 0; continue; }
+      if(l == ppu->textLayer && ppu->bg3CellMaskOn && x >= 0 && x < 256) {
+        uint8_t mk = ppu->bg3CellMask[((ly >> 3) & 31) * 32 + (((x + hs) >> 3) & 31)];
+        if(mk) {
+          if(mk == 2 && y >= 1 && y <= 224) ppu->textPix[(y - 1) * 256 + x] = (uint8_t)ppu_bgFetch(ppu, (x + hs) & 0x3ff, ly, l);
+          out[x] = 0;
+          continue;
+        }
+      }
       out[x] = (uint16_t)ppu_bgFetch(ppu, (x + hs) & 0x3ff, ly, l);
     }
   }

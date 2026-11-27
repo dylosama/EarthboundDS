@@ -140,8 +140,11 @@ struct Ppu {
   bool bg3Mask;
   int bg3MaskX0, bg3MaskX1, bg3MaskY0, bg3MaskY1;
   // Per-8x8-cell hide mask for BG3, in tilemap cells (32 x 32, scroll applied), when bg3CellMaskOn.
+  // 1 = hidden; 2 = hidden and kept in textPix (CGRAM index per screen pixel, 0 = clear),
+  // so the frontend can show that window somewhere else.
   bool bg3CellMaskOn;
   uint8_t bg3CellMask[32 * 32];
+  uint8_t textPix[256 * 224];
   uint8_t wideObjPixel[PPU_WIDE_W];
   uint8_t wideObjPriority[PPU_WIDE_W];
   uint32_t widePixels[PPU_WIDE_W * 239];
