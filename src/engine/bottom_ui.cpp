@@ -1340,6 +1340,7 @@ static std::string buildingName(int kx, int ky) {
   return "Indoors";
 }
 
+static const int kWorldW = 8192, kWorldH = 10240;   // the game's whole map, in world pixels
 static const double kZoom[4] = {0.5, 1, 2, 3};   // canvas pixels per map pixel (1 map px = 4 world px)
 
 void BottomUI::drawMap(Canvas& c, uint64_t frame) {
@@ -1383,8 +1384,22 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     for (int x = 0; x < w; x++) {
       int mx = (int)std::floor(cmx + (x - midX) / z);
       int32_t v = inside ? indoor_.at(mx, my) : wmap_->at(mx, my);
-      c.fill(x, y, 1, 1, v >= 0 ? (uint32_t)v : (((x >> 4) + (y >> 4)) & 1) ? col::bg2 : col::bg);
+      bool beyond = !inside && (mx < 0 || my < 0 || mx >= kWorldW / S || my >= kWorldH / S);
+      bool chk = ((x >> 4) + (y >> 4)) & 1;
+      c.fill(x, y, 1, 1, v >= 0 ? (uint32_t)v : beyond ? (chk ? 0x2c1424 : 0x24101c) : chk ? col::bg2 : col::bg);
     }
+  }
+  // The end of the world: a red line where the map stops, so you can tell you can go no further.
+  if (!inside) {
+    int x0 = midX + (int)std::lround((0 - cmx) * z), x1 = midX + (int)std::lround((kWorldW / S - cmx) * z);
+    int y0 = midY + (int)std::lround((0 - cmy) * z), y1 = midY + (int)std::lround((kWorldH / S - cmy) * z);
+    const uint32_t red = 0xe04848;
+    int ya = std::max(top, y0 - 2), yb = std::min(bottom, y1 + 2);
+    int xa = std::max(0, x0 - 2), xb = std::min(w, x1 + 2);
+    if (x0 - 2 >= 0 && x0 < w && yb > ya) c.fill(x0 - 2, ya, 2, yb - ya, red);
+    if (x1 >= 0 && x1 + 2 <= w && yb > ya) c.fill(x1, ya, 2, yb - ya, red);
+    if (y0 - 2 >= top && y0 < bottom && xb > xa) c.fill(xa, y0 - 2, xb - xa, 2, red);
+    if (y1 >= top && y1 + 2 <= bottom && xb > xa) c.fill(xa, y1, xb - xa, 2, red);
   }
   auto toCanvas = [&](int wx, int wy, int& x, int& y) {
     x = midX + (int)std::lround((wx / (double)WorldMap::kScale - cmx) * z);
