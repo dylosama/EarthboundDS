@@ -1491,7 +1491,7 @@ void BottomUI::drawAdventure(Canvas& c) {
   c.text(34, y + 16, ch.title, col::accent);
   int md = 0, mt = 0, sd = 0, st = 0;   // only what has been revealed
   for (auto& o : ch.objs) {
-    if (!t_.unlocked.count(o.id)) continue;
+    if (o.step() || !t_.unlocked.count(o.id)) continue;   // steps count towards their mission
     bool d = t_.done.count(o.id);
     if (o.side) { st++; sd += d; } else { mt++; md += d; }
   }
