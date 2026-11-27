@@ -99,6 +99,7 @@ class Engine {
   int prevId_[32] = {}, prevHp_[32] = {};   // enemy slots last frame (defeats)
   int stable_[32] = {};                      // frames each enemy slot has held the same living enemy
   std::set<int> battleKinds_;                // kinds counted as fought in this battle
+  uint8_t battleBg_ = 0x03;                   // the battle background's layers (bit per BG)
   int battleFrames_ = 0;
   int preBattle_ = 0;           // frames left of the pre-battle swirl (no battle yet)
   uint16_t cmdTiles_[8 * 24] = {};

@@ -431,11 +431,19 @@ const uint32_t kBattlers = 0x9FAC, kBattlerSize = 0x4E;
 bool Engine::updateBattle() {
   Ppu* ppu = snes_->ppu;
   // Battle screen layout: field tilemaps gone, battle background maps in place.
-  bool battle = !ppu->forcedBlank && ppu->mode == 1 && !ppu->bgLayer[0].tilemapWider &&
-                ppu->bgLayer[0].tilemapAdr == 0x5800 && ppu->bgLayer[1].tilemapAdr == 0x5c00;
+  // Most battles: mode 1, the background on BG1/BG2 and text on BG3. Some backgrounds (two
+  // four-colour layers) use mode 0 instead: the background on BG2/BG3 and text on BG1.
+  bool modeOne = !ppu->forcedBlank && ppu->mode == 1 && !ppu->bgLayer[0].tilemapWider &&
+                 ppu->bgLayer[0].tilemapAdr == 0x5800 && ppu->bgLayer[1].tilemapAdr == 0x5c00;
+  bool modeZero = !ppu->forcedBlank && ppu->mode == 0 && !ppu->bgLayer[0].tilemapWider &&
+                  ppu->bgLayer[1].tilemapAdr == 0x5800 && ppu->bgLayer[2].tilemapAdr == 0x5c00;
+  bool battle = modeOne || modeZero;
+  ppu->textLayer = modeZero ? 0 : 2;
+  battleBg_ = modeZero ? 0x06 : 0x03;
   // Battle backgrounds repeat seamlessly side to side (the game scrolls them round), so let
-  // them fill the widescreen margins; text windows on BG3 stay out.
-  ppu->wideWrap = battle ? 0x03 : 0;
+  // them fill the widescreen margins; text windows stay out. Mode-0 backgrounds blend their
+  // two layers, which the margins (main screen only) cannot show: those keep plain sides.
+  ppu->wideWrap = modeOne ? 0x03 : 0;
   if (!battle) {
     battleMenu_ = false;
     bg3Battle_ = false;
@@ -543,7 +551,7 @@ bool Engine::updateBattle() {
   // Keep the command window off the top screen the whole battle: remember its tiles while
   // it is up, then hide the cells that still show exactly those tiles (a window opened over
   // it, like the target choice, changes its cells and so stays visible).
-  uint16_t map = ppu->bgLayer[2].tilemapAdr;
+  uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
   auto tile = [&](int x, int y) { return ppu->vram[(map + y * 32 + x) & 0x7fff]; };
   if (cmd) {
     for (int y = 0; y < 8; y++) for (int x = 0; x < 24; x++) cmdTiles_[y * 24 + x] = tile(x, y);
@@ -653,9 +661,9 @@ void Engine::applyBg3Mask() {
   // The battle letterbox: the game turns the background layer (BG2) off above and below a
   // band, leaving black where its text and HP windows sit. With those windows on the bottom
   // screen the bands are just empty, so the background fills the screen instead.
-  ppu->forceMain = bg3Battle_ ? 0x02 : 0;
+  ppu->forceMain = bg3Battle_ ? (battleBg_ & 0x06) : 0;   // mode 1: BG2; mode 0: BG2 and BG3
   if (!bg3Battle_) return;
-  uint16_t map = ppu->bgLayer[2].tilemapAdr;
+  uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
   auto tile = [&](int i) { return ppu->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff]; };
   std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
   for (int y = bg3List_ ? 0 : 14; y < 28; y++)   // the HP/PP boxes (the active one rises a little)

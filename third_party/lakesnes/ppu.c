@@ -80,6 +80,7 @@ Ppu* ppu_init(Snes* snes) {
   ppu->wideWrap = 0;
   ppu->wideBackdrop = false;
   ppu->forceMain = 0;
+  ppu->textLayer = 2;
   ppu->frameStartHook = NULL;
   ppu->frameStartUser = NULL;
   ppu->snapSrc = NULL;
@@ -483,10 +484,10 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
     // A 32-tile-wide layer (title, text windows, fixed screens) would just wrap into the
     // margins and show a duplicate, so leave it out there and let the backdrop show.
     if(layerActive && curLayer < 4 && (x < 0 || x > 255) && !ppu->bgLayer[curLayer].tilemapWider && !(ppu->wideWrap & (1 << curLayer)) && ppu->mode != 7) layerActive = false;
-    if(layerActive && curLayer == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
+    if(layerActive && curLayer == ppu->textLayer && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
        y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) layerActive = false;
-    if(layerActive && curLayer == 2 && ppu->bg3CellMaskOn && x >= 0 && x < 256 &&
-       ppu->bg3CellMask[(((y + ppu->bgLayer[2].vScroll) >> 3) & 31) * 32 + (((x + ppu->bgLayer[2].hScroll) >> 3) & 31)]) layerActive = false;
+    if(layerActive && curLayer == ppu->textLayer && ppu->bg3CellMaskOn && x >= 0 && x < 256 &&
+       ppu->bg3CellMask[(((y + ppu->bgLayer[ppu->textLayer].vScroll) >> 3) & 31) * 32 + (((x + ppu->bgLayer[ppu->textLayer].hScroll) >> 3) & 31)]) layerActive = false;
     if(layerActive && curLayer < 4 && ppu->bgLineOk[curLayer]) {
       int v = ppu->bgLine[curLayer][x + PPU_WIDE_MAX];
       pixel = (v >> 15) == curPriority ? (v & 0x7fff) : 0;
@@ -675,10 +676,10 @@ static void ppu_prepareLine(Ppu* ppu, int y) {
     uint16_t* out = ppu->bgLine[l] + PPU_WIDE_MAX;
     for(int x = -extra; x < 256 + extra; x++) {
       if((x < 0 || x > 255) && !bl->tilemapWider && !(ppu->wideWrap & (1 << l))) { out[x] = 0; continue; }
-      if(l == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
+      if(l == ppu->textLayer && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
          y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) { out[x] = 0; continue; }
       // cells of the tilemap itself (scroll included), so a hidden window's cells line up exactly
-      if(l == 2 && ppu->bg3CellMaskOn && x >= 0 && x < 256 &&
+      if(l == ppu->textLayer && ppu->bg3CellMaskOn && x >= 0 && x < 256 &&
          ppu->bg3CellMask[((ly >> 3) & 31) * 32 + (((x + hs) >> 3) & 31)]) { out[x] = 0; continue; }
       out[x] = (uint16_t)ppu_bgFetch(ppu, (x + hs) & 0x3ff, ly, l);
     }
