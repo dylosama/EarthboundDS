@@ -48,6 +48,20 @@ class Canvas {
   // word-wraps into maxW; returns number of lines drawn (draws nothing if !draw)
   int textWrap(int x, int y, int maxW, const std::string& s, uint32_t c, bool draw = true, int lineH = 13);
   void blit(const Image& im, int x, int y, int scale = 1, bool dim = false);
+  // Fit a sprite in a box (standing on its bottom edge, centred): doubled when it fits
+  // that way, shrunk by whole steps when too big.
+  void blitFit(const Image& im, int x, int y, int bw, int bh) {
+    if (!im.w || !im.h) return;
+    if (im.w * 2 <= bw && im.h * 2 <= bh) { blit(im, x + (bw - im.w * 2) / 2, y + bh - im.h * 2, 2); return; }
+    int f = 1;
+    while (im.w > bw * f || im.h > bh * f) f++;
+    int w = im.w / f, h = im.h / f, ox = x + (bw - w) / 2, oy = y + bh - h;
+    for (int j = 0; j < h; j++)
+      for (int i = 0; i < w; i++) {
+        uint32_t p = im.px[(size_t)(j * f) * im.w + i * f];
+        if (p) put(ox + i, oy + j, p & 0xffffff);
+      }
+  }
 
  private:
   void put(int x, int y, uint32_t c) {

@@ -1329,6 +1329,26 @@ void BottomUI::drawAdventure(Canvas& c) {
   c.resetClip();
 }
 
+// An enemy's look: its battle sprite, else its sprite on the field in its fullest frame (some, like the Antoids, are
+// nearly empty facing the camera: they pop out of the ground).
+const Image& BottomUI::enemyLook(int id) {
+  const Image& b = g_.battleSprite(id);   // as it looks in battle, when the ROM has one
+  if (b.w) return b;
+  int group = g_.enemyInfo(id).sprite;
+  auto it = enemyFrame_.find(group);
+  if (it == enemyFrame_.end()) {
+    int best = 4, most = -1;   // facing front first
+    for (int k : {4, 0, 2, 6, 1, 3, 5, 7}) {
+      const Image& im = g_.sprite(group, k / 2, k & 1);
+      int n = 0;
+      for (uint32_t p : im.px) n += p != 0;
+      if (n > most + 8) { most = n; best = k; }
+    }
+    it = enemyFrame_.emplace(group, best).first;
+  }
+  return g_.sprite(group, it->second / 2, it->second & 1);
+}
+
 void BottomUI::drawList(Canvas& c, bool items) {
   int idx = items ? 0 : 1;
   int top = kContentY + 24, bottom = c.h() - 2;
@@ -1345,34 +1365,48 @@ void BottomUI::drawList(Canvas& c, bool items) {
     c.text(c.w() - 12 - c.textWidth(tf), cy + 5, tf, col::dim);
     struct S { const char* k; long v; } st[] = {{"HP", e.hp}, {"PP", e.pp}, {"Offense", e.offense}, {"Defense", e.defense},
                                                 {"Speed", e.speed}, {"EXP", (long)e.exp}, {"Money", e.money}};
+    c.panel(8, cy + 22, 54, 64, 0x6a6490, 0x8a84b0);
+    c.blitFit(enemyLook(enemySel_), 9, cy + 22, 52, 62);   // as it looks on the field
     for (int i = 0; i < 7; i++) {
-      int x = 12 + (i % 4) * 98, y = cy + 24 + (i / 4) * 18;
+      int x = 68 + (i % 4) * 86, y = cy + 24 + (i / 4) * 18;
       c.text(x, y, st[i].k, col::dim);
       std::string v = i == 6 ? fmt("$%ld", st[i].v) : fmt("%ld", st[i].v);
-      c.text(x + 88 - c.textWidth(v), y, v, col::text);
+      c.text(x + 80 - c.textWidth(v), y, v, col::text);
     }
     std::string drop = g_.itemIsReal(e.drop) ? "May drop:  " + g_.itemName(e.drop) : std::string("Drops nothing");
-    c.text(12, cy + 66, drop, g_.itemIsReal(e.drop) ? col::text : col::dim);
+    c.text(68, cy + 66, drop, g_.itemIsReal(e.drop) ? col::text : col::dim);
   }
   c.panel(2, top, c.w() - 4, bottom - top, col::panel, col::border);
   c.setClip(4, top + 2, c.w() - 4, bottom - 2);
   int n = 0, total = items ? kNumItems : kNumEnemies;
   int& sc = listScroll_[idx];
+  const int rowH = items ? 18 : 26;   // room for an item's icon / an enemy's sprite
   for (int i = 1; i < total; i++) {
     bool real = items ? g_.itemIsReal(i) : g_.enemyIsReal(i);
     if (!real) continue;
     bool have = items ? t_.itemsHeld[i] : t_.enemiesSeen[i];
-    int x = 10 + (n & 1) * 200, y = top + 5 + (n >> 1) * 14 - sc;
-    if (y > top - 16 && y < bottom) {
-      c.text(x, y, fmt("%03d", n + 1), col::dim);
+    int x = 10 + (n & 1) * 200, y = top + 5 + (n >> 1) * rowH - sc;
+    if (y > top - rowH && y < bottom) {
+      int ty = y + (rowH - 14) / 2;   // text centred in the row
+      c.text(x, ty, fmt("%03d", n + 1), col::dim);
       bool sel = !items && i == enemySel_;
-      if (sel) c.fill(x + 22, y - 1, 170, 14, col::panelHi);
-      c.text(x + 26, y, have ? (items ? g_.itemName(i) : g_.enemyName(i)) : std::string("- - - - -"), have ? (sel ? col::accent : col::text) : 0x5a547a);
-      if (!items && have && y >= top && y < bottom - 12) hit(x - 4, y - 1, 196, 14, HEnemy, i);
+      if (sel) c.fill(x + 22, y - 1, 170, rowH, col::panelHi);
+      int nx = x + 26;
+      if (have && items) { c.blit(itemIcon(g_, i), x + 26, y); nx = x + 46; }
+      if (have && !items) {   // on a light tile, so dark ones (the Antoids) show
+        c.panel(x + 23, y, 26, rowH - 2, 0x6a6490, 0x8a84b0);
+        c.blitFit(enemyLook(i), x + 24, y - 1, 24, rowH - 2);
+        nx = x + 54;
+      }
+      if (!have) nx = items ? x + 46 : x + 54;
+      c.setClip(4, std::max(top + 2, y - 1), x + 194, std::min(bottom - 2, y + rowH));
+      c.text(nx, ty, have ? (items ? g_.itemName(i) : g_.enemyName(i)) : std::string("- - - - -"), have ? (sel ? col::accent : col::text) : 0x5a547a);
+      c.setClip(4, top + 2, c.w() - 4, bottom - 2);
+      if (!items && have && y >= top && y < bottom - 12) hit(x - 4, y - 1, 196, rowH, HEnemy, i);
     }
     n++;
   }
-  listMax_[idx] = std::max(0, ((n + 1) >> 1) * 14 + 10 - (bottom - top));
+  listMax_[idx] = std::max(0, ((n + 1) >> 1) * rowH + 10 - (bottom - top));
   sc = std::clamp(sc, 0, listMax_[idx]);
   c.resetClip();
 }

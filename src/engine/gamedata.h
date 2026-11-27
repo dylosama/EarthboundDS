@@ -3,6 +3,7 @@
 // from the ROM image supplied at runtime.
 #pragma once
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 #include "canvas.h"
@@ -36,6 +37,7 @@ struct ItemInfo {
 // An enemy's entry in the ROM's enemy table.
 struct EnemyInfo {
   int hp = 0, pp = 0, offense = 0, defense = 0, speed = 0, money = 0, drop = 0;
+  int sprite = 0;   // its overworld sprite group (as seen walking about before a fight)
   uint32_t exp = 0;
 };
 
@@ -68,6 +70,9 @@ class GameData {
   const Font& font() const { return font_; }
   // Overworld sprite frame: group id, direction 0=up 1=right 2=down 3=left, step 0/1
   const Image& sprite(int group, int dir, int step);
+  // An enemy as it looks in battle (from the ROM's compressed battle sprites); empty if
+  // it has none.
+  const Image& battleSprite(int enemyId);
 
   // Where a world point is reached from: the point itself, then the door that leads
   // into its room, then the door into that one, and so on (up to a few hops), so an
@@ -100,6 +105,7 @@ class GameData {
   std::vector<Door> doors_;
   std::vector<Image> spriteCache_;
   std::vector<int> spriteKey_;
+  std::map<int, Image> battleSprites_;
 };
 
 }  // namespace ebt

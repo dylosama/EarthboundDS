@@ -140,7 +140,23 @@ int main(int argc, char** argv) {
       }
       uint32_t money = 9999999;
       for (int k = 0; k < 4; k++) { r[0x9831 + k] = (money >> (8 * k)) & 0xff; r[0x9835 + k] = (money >> (8 * k)) & 0xff; }
-    }    else if (cmd == "doors") { int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1; for (auto& d : eng.game().doorLinks()) if (d.sx >= x0 && d.sx <= x1 && d.sy >= y0 && d.sy <= y1) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }
+    }    else if (cmd == "bsprites") {   // bsprites first last name: battle sprites, untrimmed size order
+      int a, b; std::string n; is >> a >> b >> n;
+      const int cols = 8, cw = 136, chh = 150;
+      int rows = (b - a) / cols + 1;
+      ebt::Canvas cv(cols * cw, rows * chh);
+      cv.clear(0x505070);
+      cv.setFont(&eng.game().font());
+      for (int id = a; id <= b; id++) {
+        int x = ((id - a) % cols) * cw, y = ((id - a) / cols) * chh;
+        const auto& im = eng.game().battleSprite(id);
+        cv.blit(im, x + 4, y + 2);
+        cv.text(x + 2, y + 134, std::to_string(id) + " " + eng.game().enemyName(id).substr(0, 14), 0xffffff);
+      }
+      writePng(n, cv.data(), cv.w(), cv.h(), 1);
+    }
+    else if (cmd == "seen") { int a, b; is >> a >> b; for (int i = a; i <= b && i < 256; i++) eng.tracker().enemiesSeen.set(i); }   // mark enemies met
+    else if (cmd == "doors") { int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1; for (auto& d : eng.game().doorLinks()) if (d.sx >= x0 && d.sx <= x1 && d.sy >= y0 && d.sy <= y1) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }
     else if (cmd == "indoor") { const auto& p = eng.ui().indoorPlan(); printf("indoor %d rooms %d unknown %zu key %d,%d pos %d,%d\n", p.indoor(), p.rooms(), p.unknown().size(), p.keyX(), p.keyY(), eng.game().posX(), eng.game().posY()); printf("  %s\n", p.describe().c_str()); }
     else if (cmd == "swirl") { const Ppu* p = snes->ppu; printf("swirl %d frame %u win", eng.patches().swirling() ? 1 : 0, (unsigned)snes->frames);
       for (int i = 0; i < 6; i++) printf(" %d%d%d%d", p->windowLayer[i].window1enabled, p->windowLayer[i].window2enabled, p->windowLayer[i].window1inversed, p->windowLayer[i].window2inversed);

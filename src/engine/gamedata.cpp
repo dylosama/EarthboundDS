@@ -179,6 +179,7 @@ EnemyInfo GameData::enemyInfo(int id) const {
   e.exp = p[37] | p[38] << 8 | (uint32_t)p[39] << 16 | (uint32_t)p[40] << 24;
   e.money = w(41); e.offense = w(56); e.defense = w(58); e.speed = p[60];
   e.drop = p[88];
+  e.sprite = w(30);
   return e;
 }
 
@@ -282,5 +283,108 @@ int GameData::expToNext(const CharInfo& ci) const {
   if (o + 4 > romSize_) return -1;
   uint32_t need = rom_[o] | rom_[o + 1] << 8 | rom_[o + 2] << 16 | (uint32_t)rom_[o + 3] << 24;
   return need > ci.exp ? (int)(need - ci.exp) : 0;
+}
+}  // namespace ebt
+namespace ebt {
+// The game's own compression (used for battle sprites, among others): commands until 0xFF.
+// Top 3 bits: 0 copy bytes, 1 fill a byte, 2 fill a word, 3 rising bytes, 4 copy earlier
+// output, 5 the same bit-reversed, 6 earlier output backwards; 7 = a longer form of the others.
+static bool ebDecompress(const uint8_t* rom, size_t romSize, size_t p, std::vector<uint8_t>& out, size_t maxLen) {
+  out.clear();
+  while (p < romSize && rom[p] != 0xFF) {
+    int type = rom[p] >> 5, len = (rom[p] & 0x1F) + 1;
+    if (type == 7) {
+      if (p + 1 >= romSize) return false;
+      type = (rom[p] & 0x1C) >> 2;
+      len = ((rom[p] & 3) << 8) + rom[p + 1] + 1;
+      p++;
+    }
+    p++;
+    size_t from = 0;
+    if (type >= 4) {
+      if (p + 1 >= romSize) return false;
+      from = (size_t)rom[p] << 8 | rom[p + 1];
+      p += 2;
+    }
+    if (out.size() + len > maxLen) return false;
+    switch (type) {
+      case 0: if (p + len > romSize) return false; out.insert(out.end(), rom + p, rom + p + len); p += len; break;
+      case 1: out.insert(out.end(), len, rom[p]); p++; break;
+      case 2: for (int i = 0; i < len; i++) { out.push_back(rom[p]); out.push_back(rom[p + 1]); } p += 2; break;
+      case 3: { uint8_t v = rom[p++]; for (int i = 0; i < len; i++) out.push_back(v++); break; }
+      case 4: for (int i = 0; i < len; i++) { if (from >= out.size()) return false; out.push_back(out[from++]); } break;
+      case 5:
+        for (int i = 0; i < len; i++) {
+          if (from >= out.size()) return false;
+          uint8_t v = out[from++], r = 0;
+          for (int b = 0; b < 8; b++) if (v & (1 << b)) r |= 0x80 >> b;
+          out.push_back(r);
+        }
+        break;
+      case 6: for (int i = 0; i < len; i++) { if (from >= out.size()) return false; out.push_back(out[from]); if (!from) break; from--; } break;
+      default: return false;
+    }
+  }
+  return true;
+}
+
+// Battle sprites: a table of (4-byte pointer, size code) at CE62EE, palettes of 16 colours
+// at CE6514; the enemy record holds the sprite number (+28, from 1) and palette (+53).
+// The picture is 32x32 blocks, row by row, each 4x4 tiles of 8x8 4bpp, row by row.
+const Image& GameData::battleSprite(int id) {
+  auto it = battleSprites_.find(id);
+  if (it != battleSprites_.end()) return it->second;
+  Image& im = battleSprites_[id];
+  static const size_t kPtrs = 0x0E62EE, kPals = 0x0E6514;
+  static const int kW[7] = {0, 32, 64, 32, 64, 128, 128}, kH[7] = {0, 32, 32, 64, 64, 64, 128};
+  if (!rom_ || id <= 0 || id >= kNumEnemies) return im;
+  const uint8_t* e = rom_ + kEnemyTable + 94 * id;
+  int num = e[28] | e[29] << 8, pal = e[53];
+  if (num <= 0 || num > 200) return im;
+  size_t t = kPtrs + (size_t)(num - 1) * 5;
+  if (t + 5 > romSize_) return im;
+  uint32_t ptr = rd32(rom_ + t);
+  int size = rom_[t + 4];
+  if (ptr < 0xC00000 || ptr - 0xC00000 >= romSize_ || size < 1 || size > 6) return im;
+  int w = kW[size], h = kH[size];
+  std::vector<uint8_t> gfx;
+  if (!ebDecompress(rom_, romSize_, ptr - 0xC00000, gfx, (size_t)w * h)) return im;
+  uint32_t colors[16];
+  for (int i = 0; i < 16; i++) {
+    size_t o = kPals + (size_t)pal * 32 + i * 2;
+    int v = o + 1 < romSize_ ? rom_[o] | rom_[o + 1] << 8 : 0;
+    int r = (v & 31) << 3, g = ((v >> 5) & 31) << 3, b = ((v >> 10) & 31) << 3;
+    colors[i] = 0x01000000u | (uint32_t)(r | r >> 5) << 16 | (uint32_t)(g | g >> 5) << 8 | (uint32_t)(b | b >> 5);
+  }
+  im.w = w; im.h = h;
+  im.px.assign((size_t)w * h, 0);
+  size_t off = 0;
+  for (int q = 0; q < h / 32; q++)
+    for (int r = 0; r < w / 32; r++)
+      for (int a = 0; a < 4; a++)
+        for (int j = 0; j < 4; j++, off += 32) {
+          if (off + 32 > gfx.size()) continue;
+          int tx = (j + r * 4) * 8, ty = (a + q * 4) * 8;
+          for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++) {
+              int bit = 7 - x;
+              int c = ((gfx[off + y * 2] >> bit) & 1) | (((gfx[off + y * 2 + 1] >> bit) & 1) << 1) |
+                      (((gfx[off + 16 + y * 2] >> bit) & 1) << 2) | (((gfx[off + 17 + y * 2] >> bit) & 1) << 3);
+              if (c) im.px[(size_t)(ty + y) * w + tx + x] = colors[c];
+            }
+        }
+  // trim the empty border, so the picture fills the space it is drawn in
+  int x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      if (im.px[(size_t)y * w + x]) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+  if (x1 < 0) { im = Image(); return im; }
+  Image t2;
+  t2.w = x1 - x0 + 1; t2.h = y1 - y0 + 1;
+  t2.px.resize((size_t)t2.w * t2.h);
+  for (int y = 0; y < t2.h; y++)
+    for (int x = 0; x < t2.w; x++) t2.px[(size_t)y * t2.w + x] = im.px[(size_t)(y + y0) * w + x + x0];
+  im = std::move(t2);
+  return im;
 }
 }  // namespace ebt
