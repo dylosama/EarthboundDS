@@ -188,6 +188,7 @@ class BottomUI {
   int settingsPage_ = 0;
   int enemySel_ = 0;          // compendium entry shown in detail
   int itemSel_ = 0;           // Stats item shown in detail
+  bool showSel_ = false;      // scroll the selected entry into view (opened from a pop-up)
   std::map<int, int> enemyFrame_;   // sprite group -> its fullest frame (dir * 2 + step)
   const Image& enemyLook(int id);
   void drawSettings(Canvas& c);

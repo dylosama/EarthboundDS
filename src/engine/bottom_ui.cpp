@@ -1405,11 +1405,12 @@ void BottomUI::drawList(Canvas& c, bool items) {
   c.setClip(4, top + 2, c.w() - 4, bottom - 2);
   const int cols = items ? 10 : 6, tw = (c.w() - 12) / cols, th = items ? tw : tw;
   int& sc = listScroll_[idx];
-  int n = 0, total = items ? kNumItems : kNumEnemies;
+  int n = 0, total = items ? kNumItems : kNumEnemies, selRow = -1;
   for (int i = 1; i < total; i++) {
     bool real = items ? g_.itemIsReal(i) : g_.enemyIsReal(i);
     if (!real) continue;
     int x = 6 + (n % cols) * tw, y = top + 4 + (n / cols) * th - sc;
+    if (i == sel) selRow = n / cols;
     n++;
     if (y + th <= top || y >= bottom) continue;
     bool have = items ? (bool)t_.itemsHeld[i] : (bool)t_.enemiesSeen[i];
@@ -1428,6 +1429,8 @@ void BottomUI::drawList(Canvas& c, bool items) {
     if ((have || shadow) && y >= top - th / 2 && y + th / 2 < bottom) hit(x, std::max(y, top), tw, th, items ? HItemCell : HEnemy, i);
   }
   listMax_[idx] = std::max(0, ((n + cols - 1) / cols) * th + 8 - (bottom - top));
+  // Opened from a pop-up: bring its entry into the middle of the view.
+  if (showSel_ && selRow >= 0) { sc = selRow * th + th / 2 - (bottom - top) / 2; showSel_ = false; }
   sc = std::clamp(sc, 0, listMax_[idx]);
   c.resetClip();
 }
@@ -1648,7 +1651,7 @@ void BottomUI::tap(int x, int y) {
       }
       case HMenuItem: menuChoice_ = h.arg; menuSel_ = h.arg; pressedKey_ = 4000 + h.arg; pressedTimer_ = 8; break;
       case HPad: keyReq_.push_back({-1, h.arg}); pressedKey_ = 3000 + h.arg; pressedTimer_ = 8; break;
-      case HToast: if (!toasts_.empty() && toasts_.front().enemy) { tab_ = TabStats; statsPage_ = 2; enemySel_ = toasts_.front().enemy; toasts_.clear(); break; }
+      case HToast: if (!toasts_.empty() && toasts_.front().enemy) { tab_ = TabStats; statsPage_ = 2; enemySel_ = toasts_.front().enemy; showSel_ = true; toasts_.clear(); break; }
         tab_ = TabAdventure; advChapter_ = -1; advScroll_ = 0; toasts_.clear(); break;
     }
     return;

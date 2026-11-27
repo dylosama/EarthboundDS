@@ -164,8 +164,9 @@ struct Ppu {
   int briLutFor;
   void (*frameStartHook)(void* user);   // called as each picture starts (line 1)
   void* frameStartUser;
-  uint8_t wideWrap;
-  bool wideBackdrop;   // the frame is one colour (a fade/flash): margins show the backdrop too   // BG layers (bit per layer) allowed to wrap into the margins (battle backgrounds)
+  uint8_t wideWrap;     // BG layers (bit per layer) allowed to wrap into the margins (battle backgrounds)
+  bool wideBackdrop;    // the frame is one colour (a fade/flash): margins show the backdrop too
+  uint8_t forceMain;    // BG layers (bit per layer) drawn on every line whatever the game sets (battle letterbox)
   bool noStdOutput;   // skip pixelBuffer (only widePixels is used by the eb-thor engine)
   // Screen centre of every sprite drawn this frame (sprCx = -1000 if not drawn).
   int16_t sprCx[128], sprCy[128];

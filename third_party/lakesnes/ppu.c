@@ -79,6 +79,7 @@ Ppu* ppu_init(Snes* snes) {
   ppu->wideExtra = 0;
   ppu->wideWrap = 0;
   ppu->wideBackdrop = false;
+  ppu->forceMain = 0;
   ppu->frameStartHook = NULL;
   ppu->frameStartUser = NULL;
   ppu->snapSrc = NULL;
@@ -320,6 +321,13 @@ void ppu_runLine(Ppu* ppu, int line) {
   if(!ppu->forcedBlank) ppu_evaluateSprites(ppu, line - 1);
   // actual line
   if(ppu->mode == 7) ppu_calculateMode7Starts(ppu, line);
+  // Layers the frontend keeps on for every line (BG2 through the battle letterbox), only
+  // while this line is drawn: the game's own register values are put back right after.
+  bool keepMain[4];
+  for(int l = 0; l < 4; l++) {
+    keepMain[l] = ppu->layer[l].mainScreenEnabled;
+    if(ppu->forceMain & (1 << l)) ppu->layer[l].mainScreenEnabled = true;
+  }
   if(!ppu->forcedBlank) ppu_prepareLine(ppu, line);
   if(ppu->briLutFor != ppu->brightness) {   // 5-bit colour -> 8-bit at the current brightness
     for(int v = 0; v < 32; v++) ppu->briLut[v] = ((v << 3) | (v >> 2)) * ppu->brightness / 15;
@@ -329,6 +337,7 @@ void ppu_runLine(Ppu* ppu, int line) {
   for(int x = -extra; x < 256 + extra; x++) {
     ppu_handlePixel(ppu, x, line);
   }
+  for(int l = 0; l < 4; l++) ppu->layer[l].mainScreenEnabled = keepMain[l];
 }
 
 void ppu_setPixelOutputFormat(Ppu* ppu, int pixelOutputFormat) {

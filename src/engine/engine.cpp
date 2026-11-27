@@ -543,7 +543,7 @@ bool Engine::updateBattle() {
     }
   }
   // The bottom screen also shows the party's HP/PP and the battle Goods/PSI lists, so their
-  // windows go too: the HP/PP boxes fill BG3 rows 17-27, a list rows 0-16. The enemy target
+  // windows go too: the HP/PP boxes fill BG3 rows 14-27, a list rows 0-16. The enemy target
   // prompt is not a menu, so it stays.
   // The game draws the Goods/PSI window a few frames before its menu loop runs: once the
   // command cursor leaves the menu on one of those, hide the rows until the list is up,
@@ -566,11 +566,15 @@ bool Engine::updateBattle() {
 void Engine::applyBg3Mask() {
   Ppu* ppu = snes_->ppu;
   ppu->bg3CellMaskOn = bg3Battle_;
+  // The battle letterbox: the game turns the background layer (BG2) off above and below a
+  // band, leaving black where its text and HP windows sit. With those windows on the bottom
+  // screen the bands are just empty, so the background fills the screen instead.
+  ppu->forceMain = bg3Battle_ ? 0x02 : 0;
   if (!bg3Battle_) return;
   uint16_t map = ppu->bgLayer[2].tilemapAdr;
   auto tile = [&](int i) { return ppu->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff]; };
   std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
-  for (int y = bg3List_ ? 0 : 17; y < 28; y++)
+  for (int y = bg3List_ ? 0 : 14; y < 28; y++)   // the HP/PP boxes (the active one rises a little)
     for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = 1;
   if (!cmdRecorded_) return;
   // The command window (or part of it, as the game puts it back when the target prompt
@@ -583,6 +587,9 @@ void Engine::applyBg3Mask() {
   for (int i = 0; i < 8 * 24; i++) {
     int rec = cmdTiles_[i] & 0x3ff;   // the menu cursor's cell changes once the menu is left
     bool cursor = rec == 0x041 || rec == 0x051 || rec == 0x28d || rec == 0x29d;
+    // ...but only while the label beside it is still the command window's: another window
+    // drawn over that spot (the target prompt) must not get a hole.
+    if (cursor && !(i % 24 < 23 && tile(i + 1) == cmdTiles_[i + 1])) cursor = false;
     if (cursor || tile(i) == cmdTiles_[i]) ppu->bg3CellMask[(i / 24) * 32 + i % 24] = 1;
   }
 }
