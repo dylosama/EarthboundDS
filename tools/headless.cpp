@@ -116,7 +116,67 @@ int main(int argc, char** argv) {
           printf("npc %4d at %5d,%5d (dist %d,%d) cfg %06x text %06x\n", id, ax * 256 + e[3], ay * 256 + e[2], ax * 256 + e[3] - px, ay * 256 + e[2] - py, cfg, tp);
         }
       }
-    }    else if (cmd == "enemies") { for (int i = 0; i < ebt::kNumEnemies; i++) if (eng.game().enemyIsReal(i)) printf("enemy %d %s\n", i, eng.game().enemyName(i).c_str()); }
+    }
+    else if (cmd == "npcfind") {   // npcfind word: placed objects anywhere whose text mentions it
+      std::string w; is >> w;
+      const uint8_t* rom = snes->cart->rom;
+      for (int ay = 0; ay < 40; ay++) for (int ax = 0; ax < 32; ax++) {
+        int p = 0x0F61E7 + 2 * (ay * 32 + ax); int lst = 0x0F0000 | rom[p] | rom[p + 1] << 8;
+        int n = rom[lst] | rom[lst + 1] << 8;
+        for (int i = 0; i < n && i < 64; i++) {
+          const uint8_t* e = rom + lst + 2 + i * 4; int id = e[0] | e[1] << 8;
+          int cfg = 0x0F8985 + id * 17; uint32_t tp = rom[cfg + 9] | rom[cfg + 10] << 8 | rom[cfg + 11] << 16;
+          int spr = rom[cfg + 1] | rom[cfg + 2] << 8;
+          std::string t = tp >= 0xC00000 ? eng.game().decodeScriptPublic(tp - 0xC00000) : std::string();
+          std::string lt; for (char ch : t) lt += (char)std::tolower((unsigned char)ch);
+          if (lt.find(w) != std::string::npos) printf("npc %4d sprite %3d at %5d,%5d: %.70s\n", id, spr, ax * 256 + e[3], ay * 256 + e[2], t.c_str());
+        }
+      }
+    }
+    else if (cmd == "npcsprite" || cmd == "bossnpc") {   // npcsprite n / bossnpc Enemy_Name: placements using that sprite
+      int want = -1; std::string nm;
+      if (cmd == "npcsprite") is >> want;
+      else {
+        std::getline(is, nm); while (!nm.empty() && nm[0] == ' ') nm.erase(0, 1);
+        for (int i = 1; i < ebt::kNumEnemies; i++) if (eng.game().enemyName(i) == nm) { want = eng.game().enemyInfo(i).sprite; break; }
+      }
+      printf("== %s sprite %d\n", nm.c_str(), want);
+      const uint8_t* rom = snes->cart->rom;
+      for (int ay = 0; ay < 40 && want > 0; ay++) for (int ax = 0; ax < 32; ax++) {
+        int p = 0x0F61E7 + 2 * (ay * 32 + ax); int lst = 0x0F0000 | rom[p] | rom[p + 1] << 8;
+        int n = rom[lst] | rom[lst + 1] << 8;
+        for (int i = 0; i < n && i < 64; i++) {
+          const uint8_t* e = rom + lst + 2 + i * 4; int id = e[0] | e[1] << 8;
+          int cfg = 0x0F8985 + id * 17;
+          int spr = rom[cfg + 1] | rom[cfg + 2] << 8;
+          if (spr == want) printf("npc %4d sprite %3d at %5d,%5d\n", id, spr, ax * 256 + e[3], ay * 256 + e[2]);
+        }
+      }
+    }
+    else if (cmd == "chain") {   // chain x y: the doors that lead to a point, ending outdoors
+      int qx, qy; is >> qx >> qy;
+      printf("chain %d,%d:", qx, qy);
+      for (auto& p : eng.game().entranceChain(qx, qy)) printf(" -> %d,%d", p.first, p.second);
+      printf("\n");
+    }
+    else if (cmd == "npcnear") {   // npcnear x y r: placed objects within r pixels of a point
+      int qx, qy, qr; is >> qx >> qy >> qr;
+      const uint8_t* rom = snes->cart->rom;
+      for (int ay = 0; ay < 40; ay++) for (int ax = 0; ax < 32; ax++) {
+        int p = 0x0F61E7 + 2 * (ay * 32 + ax); int lst = 0x0F0000 | rom[p] | rom[p + 1] << 8;
+        int n = rom[lst] | rom[lst + 1] << 8;
+        for (int i = 0; i < n && i < 64; i++) {
+          const uint8_t* e = rom + lst + 2 + i * 4; int id = e[0] | e[1] << 8;
+          int x = ax * 256 + e[3], y = ay * 256 + e[2];
+          if (std::abs(x - qx) > qr || std::abs(y - qy) > qr) continue;
+          int cfg = 0x0F8985 + id * 17; uint32_t tp = rom[cfg + 9] | rom[cfg + 10] << 8 | rom[cfg + 11] << 16;
+          int spr = rom[cfg + 1] | rom[cfg + 2] << 8;
+          std::string t = tp >= 0xC00000 ? eng.game().decodeScriptPublic(tp - 0xC00000) : std::string();
+          printf("npc %4d type %d sprite %3d at %5d,%5d: %.70s\n", id, rom[cfg], spr, x, y, t.c_str());
+        }
+      }
+    }
+    else if (cmd == "enemies") { for (int i = 0; i < ebt::kNumEnemies; i++) if (eng.game().enemyIsReal(i)) printf("enemy %d %s\n", i, eng.game().enemyName(i).c_str()); }
     else if (cmd == "menu") { auto m = eng.menuDebug(); printf("menu active=%d hook=%d dp=%04x cur=%d n=%zu:", m.active, eng.menuDebugActive(), eng.menuDebugDp(), m.cur, m.items.size()); for (auto& it : m.items) printf(" [%d %s @%d,%d id%d]", it.slot, it.label.c_str(), it.x, it.y, it.itemId); printf("\n"); }
     else if (cmd == "sprites1") { const Ppu* p = snes->ppu; printf("spr h%d v%d sx%d sy%d:", p->snapH, p->snapV, eng.topShiftX4(), eng.topShiftY4()); for (int i = 0; i < 128; i++) if (p->sprCx[i] != -1000) printf(" %d:%d,%d", i, p->sprCx[i], p->sprCy[i]); printf("\n"); }
     else if (cmd == "fixedspr") { const Ppu* p = snes->ppu; int off = PPU_WIDE_MAX - eng.widescreen(); printf("fixed:"); for (int i = 0; i < 128; i++) { if (p->sprCx[i] == -1000) continue; int x = p->sprCx[i] + eng.widescreen(), y = p->sprCy[i]; if (x < 0 || x >= eng.topW() || y < 0 || y >= 224) continue; bool fx = false; for (int dy = -2; dy <= 2 && !fx; dy++) for (int dx = -2; dx <= 2 && !fx; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < 224 && xx >= 0 && xx < eng.topW() && (p->wideSource[yy * PPU_WIDE_W + off + xx] == (0x80 | i)) && eng.topFixed()[yy * eng.topW() + xx]) fx = true; } printf(" %d:%d,%d%s", i, p->sprCx[i], p->sprCy[i], fx ? "F" : ""); } printf("\n"); }
@@ -165,6 +225,7 @@ int main(int argc, char** argv) {
     }
     else if (cmd == "banner") printf("banner %d\n", eng.bannerSeen() ? 1 : 0);
     else if (cmd == "rawtext") { for (uint8_t ch : eng.rawText_) { if (ch >= 0x50 && ch < 0xB0) putchar(ch - 0x30); else printf("<%02x>", ch); } printf("\n"); eng.rawText_.clear(); }
+    else if (cmd == "trk") { for (int i = 1; i < ebt::kNumEnemies; i++) if (eng.tracker().enemiesSeen[i]) printf("beaten %d %s\n", i, eng.game().enemyName(i).c_str()); for (auto& f : eng.tracker().fought) printf("fought %d x%d\n", f.first, f.second); for (auto& d : eng.tracker().done) printf("done %s\n", d.c_str()); }
     else if (cmd == "seen") { int a, b; is >> a >> b; for (int i = a; i <= b && i < 256; i++) eng.tracker().enemiesSeen.set(i); }   // mark enemies met
     else if (cmd == "doors") { int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1; for (auto& d : eng.game().doorLinks()) if (d.sx >= x0 && d.sx <= x1 && d.sy >= y0 && d.sy <= y1) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }
     else if (cmd == "indoor") { const auto& p = eng.ui().indoorPlan(); printf("indoor %d rooms %d unknown %zu key %d,%d pos %d,%d\n", p.indoor(), p.rooms(), p.unknown().size(), p.keyX(), p.keyY(), eng.game().posX(), eng.game().posY()); printf("  %s\n", p.describe().c_str()); }

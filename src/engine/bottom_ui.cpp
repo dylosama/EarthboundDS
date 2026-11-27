@@ -1384,7 +1384,8 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
       if (o.step() && guide_.currentStep(o.parent, t_) != &o) continue;
       if (!o.step()) if (const Objective* cs = guide_.currentStep(o.id, t_)) if (!cs->at.empty()) continue;
       auto& chains = destCache_[o.id];
-      if (chains.empty()) for (auto& p : o.at) chains.push_back(g_.entranceChain(p.first, p.second));
+      // mission places are outdoor spots (building doors, cave mouths, town centres)
+      if (chains.empty()) for (auto& p : o.at) chains.push_back({p});
       for (auto& chain : chains) {
         // the step of the route closest to where the player is now
         std::pair<int, int> best = chain[0];
@@ -1493,9 +1494,9 @@ void BottomUI::drawAdventure(Canvas& c) {
   if (ci == cur) head += "  (you are here)";
   c.text(34, y + 3, head, ci == cur ? col::ok : col::dim);
   c.text(34, y + 16, ch.title, col::accent);
-  int md = 0, mt = 0, sd = 0, st = 0;   // only what has been revealed
+  int md = 0, mt = 0, sd = 0, st = 0;   // the whole chapter, including missions not yet revealed
   for (auto& o : ch.objs) {
-    if (o.step() || !t_.unlocked.count(o.id)) continue;   // steps count towards their mission
+    if (o.step()) continue;   // steps count towards their mission
     bool d = t_.done.count(o.id);
     if (o.side) { st++; sd += d; } else { mt++; md += d; }
   }
@@ -1646,34 +1647,65 @@ void BottomUI::drawList(Canvas& c, bool items) {
   }
   c.panel(2, top, c.w() - 4, bottom - top, col::panel, col::border);
   c.setClip(4, top + 2, c.w() - 4, bottom - 2);
-  const int cols = items ? 10 : 6, tw = (c.w() - 12) / cols, th = items ? tw : tw;
   int& sc = listScroll_[idx];
-  int n = 0, total = items ? kNumItems : kNumEnemies, selRow = -1;
-  for (int i = 1; i < total; i++) {
-    bool real = items ? g_.itemIsReal(i) : g_.enemyIsReal(i);
-    if (!real) continue;
-    int x = 6 + (n % cols) * tw, y = top + 4 + (n / cols) * th - sc;
-    if (i == sel) selRow = n / cols;
-    n++;
-    if (y + th <= top || y >= bottom) continue;
-    bool have = items ? (bool)t_.itemsHeld[i] : (bool)t_.enemiesSeen[i];
-    bool shadow = !items && !have && met(i);
-    bool on = i == sel;
-    c.panel(x + 1, y + 1, tw - 2, th - 2, have || shadow ? 0x2c2846 : 0x1a1730, on ? kCursor : have ? 0x5a547a : 0x34304a);
-    if (have && items) c.blit(itemIcon(g_, i), x + (tw - 32) / 2, y + (th - 32) / 2, 2);
-    else if (have || shadow) {
-      c.panel(x + 3, y + 3, tw - 6, th - 6, 0x6a6490, 0x6a6490);
-      c.blitFit(enemyLook(i), x + 4, y + 4, tw - 8, th - 8, shadow ? 0x141020 : 0);
-    } else {
-      std::string q = "?";
-      c.text(x + (tw - c.textWidth(q, 2)) / 2, y + (th - 24) / 2, q, 0x3a3458, 2);
+  int total = items ? kNumItems : kNumEnemies, selY = -1, selH = 0;
+  int cy = 0;   // content height so far (before scrolling)
+  // The enemy table repeats some enemies (bosses met twice): one square per name,
+  // standing for whichever copy you have beaten (or met) first.
+  std::vector<int> rep(total, 0);
+  if (!items) {
+    std::map<std::string, int> first;
+    auto rank = [&](int i) { return t_.enemiesSeen[i] ? 2 : met(i) ? 1 : 0; };
+    for (int i = 1; i < total; i++) {
+      if (!g_.enemyIsReal(i)) continue;
+      auto it = first.find(g_.enemyName(i));
+      if (it == first.end()) first[g_.enemyName(i)] = i;
+      else if (rank(i) > rank(it->second)) it->second = i;
     }
-    if (!items) c.text(x + 5, y + 3, fmt("%d", n), have ? 0xf7f7f7 : 0x5a547a);
-    if ((have || shadow) && y >= top - th / 2 && y + th / 2 < bottom) hit(x, std::max(y, top), tw, th, items ? HItemCell : HEnemy, i);
+    for (int i = 1; i < total; i++) if (g_.enemyIsReal(i)) rep[i] = first[g_.enemyName(i)];
+    if (sel > 0 && sel < total && rep[sel]) sel = rep[sel];
   }
-  listMax_[idx] = std::max(0, ((n + cols - 1) / cols) * th + 8 - (bottom - top));
+  // One grid section: items, or enemies of one kind (bosses get fewer, bigger squares).
+  auto section = [&](int cols, int pass, const char* title) {
+    const int tw = (c.w() - 12) / cols, th = tw;
+    if (title) {
+      int y = top + 4 + cy - sc;
+      if (y + 16 > top && y < bottom) {
+        c.text(8, y + 1, title, col::accent);
+        c.fill(8 + c.textWidth(title) + 6, y + 8, c.w() - 22 - c.textWidth(title), 1, 0x3a3458);
+      }
+      cy += 18;
+    }
+    int n = 0;
+    for (int i = 1; i < total; i++) {
+      bool real = items ? g_.itemIsReal(i) : g_.enemyIsReal(i) && (int)g_.enemyIsBoss(i) == pass && rep[i] == i;
+      if (!real) continue;
+      int x = 6 + (n % cols) * tw, y = top + 4 + cy + (n / cols) * th - sc;
+      if (i == sel) { selY = cy + (n / cols) * th; selH = th; }
+      n++;
+      if (y + th <= top || y >= bottom) continue;
+      bool have = items ? (bool)t_.itemsHeld[i] : (bool)t_.enemiesSeen[i];
+      bool shadow = !items && !have && met(i);
+      bool on = i == sel;
+      c.panel(x + 1, y + 1, tw - 2, th - 2, have || shadow ? 0x2c2846 : 0x1a1730, on ? kCursor : have ? 0x5a547a : 0x34304a);
+      if (have && items) c.blit(itemIcon(g_, i), x + (tw - 32) / 2, y + (th - 32) / 2, 2);
+      else if (have || shadow) {
+        c.panel(x + 3, y + 3, tw - 6, th - 6, pass ? 0x7a5a70 : 0x6a6490, pass ? 0x7a5a70 : 0x6a6490);
+        c.blitFit(enemyLook(i), x + 4, y + 4, tw - 8, th - 8, shadow ? 0x141020 : 0);
+      } else {
+        std::string q = "?";
+        c.text(x + (tw - c.textWidth(q, 2)) / 2, y + (th - 24) / 2, q, 0x3a3458, 2);
+      }
+      if (!items) c.text(x + 5, y + 3, fmt("%d", n), have ? 0xf7f7f7 : 0x5a547a);
+      if ((have || shadow) && y >= top - th / 2 && y + th / 2 < bottom) hit(x, std::max(y, top), tw, th, items ? HItemCell : HEnemy, i);
+    }
+    cy += ((n + cols - 1) / cols) * th + (items ? 0 : 6);
+  };
+  if (items) section(10, 0, nullptr);
+  else { section(6, 0, "Enemies"); section(4, 1, "Bosses"); }
+  listMax_[idx] = std::max(0, cy + 8 - (bottom - top));
   // Opened from a pop-up: bring its entry into the middle of the view.
-  if (showSel_ && selRow >= 0) { sc = selRow * th + th / 2 - (bottom - top) / 2; showSel_ = false; }
+  if (showSel_ && selY >= 0) { sc = selY + selH / 2 - (bottom - top) / 2; showSel_ = false; }
   sc = std::clamp(sc, 0, listMax_[idx]);
   c.resetClip();
 }
@@ -1824,13 +1856,7 @@ void BottomUI::tap(int x, int y) {
       case HShowOnMap: {
         const Objective& o = guide_.chapters()[cur].objs[h.arg];
         if (!o.at.empty()) {
-          auto chain = g_.entranceChain(o.at[0].first, o.at[0].second);
-          std::pair<int, int> best = chain[0];
-          long bestD = -1;
-          for (auto& p : chain) {
-            long dx = p.first - g_.posX(), dy = p.second - g_.posY(), d = dx * dx + dy * dy;
-            if (bestD < 0 || d < bestD) { bestD = d; best = p; }
-          }
+          std::pair<int, int> best = o.at[0];
           tab_ = TabMap; mapFollow_ = false; mapCX_ = best.first; mapCY_ = best.second; mapSel_ = o.id;
         }
         break;

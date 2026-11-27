@@ -69,9 +69,11 @@ class GameData {
   std::string textCorpus() const;
   // Experience still needed for the next level (-1 at the top level or if unknown).
   int expToNext(const CharInfo& ci) const;
-  std::string petName() const;   // the name the player gave the dog ($9819)
+  std::string petName() const;
+  std::string decodeScriptPublic(size_t off) const { return decodeScript(off); }   // tests   // the name the player gave the dog ($9819)
   bool itemIsReal(int id) const { return id > 0 && id < kNumItems && !itemNames_[id].empty() && itemNames_[id] != "Null"; }
   bool enemyIsReal(int id) const { return id > 0 && id < kNumEnemies && !enemyNames_[id].empty(); }
+  bool enemyIsBoss(int id) const;   // the enemy table's boss flag (no running away)
   const Font& font() const { return font_; }
   // Overworld sprite frame: group id, direction 0=up 1=right 2=down 3=left, step 0/1
   const Image& sprite(int group, int dir, int step);

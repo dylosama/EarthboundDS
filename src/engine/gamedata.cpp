@@ -171,6 +171,10 @@ std::vector<std::pair<int, int>> GameData::entranceChain(int x, int y) const {
   return chain;
 }
 
+bool GameData::enemyIsBoss(int id) const {
+  return enemyIsReal(id) && rom_ && rom_[kEnemyTable + 94 * id + 86] == 1;
+}
+
 EnemyInfo GameData::enemyInfo(int id) const {
   EnemyInfo e;
   if (!rom_ || id <= 0 || id >= kNumEnemies) return e;
