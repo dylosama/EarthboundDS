@@ -983,12 +983,15 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   }
   if (selMember_ >= n) selMember_ = 0;
   const int cw = 100, ch = 78, gap = 3;
+  // Followers take the empty slots while they fit; once fighters and followers are more than
+  // four, the followers move to a row of small tiles under the slots.
+  bool miniRow = n + (int)guests.size() > 4;
   for (int i = 0; i < 4; i++) {
     int x = 2 + i * (cw + gap), y = kContentY;
     bool sel = i == selMember_ && i < n;
     if (i >= n) {   // an empty slot: someone tagging along who does not fight, if any
       int gi = i - n;
-      if (gi < (int)guests.size()) {
+      if (!miniRow && gi < (int)guests.size()) {
         int gid = guests[gi];
         c.panel(x, y, cw, ch, 0x1c1836, 0x5a547a);
         const Image& sp = g_.sprite(guestSprite(gid), 2, (int)((frame / 18) & 1));
@@ -1030,10 +1033,28 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
       roller(c, mx, my + 19, rolled(members[i] * 2 + 1, ci.ppRoll), 0x101010, true, 3, true);
     }
   }
+  int below = kContentY + ch + 4;
+  if (miniRow) {
+    const int th = 24, tg = 3, cols = std::max(1, std::min(5, (int)guests.size()));
+    const int tw = std::min(cw, (c.w() - 4 - (cols - 1) * tg) / cols);
+    for (size_t g = 0; g < guests.size() && g < 10; g++) {
+      int gid = guests[g];
+      int tx = 2 + (int)(g % 5) * (tw + tg), ty = below + (int)(g / 5) * (th + tg);
+      c.panel(tx, ty, tw, th, 0x1c1836, 0x5a547a);
+      const Image& sp = g_.sprite(guestSprite(gid), 2, (int)((frame / 18) & 1));
+      c.setClip(tx + 2, ty + 2, tx + 22, ty + th - 2);
+      c.blit(sp, tx + 4 + (16 - sp.w) / 2, ty + th - 2 - sp.h, 1);   // miniature: half the slots' size
+      c.resetClip();
+      c.setClip(tx + 22, ty, tx + tw - 3, ty + th);
+      c.text(tx + 24, ty + 5, guestName(gid), 0xd8d8d8);
+      c.resetClip();
+    }
+    below += ((std::min((int)guests.size(), 10) + 4) / 5) * (th + tg);
+  }
   // detail for the selected member
   CharInfo ci = g_.character(members[selMember_]);
-  int y0 = kContentY + ch + 4, h = c.h() - y0 - 2;   // fill down to the bottom edge
-  const int row = 16, foot = y0 + h - 70;               // stat/goods row height; wallet + "Now" block
+  int y0 = below, h = c.h() - y0 - 2;   // fill down to the bottom edge
+  const int row = miniRow ? 13 : 16, foot = y0 + h - (miniRow ? 66 : 70);               // stat/goods row height; wallet + "Now" block
   // Two boxes: the selected member's own things (level, stats, goods: everyone carries their
   // own), and below it what the whole party shares (money, the current goal).
   c.panel(2, y0, c.w() - 4, foot - 4 - y0, col::panel, col::accent);
