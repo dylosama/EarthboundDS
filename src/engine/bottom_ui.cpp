@@ -524,6 +524,20 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   }
   int active = b.active ? b.active : (m ? members[0] : 1);
   int n = (int)b.foes.size();
+  // "Who?" for an item or PSI on the party: the game lists the members by name. Instead of
+  // that list, the party's own boxes light up and take the tap.
+  int allyT = b.allyTarget;
+  std::map<int, int> allySlot;   // member id -> the list entry that picks them
+  bool allyPick = !b.menu && b.list.active && !b.list.items.empty();
+  for (size_t k = 0; allyPick && k < b.list.items.size(); k++) {
+    int who = 0;
+    for (int i = 0; i < m; i++) if (g_.character(members[i]).name == b.list.items[k].label) who = members[i];
+    if (!who) allyPick = false;
+    else {
+      allySlot[who] = b.list.items[k].slot;
+      if ((int)k == b.list.cur) allyT = who;
+    }
+  }
 
   // Two equal panels in the style of the game's HP/PP box (which the top screen no longer
   // shows): the active member against the enemies, with the VS badge between them. Their
@@ -537,7 +551,8 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   gameFrame(c, lx, 4, pw, H, false);
   checker(c, lx + 8, 12, pw - 16, H - 16);
   bool blink = (frame / 8) & 1;
-  if (b.menu || (b.allyTarget == active && blink)) {
+  if (allyPick && allySlot.count(active)) hit(lx, 4, pw, H, HMenuItem, allySlot[active]);
+  if (b.menu || (allyT == active && (blink || allyPick))) {
     c.frame(lx + 7, 11, pw - 14, H - 14, kCursor);
     c.frame(lx + 8, 12, pw - 16, H - 16, kCursor);
   }
@@ -576,7 +591,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       c.frame(rx + 7, 11, pw - 14, H - 14, kCursor);
       c.frame(rx + 8, 12, pw - 16, H - 16, kCursor);
     }
-    fxBox_[f.slot] = {rx + 4, 8, 66, H - 8};   // effects land on its picture
+    fxBox_[f.slot] = {rx + 8, 12, pw - 16, H - 16};   // effects land on its box
     if (f.target) hit(rx, 4, pw, H, HFoe, f.slot);   // choosing a target: tap it
     // the enemy as it looks in battle on the left; its name and HP beside it
     const int sx = rx + 12, sw = 58, colX = rx + 76, colW = pw - 88;
@@ -653,7 +668,8 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     fxBox_[-others[i]] = {x, py, ow, ph};
     gameFrame(c, x, py, ow, ph, true);
     checker(c, x + 5, py + 5, ow - 10, ph - 10);
-    if (b.allyTarget == others[i] && blink) { c.frame(x + 4, py + 4, ow - 8, ph - 8, kCursor); c.frame(x + 5, py + 5, ow - 10, ph - 10, kCursor); }
+    if (allyPick && allySlot.count(others[i])) hit(x, py, ow, ph, HMenuItem, allySlot[others[i]]);
+    if (allyT == others[i] && (blink || allyPick)) { c.frame(x + 4, py + 4, ow - 8, ph - 8, kCursor); c.frame(x + 5, py + 5, ow - 10, ph - 10, kCursor); }
     else if (low) c.frame(x + 4, py + 4, ow - 8, ph - 8, col::hpLow);
     const Image& sp = g_.sprite(heroSprite(others[i]), 2, 0);
     c.blit(sp, x + 7, py + 18 + (ph - 23 - sp.h) / 2, 1, ci.status[0] == 1);
@@ -675,7 +691,11 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
 
   // Commands, in the game's own layout. Another open menu (Goods, PSI...) takes all the
   // room under the panels.
-  if (!b.menu && b.list.active) {
+  if (allyPick) {   // the party boxes above are the choice
+    std::string t = "Who? Tap someone in your party.";
+    c.panel(4, cy, c.w() - 8, cmdH, 0x14112a, 0x3a3458);
+    c.text((c.w() - c.textWidth(t)) / 2, cy + cmdH / 2 - 6, t, col::accent);
+  } else if (!b.menu && b.list.active) {
     int ly = 4 + H + 6;
     c.fill(0, ly - 2, c.w(), c.h() - ly + 2, 0x0e0b1c);
     drawMenuItems(c, b.list, 4, ly, c.w() - 8, c.h() - ly - 4, frame, true);
@@ -701,9 +721,15 @@ void BottomUI::drawFx(Canvas& c) {
     else { x = c.w() / 2 - 60; y = 30; w = 120; h = 60; }
     int cx = x + w / 2, cy = y + h / 2;
     double t = e.age / (double)life;
+    // Words stay inside their box (and the screen): too wide at double size, they drop to single.
     auto label = [&](const std::string& s, uint32_t col, int scale, int dy) {
-      outlined(c, cx - c.textWidth(s, scale) / 2, cy - 7 * scale + dy, s, col, scale);
+      if (scale > 1 && c.textWidth(s, scale) > w - 6) scale = 1;
+      int tw = c.textWidth(s, scale), lx = cx - tw / 2;
+      lx = std::max(std::max(2, x + 3), std::min(lx, std::min(c.w() - 2, x + w - 3) - tw));
+      outlined(c, lx, cy - 7 * scale + dy, s, col, scale);
     };
+    bool smashed = false;   // a SMAAAASH on this box: other words make room under it
+    for (auto& o : fx_) smashed = smashed || (o.kind == FxSmash && o.target == e.target && &o != &e);
     switch (e.kind) {
       case FxDamage:
       case FxHeal: {
@@ -724,7 +750,7 @@ void BottomUI::drawFx(Canvas& c) {
             c.fill(px, py, 2, 2, k > rr - 4 ? 0xff7a1a : 0xffe45a);
           }
         }
-        if (grow >= 1.0) label("SMAAAASH!!", 0xff3a2a, 2, 0);
+        if (grow >= 1.0) label("SMAAAASH!!", 0xff3a2a, 2, -6);
         break;
       }
       case FxMiss: case FxDodge:
@@ -735,7 +761,7 @@ void BottomUI::drawFx(Canvas& c) {
         break;
       case FxDefeated:
         if (e.age < 8 && e.age % 2 == 0) c.fill(x + 2, y + 2, w - 4, h - 4, 0xffffff);   // a white flash
-        label("DEFEATED!", 0xffe45a, 1, (int)(-t * 10));
+        label("DEFEATED!", 0xffe45a, 1, smashed ? 16 : (int)(-t * 10));
         break;
     }
     ++it;
@@ -1354,6 +1380,14 @@ void BottomUI::drawControls(Canvas& c) {
 struct KnownBuilding { int x, y; const char* name; };
 static const KnownBuilding kBuildings[] = {
     {7784, 336, "Ness's house"},
+    {7360, 872, "Pokey's house"},
+    {7560, 1232, "Lier's house"},
+    {6968, 1480, "The shack"},
+    {7904, 1512, "Police station"},
+    {7648, 488, "Arcade"},
+    {8032, 616, "Library"},
+    {8160, 1512, "Hotel"},
+    {7624, 1104, "Hospital"},
 };
 static std::string buildingName(int kx, int ky) {
   for (const auto& b : kBuildings)

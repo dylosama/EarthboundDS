@@ -444,6 +444,8 @@ bool Engine::updateBattle() {
       battleCounted_ = false; battleFrames_ = 0; cmdRecorded_ = false;
       lastCmd_ = MenuView(); lastActive_ = 0; battleWon_ = false; battleStart_.clear(); memberHp_.clear(); smashWait_ = mortalWait_ = 0;
       for (int& i : prevId_) i = 0;
+      for (int& i : stable_) i = 0;
+      battleKinds_.clear();
     }
     // After a win the victory screen stays a moment while the field comes back.
     return battleWon_ && battleGone_ < 75;
@@ -464,11 +466,15 @@ bool Engine::updateBattle() {
     uint32_t b = kBattlers + s * kBattlerSize;
     int id = w(b), hp = w(b + 0x11);
     bool enemy = ram[b + 0x0C] && ram[b + 0x0E] == 1 && game_.enemyIsReal(id);
+    // Only an enemy that has stood in its slot for a few frames counts: as a battle opens or
+    // winds down, a slot can hold leftover data for a moment.
+    bool steady = enemy && prevId_[s] == id && stable_[s] >= 8;
     // Defeated: its HP ran down to 0 in this battle (an enemy that flees keeps its HP).
-    if (enemy && prevId_[s] == id && prevHp_[s] > 0 && hp == 0 && !tracker_.enemiesSeen[id]) {
+    if (steady && prevHp_[s] > 0 && hp == 0 && !tracker_.enemiesSeen[id]) {
+      bool known = tracker_.kindSeen(game_, id);   // beaten before under its other entry
       tracker_.enemiesSeen[id] = true;   // the compendium lists enemies once defeated
       tracker_.dirty = true;
-      ui_.toastCompendium(id, game_.enemyName(id));
+      if (!known) ui_.toastCompendium(id, game_.enemyName(id));
     }
     if (enemy && prevId_[s] == id && hp != prevHp_[s]) {   // its HP moved: show it on its box
       if (hp < prevHp_[s]) {
@@ -477,26 +483,22 @@ bool Engine::updateBattle() {
         if (hp == 0) ui_.battleFx(BottomUI::FxDefeated, s);
       } else ui_.battleFx(BottomUI::FxHeal, s, hp - prevHp_[s]);
     }
+    stable_[s] = enemy && prevId_[s] == id && hp > 0 ? stable_[s] + 1 : enemy && prevId_[s] == id ? stable_[s] : 0;
+    if (stable_[s] == 8 && battleKinds_.insert(id).second) { tracker_.fought[id]++; tracker_.dirty = true; }   // one more fight against this kind
     prevId_[s] = enemy ? id : 0;
     prevHp_[s] = hp;
     if (!enemy || hp == 0) continue;
     slots.push_back(s);
     count[game_.enemyName(id)]++;
   }
-  if (!battleCounted_ && !slots.empty()) {   // one more fight against each kind of enemy here
-    std::set<int> kinds;
-    for (int s : slots) kinds.insert(w(kBattlers + s * kBattlerSize));
-    for (int id : kinds) tracker_.fought[id]++;
-    tracker_.dirty = true;
-    battleCounted_ = true;
-  }
+  if (!slots.empty()) battleCounted_ = true;   // enemies are on the field
   for (int s : slots) {   // the game tells look-alikes apart as A, B, C...
     uint32_t b = kBattlers + s * kBattlerSize;
     BattleView::Foe f;
     f.id = w(b);
     std::string n = game_.enemyName(f.id);
     f.name = count[n] > 1 ? n + " " + (char)('A' + seenSoFar[n]++) : n;
-    f.known = tracker_.enemiesSeen[f.id];
+    f.known = tracker_.kindSeen(game_, f.id);
     f.hp = w(b + 0x11);
     f.maxHp = std::max(f.hp, game_.enemyInfo(f.id).hp);
     f.target = ram[b + 0x4A] == 1;   // set on the battler the target cursor points at

@@ -30,6 +30,7 @@ struct Tracker {
   bool save(const std::string& path);
   int itemsHeldCount(const GameData& g) const;
   int enemiesSeenCount(const GameData& g) const;
+  bool kindSeen(const GameData& g, int id) const;   // this enemy, or another entry for it, beaten
 };
 
 }  // namespace ebt

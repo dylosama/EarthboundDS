@@ -97,6 +97,8 @@ class Engine {
   MenuView lastCmd_;            // the command menu as last seen this battle
   int lastActive_ = 0;          // whose turn it was then
   int prevId_[32] = {}, prevHp_[32] = {};   // enemy slots last frame (defeats)
+  int stable_[32] = {};                      // frames each enemy slot has held the same living enemy
+  std::set<int> battleKinds_;                // kinds counted as fought in this battle
   int battleFrames_ = 0;
   int preBattle_ = 0;           // frames left of the pre-battle swirl (no battle yet)
   uint16_t cmdTiles_[8 * 24] = {};

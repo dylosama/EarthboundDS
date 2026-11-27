@@ -48,7 +48,14 @@ bool GameData::attach(const uint8_t* rom, size_t romSize, const uint8_t* ram) {
   for (int i = 0; i < kNumEnemies; i++) {
     enemyNames_[i] = decodeText(rom + kEnemyTable + 94 * i + 1, 25);
     if (i == 0 || enemyNames_[i] == "null") enemyNames_[i].clear();
-    if (enemyIsReal(i)) realEnemies_++;
+  }
+  // The table repeats some enemies (bosses met twice): one kind per name, the first entry.
+  enemyKind_.assign(kNumEnemies, 0);
+  for (int i = 1; i < kNumEnemies; i++) {
+    if (!enemyIsReal(i)) continue;
+    enemyKind_[i] = i;
+    for (int j = 1; j < i; j++) if (enemyKind_[j] == j && enemyNames_[j] == enemyNames_[i]) { enemyKind_[i] = j; break; }
+    if (enemyKind_[i] == i) realEnemies_++;
   }
   memcpy(font_.width, rom + kFontWidths, 96);
   memcpy(font_.glyph, rom + kFontWidths + 96, 96 * 32);

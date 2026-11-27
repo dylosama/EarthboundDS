@@ -73,7 +73,9 @@ class GameData {
   std::string decodeScriptPublic(size_t off) const { return decodeScript(off); }   // tests   // the name the player gave the dog ($9819)
   bool itemIsReal(int id) const { return id > 0 && id < kNumItems && !itemNames_[id].empty() && itemNames_[id] != "Null"; }
   bool enemyIsReal(int id) const { return id > 0 && id < kNumEnemies && !enemyNames_[id].empty(); }
-  bool enemyIsBoss(int id) const;   // the enemy table's boss flag (no running away)
+  bool enemyIsBoss(int id) const;
+  // The same enemy listed more than once shares one kind: the id of its first entry (0 if none).
+  int enemyKind(int id) const { return id > 0 && id < (int)enemyKind_.size() ? enemyKind_[id] : 0; }   // the enemy table's boss flag (no running away)
   const Font& font() const { return font_; }
   // Overworld sprite frame: group id, direction 0=up 1=right 2=down 3=left, step 0/1
   const Image& sprite(int group, int dir, int step);
@@ -107,6 +109,7 @@ class GameData {
   const uint8_t* ram_ = nullptr;
   std::vector<std::string> itemNames_, enemyNames_;
   int realItems_ = 0, realEnemies_ = 0;
+  std::vector<int> enemyKind_;
   Font font_;
   struct Door { int sx, sy, dx, dy; };   // world pixels: where the door is, where it leads
   std::vector<Door> doors_;

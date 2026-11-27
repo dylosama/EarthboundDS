@@ -24,9 +24,17 @@ int Tracker::itemsHeldCount(const GameData& g) const {
   for (int i = 1; i < kNumItems; i++) if (itemsHeld[i] && g.itemIsReal(i)) n++;
   return n;
 }
+bool Tracker::kindSeen(const GameData& g, int id) const {
+  int k = g.enemyKind(id);
+  for (int i = 1; k && i < kNumEnemies; i++) if (enemiesSeen[i] && g.enemyKind(i) == k) return true;
+  return false;
+}
+
 int Tracker::enemiesSeenCount(const GameData& g) const {
   int n = 0;
-  for (int i = 1; i < kNumEnemies; i++) if (enemiesSeen[i] && g.enemyIsReal(i)) n++;
+  std::bitset<kNumEnemies> kinds;   // an enemy the table lists twice counts once
+  for (int i = 1; i < kNumEnemies; i++) if (enemiesSeen[i] && g.enemyKind(i)) kinds.set(g.enemyKind(i));
+  n = (int)kinds.count();
   return n;
 }
 
