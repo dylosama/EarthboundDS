@@ -162,6 +162,7 @@ struct Ppu {
   bool skipRender;   // draw nothing (frames that are never shown)
   uint8_t briLut[32];
   int briLutFor;
+  uint8_t wideWrap;   // BG layers (bit per layer) allowed to wrap into the margins (battle backgrounds)
   bool noStdOutput;   // skip pixelBuffer (only widePixels is used by the eb-thor engine)
   // Screen centre of every sprite drawn this frame (sprCx = -1000 if not drawn).
   int16_t sprCx[128], sprCy[128];

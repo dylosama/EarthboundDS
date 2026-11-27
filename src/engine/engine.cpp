@@ -430,6 +430,9 @@ bool Engine::updateBattle() {
   // Battle screen layout: field tilemaps gone, battle background maps in place.
   bool battle = !ppu->forcedBlank && ppu->mode == 1 && !ppu->bgLayer[0].tilemapWider &&
                 ppu->bgLayer[0].tilemapAdr == 0x5800 && ppu->bgLayer[1].tilemapAdr == 0x5c00;
+  // Battle backgrounds repeat seamlessly side to side (the game scrolls them round), so let
+  // them fill the widescreen margins; text windows on BG3 stay out.
+  ppu->wideWrap = battle ? 0x03 : 0;
   if (!battle) {
     battleMenu_ = false;
     ppu->bg3CellMaskOn = false;

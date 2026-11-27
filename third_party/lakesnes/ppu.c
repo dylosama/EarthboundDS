@@ -77,6 +77,7 @@ Ppu* ppu_init(Snes* snes) {
   Ppu* ppu = malloc(sizeof(Ppu));
   ppu->snes = snes;
   ppu->wideExtra = 0;
+  ppu->wideWrap = 0;
   ppu->snapSrc = NULL;
   ppu->skipRender = false;
   ppu->lineFast = false;
@@ -466,7 +467,7 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
     // widescreen: only the field map uses a 64-tile-wide tilemap that the runtime patches fill.
     // A 32-tile-wide layer (title, text windows, fixed screens) would just wrap into the
     // margins and show a duplicate, so leave it out there and let the backdrop show.
-    if(layerActive && curLayer < 4 && (x < 0 || x > 255) && !ppu->bgLayer[curLayer].tilemapWider && ppu->mode != 7) layerActive = false;
+    if(layerActive && curLayer < 4 && (x < 0 || x > 255) && !ppu->bgLayer[curLayer].tilemapWider && !(ppu->wideWrap & (1 << curLayer)) && ppu->mode != 7) layerActive = false;
     if(layerActive && curLayer == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
        y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) layerActive = false;
     if(layerActive && curLayer == 2 && ppu->bg3CellMaskOn && x >= 0 && x < 256 && y >= 1 && y <= 224 &&
@@ -658,7 +659,7 @@ static void ppu_prepareLine(Ppu* ppu, int y) {
     int ly = (y + bl->vScroll) & 0x3ff;
     uint16_t* out = ppu->bgLine[l] + PPU_WIDE_MAX;
     for(int x = -extra; x < 256 + extra; x++) {
-      if((x < 0 || x > 255) && !bl->tilemapWider) { out[x] = 0; continue; }
+      if((x < 0 || x > 255) && !bl->tilemapWider && !(ppu->wideWrap & (1 << l))) { out[x] = 0; continue; }
       if(l == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
          y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) { out[x] = 0; continue; }
       if(l == 2 && ppu->bg3CellMaskOn && x >= 0 && x < 256 && y >= 1 && y <= 224 &&
