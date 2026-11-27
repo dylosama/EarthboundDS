@@ -249,6 +249,7 @@ CharInfo GameData::character(int id) const {
   memcpy(c.items, p + 35, kInvSlots);
   memcpy(c.equip, p + 49, 4);
   c.hp = rd16(p + 69); c.pp = rd16(p + 75);
+  c.hpRoll = c.hp + p[68] / 256.0; c.ppRoll = c.pp + p[74] / 256.0;   // +68/+74: the meters' fractions
   return c;
 }
 

@@ -162,7 +162,9 @@ class BottomUI {
   BattleView battle_;
   int swirl_ = 0;               // battle transition frames left
   int swirlT_ = 0;              // swirl animation clock
-  bool preBattle_ = false;      // the game's swirl is on: cover the screen until the battle shows
+  bool preBattle_ = false;
+  std::map<int, double> rollShown_;   // meter values as drawn (member id * 2 + 0 HP / 1 PP)
+  double rolled(int key, double v);   // eases a meter towards the game's rolling value      // the game's swirl is on: cover the screen until the battle shows
   void drawSwirl(Canvas& c, double reveal);
   MenuView menu_;
   int menuChoice_ = -1, menuSel_ = -1;

@@ -68,6 +68,8 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   if (!snes_loadRom(snes_, rom_.data(), (int)rom_.size())) return false;
   snes_setPixelFormat(snes_, pixelFormatXRGB);
   snes_->ppu->wideExtra = wideExtra_;
+  snes_->ppu->frameStartUser = this;
+  snes_->ppu->frameStartHook = [](void* u) { static_cast<Engine*>(u)->applyBg3Mask(); };
   // RAM the sub-pixel scroll reads, captured at vblank for the frame drawn next:
   // the player position block and the entity tables.
   snes_->ppu->snapSrc = snes_->ram;
@@ -435,6 +437,7 @@ bool Engine::updateBattle() {
   ppu->wideWrap = battle ? 0x03 : 0;
   if (!battle) {
     battleMenu_ = false;
+    bg3Battle_ = false;
     ppu->bg3CellMaskOn = false;
     if (++battleGone_ > 120) {   // a later battle is a new one
       battleCounted_ = false; battleFrames_ = 0; cmdRecorded_ = false;
@@ -528,13 +531,20 @@ bool Engine::updateBattle() {
   if (cmd) {
     for (int y = 0; y < 8; y++) for (int x = 0; x < 24; x++) cmdTiles_[y * 24 + x] = tile(x, y);
     cmdRecorded_ = true;
+    // Its label tiles: text is drawn into tiles of its own, so a tile used once here is the
+    // window's (border pieces and blanks repeat; corners share one tile, flipped).
+    std::map<int, int> uses;
+    for (uint16_t t : cmdTiles_) uses[t & 0x3ff]++;
+    cmdLabels_.clear();
+    for (int i = 0; i < 8 * 24; i++) {
+      int t = cmdTiles_[i] & 0x3ff;
+      bool cursor = t == 0x041 || t == 0x051 || t == 0x28d || t == 0x29d;
+      if (t && !cursor && uses[t] == 1) cmdLabels_.push_back(i);
+    }
   }
-  bool present = cmdRecorded_;
-  for (int y = 2; y <= 5 && present; y++) present = tile(1, y) == cmdTiles_[y * 24 + 1];   // its left border
   // The bottom screen also shows the party's HP/PP and the battle Goods/PSI lists, so their
   // windows go too: the HP/PP boxes fill BG3 rows 17-27, a list rows 0-16. The enemy target
   // prompt is not a menu, so it stays.
-  bool hide = ui_.settings().battleHideTop;
   // The game draws the Goods/PSI window a few frames before its menu loop runs: once the
   // command cursor leaves the menu on one of those, hide the rows until the list is up,
   // and a few frames after it closes.
@@ -544,25 +554,39 @@ bool Engine::updateBattle() {
     listHold_ = 0;
   } else if (listChosen_) { listHold_ = 40; listChosen_ = false; }
   if (!cmd && m.active) listHold_ = std::max(listHold_, 6);
-  bool list = (!cmd && m.active) || listHold_ > 0;
+  bg3List_ = (!cmd && m.active) || listHold_ > 0;
   if (listHold_ > 0 && !(!cmd && m.active)) listHold_--;
-  ppu->bg3CellMaskOn = hide;
-  if (hide) {
-    std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
-    for (int y = list ? 0 : 17; y < 28; y++)
-      for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = 1;
-  }
-  if (hide && present) {
-    for (int y = 0; y < 8; y++)
-      for (int x = 0; x < 24; x++) {
-        int rec = cmdTiles_[y * 24 + x] & 0x3ff;   // the menu cursor's cell changes once the menu is left
-        bool cursor = rec == 0x041 || rec == 0x051 || rec == 0x28d || rec == 0x29d;
-        if (cursor || tile(x, y) == cmdTiles_[y * 24 + x]) ppu->bg3CellMask[y * 32 + x] = 1;
-      }
-  }
-  ui_.setBattle(v);
+  bg3Battle_ = ui_.settings().battleHideTop;
+  applyBg3Mask();  ui_.setBattle(v);
   return true;
 }
+// The BG3 cells to hide in battle. Worked out as each picture starts (the PPU calls this at
+// line 1), so a window the game uploaded in the vblank just before is hidden in that very
+// picture rather than one frame late.
+void Engine::applyBg3Mask() {
+  Ppu* ppu = snes_->ppu;
+  ppu->bg3CellMaskOn = bg3Battle_;
+  if (!bg3Battle_) return;
+  uint16_t map = ppu->bgLayer[2].tilemapAdr;
+  auto tile = [&](int i) { return ppu->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff]; };
+  std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
+  for (int y = bg3List_ ? 0 : 17; y < 28; y++)
+    for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = 1;
+  if (!cmdRecorded_) return;
+  // The command window (or part of it, as the game puts it back when the target prompt
+  // closes): its left border, or at least two of its own label tiles, still in place.
+  bool present = true;
+  for (int y = 2; y <= 5 && present; y++) present = tile(y * 24 + 1) == cmdTiles_[y * 24 + 1];
+  int labels = 0;
+  for (int i : cmdLabels_) labels += tile(i) == cmdTiles_[i];
+  if (!present && labels < 2) return;
+  for (int i = 0; i < 8 * 24; i++) {
+    int rec = cmdTiles_[i] & 0x3ff;   // the menu cursor's cell changes once the menu is left
+    bool cursor = rec == 0x041 || rec == 0x051 || rec == 0x28d || rec == 0x29d;
+    if (cursor || tile(i) == cmdTiles_[i]) ppu->bg3CellMask[(i / 24) * 32 + i % 24] = 1;
+  }
+}
+
 void Engine::chooseBottomScreen() {
   bool kbLoop = patches_.keyboardActive();
   Ppu* ppu = snes_->ppu;

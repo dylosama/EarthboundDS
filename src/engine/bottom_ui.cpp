@@ -328,23 +328,54 @@ static void outlined(Canvas& c, int x, int y, const std::string& s, uint32_t col
   c.text(x, y, s, col, scale);
 }
 
-// Rolling-number cells like the game's HP/PP meter: three white cells, blank before the
-// first digit. Returns the width; draw = false only measures.
-static int roller(Canvas& c, int x, int y, int v, uint32_t col, bool draw) {
-  const int cw = 17, ch = 24, n = 3, wTot = n * cw + 2;
+// Rolling-number cells like the game's HP/PP meter: white cells, blank before the first
+// digit, and the digits scroll like an odometer as the value rolls (v carries the
+// fraction the game keeps). unknown shows "?" cells. Returns the width; draw = false
+// only measures.
+static int roller(Canvas& c, int x, int y, double v, uint32_t col, bool draw, int digits = 3,
+                  bool small = false, bool unknown = false) {
+  const int cw = small ? 10 : 17, ch = small ? 15 : 24, sc = small ? 1 : 2, wTot = digits * cw + 2;
   if (!draw) return wTot;
-  v = std::max(0, std::min(999, v));
+  int top = std::pow(10, digits) - 1;
+  v = std::max(0.0, std::min((double)top, v));
+  int base = (int)std::floor(v);
+  double f = v - base;
   c.fill(x, y, wTot, ch + 2, 0x101010);
-  for (int i = 0; i < n; i++) {
+  int inner = ch, pw10 = 1;
+  for (int i = 0; i < digits; i++) {
+    int p = digits - 1 - i;
+    pw10 = 1; for (int k = 0; k < p; k++) pw10 *= 10;
     int cx = x + 1 + i * cw;
     c.fill(cx, y + 1, cw - 1, ch, 0xf7f7f7);
-    c.fill(cx, y + ch - 3, cw - 1, 3, 0x9ca584);
-    int p = n - 1 - i, d = v; for (int k = 0; k < p; k++) d /= 10;
-    bool show = d > 0 || p == 0;
-    if (show) { std::string s(1, (char)('0' + d % 10)); c.text(cx + (cw - 1 - c.textWidth(s, 2)) / 2, y + 2, s, col, 2); }
+    c.fill(cx, y + ch - 2, cw - 1, 3, 0x9ca584);
+    auto glyph = [&](int d, int dy) {
+      std::string s(1, (char)('0' + d));
+      c.text(cx + (cw - 1 - c.textWidth(s, sc)) / 2, y + (small ? 2 : 2) + dy, s, col, sc);
+    };
+    c.setClip(cx, y + 1, cx + cw - 1, y + 1 + ch);
+    if (unknown) { std::string q = "?"; c.text(cx + (cw - 1 - c.textWidth(q, sc)) / 2, y + 2, q, col, sc); }
+    else {
+      // this digit turns while every digit below it is 9 and the meter is between values
+      double t = (p == 0 || base % pw10 == pw10 - 1) ? f : 0;
+      int off = (int)std::lround(t * inner);
+      int d = (base / pw10) % 10, n = ((base + 1) / pw10) % 10;
+      if (base / pw10 > 0 || p == 0) glyph(d, -off);
+      if (off > 0 && ((base + 1) / pw10 > 0 || p == 0)) glyph(n, inner - off);
+    }
+    c.resetClip();
   }
   return wTot;
 }
+// The game moves its meters a step every few frames and scrolls the digits in between;
+// follow it at that pace so ours scroll smoothly too.
+double BottomUI::rolled(int key, double v) {
+  auto it = rollShown_.find(key);
+  if (it == rollShown_.end() || std::fabs(v - it->second) > 60) return rollShown_[key] = v;
+  double diff = v - it->second, step = std::max(0.3, std::fabs(diff) / 4);
+  it->second += diff > 0 ? std::min(diff, step) : std::max(diff, -step);
+  return it->second;
+}
+
 // The swirl into battle, in the spirit of the game's own: covers the screen, and opens out
 // from the centre as reveal goes from 0 to 1.
 void BottomUI::drawSwirl(Canvas& c, double reveal) {
@@ -399,15 +430,21 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     bool down = ci.status[0] == 1;
     bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
     outlined(c, lx + 14, 16, ci.name, 0xf7f7f7, 2);
-    const Image& sp = g_.sprite(heroSprite(active), 2, down ? 0 : (int)((frame / 12) & 1));   // facing front
-    c.blit(sp, lx + 12, 4 + H - 9 - sp.h * 3, 3, down);
+    // HP and PP meters (Jeff has no PP: HP alone, centred on the same block), with the
+    // member standing beside them at the same height.
+    bool hasPp = ci.maxPp > 0;
     int dx = lx + pw - 12 - roller(c, 0, 0, 0, 0, false);
-    outlined(c, dx - 26, 46, "HP", 0xf7f7f7);
-    roller(c, dx, 40, ci.hp, low ? 0xd02828 : 0x101010, true);
-    outlined(c, dx - 26, 74, "PP", 0xf7f7f7);
-    roller(c, dx, 68, ci.pp, 0x101010, true);
-  }
-  // The enemy box: the same window with the checker in the battle background's colour.
+    int hpY = hasPp ? 40 : 54, mid = hasPp ? 67 : 67;
+    outlined(c, dx - 26, hpY + 6, "HP", 0xf7f7f7);
+    roller(c, dx, hpY, rolled(active * 2, ci.hpRoll), low ? 0xd02828 : 0x101010, true);
+    if (hasPp) {
+      outlined(c, dx - 26, 74, "PP", 0xf7f7f7);
+      roller(c, dx, 68, rolled(active * 2 + 1, ci.ppRoll), 0x101010, true);
+    }
+    const Image& sp = g_.sprite(heroSprite(active), 2, down ? 0 : (int)((frame / 12) & 1));   // facing front
+    int spX = lx + 8 + (dx - 26 - (lx + 8) - sp.w * 2) / 2;
+    c.blit(sp, spX, std::max(36, mid - sp.h), 2, down);
+  }  // The enemy box: the same window with the checker in the battle background's colour.
   gameFrame(c, rx, 4, pw, H, false);
   checker(c, rx + 8, 12, pw - 16, H - 16, shade(b.tint, 0.62), shade(b.tint, 0.48));
   const uint32_t dimText = 0xd8d8d8;
@@ -419,14 +456,12 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     }
     int sc = c.textWidth(f.name, 2) <= pw - 24 ? 2 : 1;
     outlined(c, rx + (pw - c.textWidth(f.name, sc)) / 2, 30, f.name, f.target ? kCursor : 0xf7f7f7, sc);
-    if (f.known) {
-      c.bar(rx + 16, 66, pw - 32, 6, f.hp, f.maxHp, 0xf06262, 0x101010);
-      std::string t = fmt("HP %d / %d", f.hp, f.maxHp);
-      outlined(c, rx + (pw - c.textWidth(t)) / 2, 78, t, dimText);
-    } else {
-      std::string t = "HP  ? ? ?";
-      outlined(c, rx + (pw - c.textWidth(t)) / 2, 72, t, dimText);
-    }
+    // its HP on the same meter as the party's ("?" until defeated once)
+    int dg = std::max(3, (int)std::to_string(std::max(f.maxHp, f.hp)).size());
+    int rw = roller(c, 0, 0, 0, 0, false, dg);
+    int ex = rx + (pw - rw + 26) / 2;
+    outlined(c, ex - 26, 68 + 6, "HP", 0xf7f7f7);
+    roller(c, ex, 68, f.hp, 0x101010, true, dg, false, !f.known);
   } else {
     for (int i = 0; i < n && 14 + (i + 1) * rowH <= H; i++) {
       const auto& f = b.foes[i];
@@ -436,11 +471,12 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
         if (blink) c.frame(rx + 10, y - 3, pw - 20, rowH - 2, kCursor);
       }
       uint32_t tc = f.target ? kCursor : 0xf7f7f7;
-      c.setClip(rx + 10, y, rx + pw - 10, y + rowH);
-      outlined(c, rx + 14, y, f.name, tc);
+      c.setClip(rx + 10, y, rx + pw - 60, y + rowH);
+      outlined(c, rx + 14, y + 1, f.name, tc);
       c.resetClip();
-      if (f.known) c.bar(rx + 14, y + 14, pw - 28, 4, f.hp, f.maxHp, 0xf06262, 0x101010);
-      else outlined(c, rx + pw - 14 - c.textWidth("? ? ?"), y, "? ? ?", dimText);
+      int dg = std::max(3, (int)std::to_string(std::max(f.maxHp, f.hp)).size());
+      int rw = roller(c, 0, 0, 0, 0, false, dg, true);
+      roller(c, rx + pw - 12 - rw, y - 2, f.hp, 0x101010, true, dg, true, !f.known);
     }
     if (!n) outlined(c, rx + 14, 16, "...", dimText);
   }
@@ -474,12 +510,18 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     if (b.allyTarget == others[i] && blink) { c.frame(x + 4, py + 4, ow - 8, ph - 8, kCursor); c.frame(x + 5, py + 5, ow - 10, ph - 10, kCursor); }
     else if (low) c.frame(x + 4, py + 4, ow - 8, ph - 8, col::hpLow);
     const Image& sp = g_.sprite(heroSprite(others[i]), 2, 0);
-    c.blit(sp, x + 7, py + ph - 6 - sp.h, 1, ci.status[0] == 1);
-    outlined(c, x + 26, py + 6, ci.name, 0xf7f7f7);
-    std::string hp = fmt("%d", ci.hp);
-    outlined(c, x + ow - 9 - c.textWidth(hp), py + 6, hp, low ? 0xff8080 : 0xf7f7f7);
-    c.bar(x + 26, py + 22, ow - 34, 4, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, 0x101010);
-    c.bar(x + 26, py + 29, ow - 34, 3, ci.pp, ci.maxPp, col::pp, 0x101010);
+    c.blit(sp, x + 7, py + (ph - sp.h) / 2, 1, ci.status[0] == 1);
+    outlined(c, x + 26, py + 5, ci.name, 0xf7f7f7);
+    // small meters: HP, and PP for those who have it
+    int rw = roller(c, 0, 0, 0, 0, false, 3, true), my = py + ph - 5 - 17;
+    int mx = x + ow - 7 - rw;
+    if (ci.maxPp > 0) {
+      roller(c, mx, my, rolled(others[i] * 2 + 1, ci.ppRoll), 0x101010, true, 3, true);
+      outlined(c, mx - 14, my + 3, "PP", 0xf7f7f7);
+      mx -= rw + 18;
+    }
+    roller(c, mx, my, rolled(others[i] * 2, ci.hpRoll), low ? 0xd02828 : 0x101010, true, 3, true);
+    outlined(c, mx - 14, my + 3, "HP", 0xf7f7f7);
   }
 
   // Commands, in the game's own layout. Another open menu (Goods, PSI...) takes all the
