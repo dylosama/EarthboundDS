@@ -1142,6 +1142,8 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
           long dx = p.first - g_.posX(), dy = p.second - g_.posY(), d = dx * dx + dy * dy;
           if (bestD < 0 || d < bestD) { bestD = d; best = p; }
         }
+        // Indoors the map shows only this building: a goal elsewhere has no place on it.
+        if (inside && indoor_.at(best.first / WorldMap::kScale, best.second / WorldMap::kScale) < 0) continue;
         int x, y;
         toCanvas(best.first, best.second, x, y);
         bool sel = o.id == mapSel_;

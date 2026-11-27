@@ -1,4 +1,5 @@
 #include "worldmap.h"
+#include <cstdlib>
 #include <cstdio>
 
 namespace ebt {
@@ -48,7 +49,7 @@ int32_t WorldMap::at(int mx, int my) const {
 bool WorldMap::save(const std::string& path) {
   FILE* f = std::fopen(path.c_str(), "wb");
   if (!f) return false;
-  std::fwrite("EBMAP1", 1, 6, f);
+  std::fwrite("EBMAP2", 1, 6, f);
   for (auto& kv : chunks_) {
     std::fwrite(&kv.first, 4, 1, f);
     std::fwrite(kv.second.px.data(), 2, kChunk * kChunk, f);
@@ -62,17 +63,36 @@ bool WorldMap::load(const std::string& path) {
   FILE* f = std::fopen(path.c_str(), "rb");
   if (!f) return false;
   char magic[6];
-  bool ok = std::fread(magic, 1, 6, f) == 6 && std::string(magic, 6) == "EBMAP1";
+  bool ok = std::fread(magic, 1, 6, f) == 6 && (std::string(magic, 6) == "EBMAP1" || std::string(magic, 6) == "EBMAP2");
+  bool v1 = ok && std::string(magic, 6) == "EBMAP1";
   uint32_t k;
   while (ok && std::fread(&k, 4, 1, f) == 1) {
     Chunk ch;
     ch.px.resize(kChunk * kChunk);
     if (std::fread(ch.px.data(), 2, kChunk * kChunk, f) != (size_t)kChunk * kChunk) break;
     for (auto& p : ch.px) if (p == 1) p = 0;   // older maps stored the black void as seen: forget it
+    // Maps from before fades were skipped may hold the screen-wide white flash as scenery:
+    // 4x4 blocks of one plain grey/white (which real scenery does not have) are forgotten.
+    if (v1) {
+      for (int by = 0; by < kChunk; by += 4)
+        for (int bx = 0; bx < kChunk; bx += 4) {
+          uint16_t v = 0;   // the block's one recorded colour (unseen pixels aside)
+          bool flat = true;
+          for (int y = 0; y < 4 && flat; y++)
+            for (int x = 0; x < 4 && flat; x++) {
+              uint16_t p = ch.px[(by + y) * kChunk + bx + x];
+              if (!p) continue;
+              if (!v) v = p; else flat = p == v;
+            }
+          int r = v >> 11, g = (v >> 5) & 63, b = v & 31;
+          if (!v || r != b || g / 2 != r || r < 8) continue;
+          if (flat) { for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) ch.px[(by + y) * kChunk + bx + x] = 0; dirty_ = true; }
+        }
+    }
     chunks_[k] = std::move(ch);
   }
   std::fclose(f);
-  dirty_ = false;
+  if (!v1) dirty_ = false;   // a cleaned old map is saved again in the new format
   return ok;
 }
 

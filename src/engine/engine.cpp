@@ -754,6 +754,7 @@ bool Engine::fieldVisible() const {
 void Engine::captureMap() {
   Ppu* ppu = snes_->ppu;
   if (ppu->forcedBlank || ppu->brightness < 15 || ppu->mode != 1) return;
+  if (fadeMix_ > 0) return;   // a palette fade to a colour (e.g. the white flash): not the real map
   if (!ppu->bgLayer[0].tilemapWider || !ppu->bgLayer[1].tilemapWider) return;
   if (!ppu->layer[0].mainScreenEnabled) return;
   int h = ppu->bgLayer[0].hScroll & 0x3ff, v = ppu->bgLayer[0].vScroll & 0x3ff;
