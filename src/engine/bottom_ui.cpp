@@ -800,13 +800,13 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   c.panel(2, y0, c.w() - 4, foot - 4 - y0, col::panel, col::accent);
   c.panel(2, foot, c.w() - 4, y0 + h - foot, col::panel, col::border);
   c.text(10, y0 + 4, ci.name, col::accent);
-  c.text(10 + c.textWidth(ci.name) + 8, y0 + 4, fmt("Level %d   Exp %u", ci.level, ci.exp), col::text);
-  c.text(10, y0 + 18, fmt("HP %d/%d    PP %d/%d", ci.hp, ci.maxHp, ci.pp, ci.maxPp), col::text);
-  {
+  int ex = c.text(10 + c.textWidth(ci.name) + 8, y0 + 4, fmt("Level %d   Exp %u", ci.level, ci.exp), col::text);
+  {   // how much more for the next level, right beside the experience
     int nx = g_.expToNext(ci);
-    std::string t = nx < 0 ? std::string("Top level") : fmt("%d exp to next level", nx);
-    c.text(c.w() - 10 - c.textWidth(t), y0 + 18, t, col::accent);
+    std::string t = nx < 0 ? std::string("(top level)") : fmt("(%d to next level)", nx);
+    c.text(ex + 8, y0 + 4, t, 0x6aa8ff);
   }
+  c.text(10, y0 + 18, fmt("HP %d/%d    PP %d/%d", ci.hp, ci.maxHp, ci.pp, ci.maxPp), col::text);
   c.fill(8, y0 + 34, c.w() - 16, 1, col::dim);
   static const char* sn[7] = {"Offense", "Defense", "Speed", "Guts", "Vitality", "IQ", "Luck"};
   int sv[7] = {ci.offense, ci.defense, ci.speed, ci.guts, ci.vitality, ci.iq, ci.luck};
@@ -831,8 +831,9 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
     count++;
   }
   if (!count) c.text(124, y0 + 52, "(empty)", col::dim);
-  c.text(10, foot + 6, fmt("Wallet  $%u", g_.money()), col::text);
-  c.text(150, foot + 6, fmt("ATM  $%u", g_.bank()), col::text);
+  const uint32_t moneyGreen = 0x6ad46a;
+  c.text(c.text(10, foot + 6, "Wallet  ", col::text), foot + 6, fmt("$%u", g_.money()), moneyGreen);
+  c.text(c.text(150, foot + 6, "ATM  ", col::text), foot + 6, fmt("$%u", g_.bank()), moneyGreen);
   { std::string t = "Whole party"; c.text(c.w() - 10 - c.textWidth(t), foot + 6, t, col::dim); }
   int md, mt, sd, st;
   guide_.counts(t_, md, mt, sd, st);
