@@ -155,6 +155,7 @@ int main(int argc, char** argv) {
       }
       writePng(n, cv.data(), cv.w(), cv.h(), 1);
     }
+    else if (cmd == "fought") { int a, b; is >> a >> b; for (int i = a; i <= b; i++) eng.tracker().fought[i] = 1; }   // met, not beaten
     else if (cmd == "seen") { int a, b; is >> a >> b; for (int i = a; i <= b && i < 256; i++) eng.tracker().enemiesSeen.set(i); }   // mark enemies met
     else if (cmd == "doors") { int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1; for (auto& d : eng.game().doorLinks()) if (d.sx >= x0 && d.sx <= x1 && d.sy >= y0 && d.sy <= y1) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }
     else if (cmd == "indoor") { const auto& p = eng.ui().indoorPlan(); printf("indoor %d rooms %d unknown %zu key %d,%d pos %d,%d\n", p.indoor(), p.rooms(), p.unknown().size(), p.keyX(), p.keyY(), eng.game().posX(), eng.game().posY()); printf("  %s\n", p.describe().c_str()); }

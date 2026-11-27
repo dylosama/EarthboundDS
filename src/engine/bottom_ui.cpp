@@ -462,16 +462,25 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       c.frame(rx + 7, 11, pw - 14, H - 14, kCursor);
       c.frame(rx + 8, 12, pw - 16, H - 16, kCursor);
     }
-    int sc = c.textWidth(f.name, 2) <= pw - 24 ? 2 : 1;
-    outlined(c, rx + (pw - c.textWidth(f.name, sc)) / 2, 30, f.name, f.target ? kCursor : 0xf7f7f7, sc);
+    // the enemy as it looks in battle on the left; its name and HP beside it
+    const int sx = rx + 12, sw = 58, colX = rx + 76, colW = pw - 88;
+    c.blitFit(enemyLook(f.id), sx, 16, sw, H - 24, f.known ? 0 : 0x141020);   // a silhouette until defeated once
+    uint32_t nc = f.target ? kCursor : 0xf7f7f7;
+    if (c.textWidth(f.name, 2) <= colW) outlined(c, colX, 22, f.name, nc, 2);
+    else if (c.textWidth(f.name) <= colW) outlined(c, colX, 26, f.name, nc);
+    else {   // a long name over two lines
+      size_t cut = f.name.rfind(' ', f.name.size() / 2 + 4);
+      if (cut == std::string::npos) cut = f.name.size() / 2;
+      outlined(c, colX, 18, f.name.substr(0, cut), nc);
+      outlined(c, colX, 32, f.name.substr(cut + (f.name[cut] == ' ')), nc);
+    }
     // its HP on the same meter as the party's ("?" until defeated once)
     int dg = std::max(3, (int)std::to_string(std::max(f.maxHp, f.hp)).size());
     int rw = roller(c, 0, 0, 0, 0, false, dg);
     std::string tot = f.known ? fmt("/%d", f.maxHp) : std::string("/???");
-    int ex = rx + (pw - rw - c.textWidth(tot) + 20) / 2;
-    outlined(c, ex - 20, 68 + 6, "HP", 0xf7f7f7);
-    roller(c, ex, 68, f.hp, 0x101010, true, dg, false, !f.known);
-    outlined(c, ex + rw + 3, 68 + 12, tot, 0xf7f7f7);
+    outlined(c, colX, 52, "HP", 0xf7f7f7);
+    roller(c, colX, 66, f.hp, 0x101010, true, dg, false, !f.known);
+    outlined(c, colX + rw + 3, 66 + 12, tot, 0xf7f7f7);
   } else {
     for (int i = 0; i < n && 14 + (i + 1) * rowH <= H; i++) {
       const auto& f = b.foes[i];
@@ -481,8 +490,10 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
         if (blink) c.frame(rx + 10, y - 3, pw - 20, rowH - 2, kCursor);
       }
       uint32_t tc = f.target ? kCursor : 0xf7f7f7;
+      c.setClip(rx + 10, y - 3, rx + pw - 10, y + rowH - 5);
+      c.blitFit(enemyLook(f.id), rx + 12, y - 3, 22, rowH - 2, f.known ? 0 : 0x141020);   // a small picture of it
       c.setClip(rx + 10, y, rx + pw - 88, y + rowH);
-      outlined(c, rx + 14, y + 1, f.name, tc);
+      outlined(c, rx + 38, y + 1, f.name, tc);
       c.resetClip();
       int dg = std::max(3, (int)std::to_string(std::max(f.maxHp, f.hp)).size());
       int rw = roller(c, 0, 0, 0, 0, false, dg, true);
@@ -1349,68 +1360,77 @@ const Image& BottomUI::enemyLook(int id) {
   return g_.sprite(group, it->second / 2, it->second & 1);
 }
 
+// Stats: every item / enemy of the game as a grid of tiles, scrollable. Items you have held
+// show their icon; enemies you have defeated show as they look in battle, ones you have
+// only met as a silhouette, the rest as "?". Tap one for its card underneath.
 void BottomUI::drawList(Canvas& c, bool items) {
   int idx = items ? 0 : 1;
   int top = kContentY + 24, bottom = c.h() - 2;
-  // Enemies: a card for the selected (met) enemy under the list.
-  if (!items && enemySel_ > 0 && t_.enemiesSeen[enemySel_]) {
-    int ch = 92, cy = bottom - ch;
+  auto met = [&](int id) { auto f = t_.fought.find(id); return f != t_.fought.end() && f->second > 0; };
+  int sel = items ? itemSel_ : enemySel_;
+  if (items && sel > 0 && !t_.itemsHeld[sel]) sel = itemSel_ = 0;
+  if (!items && sel > 0 && !t_.enemiesSeen[sel] && !met(sel)) sel = enemySel_ = 0;
+  if (sel > 0) {
+    int ch = items ? 112 : 92, cy = bottom - ch;
     bottom = cy - 3;
-    EnemyInfo e = g_.enemyInfo(enemySel_);
-    c.panel(2, cy, c.w() - 4, ch, col::panelHi, col::accent);
-    c.text(12, cy + 5, g_.enemyName(enemySel_), col::accent);
-    auto f = t_.fought.find(enemySel_);
-    int times = f == t_.fought.end() ? 0 : f->second;
-    std::string tf = times == 1 ? "Fought once" : fmt("Fought %d times", times);
-    c.text(c.w() - 12 - c.textWidth(tf), cy + 5, tf, col::dim);
-    struct S { const char* k; long v; } st[] = {{"HP", e.hp}, {"PP", e.pp}, {"Offense", e.offense}, {"Defense", e.defense},
-                                                {"Speed", e.speed}, {"EXP", (long)e.exp}, {"Money", e.money}};
-    c.panel(8, cy + 22, 54, 64, 0x6a6490, 0x8a84b0);
-    c.blitFit(enemyLook(enemySel_), 9, cy + 22, 52, 62);   // as it looks on the field
-    for (int i = 0; i < 7; i++) {
-      int x = 68 + (i % 4) * 86, y = cy + 24 + (i / 4) * 18;
-      c.text(x, y, st[i].k, col::dim);
-      std::string v = i == 6 ? fmt("$%ld", st[i].v) : fmt("%ld", st[i].v);
-      c.text(x + 80 - c.textWidth(v), y, v, col::text);
+    if (items) drawItemCard(c, 2, cy, c.w() - 4, ch, sel);
+    else {
+      c.panel(2, cy, c.w() - 4, ch, col::panelHi, col::accent);
+      auto f = t_.fought.find(sel);
+      int times = f == t_.fought.end() ? 0 : f->second;
+      std::string tf = times == 1 ? "Fought once" : fmt("Fought %d times", times);
+      c.text(c.w() - 12 - c.textWidth(tf), cy + 5, tf, col::dim);
+      c.text(12, cy + 5, g_.enemyName(sel), col::accent);
+      c.panel(8, cy + 22, 54, 64, 0x6a6490, 0x8a84b0);
+      if (t_.enemiesSeen[sel]) {
+        EnemyInfo e = g_.enemyInfo(sel);
+        c.blitFit(enemyLook(sel), 9, cy + 22, 52, 62);
+        struct S { const char* k; long v; } st[] = {{"HP", e.hp}, {"PP", e.pp}, {"Offense", e.offense}, {"Defense", e.defense},
+                                                    {"Speed", e.speed}, {"EXP", (long)e.exp}, {"Money", e.money}};
+        for (int i = 0; i < 7; i++) {
+          int x = 68 + (i % 4) * 86, y = cy + 24 + (i / 4) * 18;
+          c.text(x, y, st[i].k, col::dim);
+          std::string v = i == 6 ? fmt("$%ld", st[i].v) : fmt("%ld", st[i].v);
+          c.text(x + 80 - c.textWidth(v), y, v, col::text);
+        }
+        std::string drop = g_.itemIsReal(e.drop) ? "May drop:  " + g_.itemName(e.drop) : std::string("Drops nothing");
+        c.text(68, cy + 66, drop, g_.itemIsReal(e.drop) ? col::text : col::dim);
+      } else {   // met but never beaten: only its outline
+        c.blitFit(enemyLook(sel), 9, cy + 22, 52, 62, 0x141020);
+        c.textWrap(68, cy + 30, c.w() - 84, "Defeat it once to learn its HP, stats and what it may drop.", col::dim);
+      }
     }
-    std::string drop = g_.itemIsReal(e.drop) ? "May drop:  " + g_.itemName(e.drop) : std::string("Drops nothing");
-    c.text(68, cy + 66, drop, g_.itemIsReal(e.drop) ? col::text : col::dim);
   }
   c.panel(2, top, c.w() - 4, bottom - top, col::panel, col::border);
   c.setClip(4, top + 2, c.w() - 4, bottom - 2);
-  int n = 0, total = items ? kNumItems : kNumEnemies;
+  const int cols = items ? 10 : 6, tw = (c.w() - 12) / cols, th = items ? tw : tw;
   int& sc = listScroll_[idx];
-  const int rowH = items ? 18 : 26;   // room for an item's icon / an enemy's sprite
+  int n = 0, total = items ? kNumItems : kNumEnemies;
   for (int i = 1; i < total; i++) {
     bool real = items ? g_.itemIsReal(i) : g_.enemyIsReal(i);
     if (!real) continue;
-    bool have = items ? t_.itemsHeld[i] : t_.enemiesSeen[i];
-    int x = 10 + (n & 1) * 200, y = top + 5 + (n >> 1) * rowH - sc;
-    if (y > top - rowH && y < bottom) {
-      int ty = y + (rowH - 14) / 2;   // text centred in the row
-      c.text(x, ty, fmt("%03d", n + 1), col::dim);
-      bool sel = !items && i == enemySel_;
-      if (sel) c.fill(x + 22, y - 1, 170, rowH, col::panelHi);
-      int nx = x + 26;
-      if (have && items) { c.blit(itemIcon(g_, i), x + 26, y); nx = x + 46; }
-      if (have && !items) {   // on a light tile, so dark ones (the Antoids) show
-        c.panel(x + 23, y, 26, rowH - 2, 0x6a6490, 0x8a84b0);
-        c.blitFit(enemyLook(i), x + 24, y - 1, 24, rowH - 2);
-        nx = x + 54;
-      }
-      if (!have) nx = items ? x + 46 : x + 54;
-      c.setClip(4, std::max(top + 2, y - 1), x + 194, std::min(bottom - 2, y + rowH));
-      c.text(nx, ty, have ? (items ? g_.itemName(i) : g_.enemyName(i)) : std::string("- - - - -"), have ? (sel ? col::accent : col::text) : 0x5a547a);
-      c.setClip(4, top + 2, c.w() - 4, bottom - 2);
-      if (!items && have && y >= top && y < bottom - 12) hit(x - 4, y - 1, 196, rowH, HEnemy, i);
-    }
+    int x = 6 + (n % cols) * tw, y = top + 4 + (n / cols) * th - sc;
     n++;
+    if (y + th <= top || y >= bottom) continue;
+    bool have = items ? (bool)t_.itemsHeld[i] : (bool)t_.enemiesSeen[i];
+    bool shadow = !items && !have && met(i);
+    bool on = i == sel;
+    c.panel(x + 1, y + 1, tw - 2, th - 2, have || shadow ? 0x2c2846 : 0x1a1730, on ? kCursor : have ? 0x5a547a : 0x34304a);
+    if (have && items) c.blit(itemIcon(g_, i), x + (tw - 32) / 2, y + (th - 32) / 2, 2);
+    else if (have || shadow) {
+      c.panel(x + 3, y + 3, tw - 6, th - 6, 0x6a6490, 0x6a6490);
+      c.blitFit(enemyLook(i), x + 4, y + 4, tw - 8, th - 8, shadow ? 0x141020 : 0);
+    } else {
+      std::string q = "?";
+      c.text(x + (tw - c.textWidth(q, 2)) / 2, y + (th - 24) / 2, q, 0x3a3458, 2);
+    }
+    if (!items) c.text(x + 5, y + 3, fmt("%d", n), have ? 0xf7f7f7 : 0x5a547a);
+    if ((have || shadow) && y >= top - th / 2 && y + th / 2 < bottom) hit(x, std::max(y, top), tw, th, items ? HItemCell : HEnemy, i);
   }
-  listMax_[idx] = std::max(0, ((n + 1) >> 1) * rowH + 10 - (bottom - top));
+  listMax_[idx] = std::max(0, ((n + cols - 1) / cols) * th + 8 - (bottom - top));
   sc = std::clamp(sc, 0, listMax_[idx]);
   c.resetClip();
 }
-
 void BottomUI::drawStats(Canvas& c) {
   static const char* pages[3] = {"Overview", "Items", "Enemies"};
   int np = 3;
@@ -1576,6 +1596,7 @@ void BottomUI::tap(int x, int y) {
         break;
       }
       case HEnemy: enemySel_ = enemySel_ == h.arg ? 0 : h.arg; break;
+      case HItemCell: itemSel_ = itemSel_ == h.arg ? 0 : h.arg; break;
       case HToggle: {
         bool* v[7] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus};
         if (h.arg >= 0 && h.arg < 7) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
