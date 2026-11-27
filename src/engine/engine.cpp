@@ -898,7 +898,22 @@ void Engine::runFrame(bool shown) {
   for (int y = 0; y < 224; y++)
     memcpy(&top_[y * topW_], &ppu->widePixels[y * PPU_WIDE_W + off], topW_ * sizeof(uint32_t));
   computeSmoothScroll();
-  // Only track once a real game is in progress: the title screen's attract demo
+  // Fades to a colour (the white flash when the party is sent home, and the like): the
+  // whole picture lifts, so even its darkest pixel is bright, while a normal scene always
+  // has near-black outlines somewhere. Follow that in the margins and on the bottom screen.
+  {
+    int minLum = 255; long r = 0, g = 0, b = 0, total = 0;
+    for (int y = 4; y < 224; y += 11)
+      for (int x = wideExtra_ + 3; x < wideExtra_ + 256; x += 9) {
+        uint32_t p = top_[y * topW_ + x];
+        int pr = p >> 16 & 255, pg = p >> 8 & 255, pb = p & 255;
+        minLum = std::min(minLum, (pr + pg + pb) / 3);
+        r += pr; g += pg; b += pb; total++;
+      }
+    fadeMix_ = std::max(0, std::min(256, (minLum - 36) * 256 / (200 - 36)));
+    if (fadeMix_ > 0) flatColor_ = (uint32_t)(r / total) << 16 | (uint32_t)(g / total) << 8 | (uint32_t)(b / total);
+    snes_->ppu->wideBackdrop = fadeMix_ > 0;
+  }  // Only track once a real game is in progress: the title screen's attract demo
   // loads demo parties and story flags that must not tick objectives.
   // Between the file-select menu and the first view of the game world, party memory
   // can still hold the title demo's party, so nothing is tracked or shown from it.
@@ -941,6 +956,9 @@ void Engine::runFrame(bool shown) {
   auto u0 = std::chrono::steady_clock::now();
   chooseBottomScreen();
   ui_.draw(canvas_, frame_);
+  // The bottom screen joins the top screen's fades to a colour, easing back afterwards.
+  flatMix_ = std::max(fadeMix_, flatMix_ - 16);
+  if (flatMix_ > 0) canvas_.blendAll(flatColor_, flatMix_);
   auto u1 = std::chrono::steady_clock::now();
   double emu = std::chrono::duration<double, std::milli>(t1 - t0).count();
   double ui = std::chrono::duration<double, std::milli>(u1 - u0).count();

@@ -78,6 +78,7 @@ Ppu* ppu_init(Snes* snes) {
   ppu->snes = snes;
   ppu->wideExtra = 0;
   ppu->wideWrap = 0;
+  ppu->wideBackdrop = false;
   ppu->frameStartHook = NULL;
   ppu->frameStartUser = NULL;
   ppu->snapSrc = NULL;
@@ -343,7 +344,9 @@ static void ppu_handlePixel(Ppu* ppu, int x, int y) {
     ppu->lastMainLayer = mainLayer;
     // widescreen margins with nothing drawn in them stay black: the original game never
     // shows its backdrop colour there, and on fixed screens it is often a bright one
-    if((x < 0 || x > 255) && mainLayer == 5) { r = g = b = 0; }
+    // (the field map is laid out for the wide view, and a one-colour frame is a fade or
+    // flash, so those keep the backdrop colour)
+    if((x < 0 || x > 255) && mainLayer == 5 && !ppu->bgLayer[0].tilemapWider && !ppu->wideBackdrop) { r = g = b = 0; }
     bool colorWindowState = ppu->winAny[5] && ppu->winLine[5][x + PPU_WIDE_MAX];
     if(
       ppu->clipMode == 3 ||

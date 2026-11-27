@@ -31,6 +31,14 @@ class Canvas {
   void resetClip() { cx0_ = 0; cy0_ = 0; cx1_ = w_; cy1_ = h_; }
 
   void clear(uint32_t c);
+  void blendAll(uint32_t c, int a256) {   // mix every pixel towards c (a256 = 0..256)
+    for (uint32_t& p : px_) {
+      uint32_t r = ((p >> 16 & 255) * (256 - a256) + (c >> 16 & 255) * a256) >> 8;
+      uint32_t g = ((p >> 8 & 255) * (256 - a256) + (c >> 8 & 255) * a256) >> 8;
+      uint32_t b = ((p & 255) * (256 - a256) + (c & 255) * a256) >> 8;
+      p = r << 16 | g << 8 | b;
+    }
+  }
   void fill(int x, int y, int w, int h, uint32_t c);
   void frame(int x, int y, int w, int h, uint32_t c);            // 1px outline
   void panel(int x, int y, int w, int h, uint32_t bg, uint32_t border); // rounded window
