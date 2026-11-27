@@ -764,8 +764,11 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   for (int i = 0; i < 4; i++) {
     int x = 2 + i * (cw + gap), y = kContentY;
     bool sel = i == selMember_ && i < n;
-    c.panel(x, y, cw, ch, sel ? col::panelHi : col::panel, i < n ? (sel ? col::accent : col::border) : col::dim);
-    if (i >= n) continue;
+    if (i >= n) { c.panel(x, y, cw, ch, col::panel, col::dim); continue; }
+    // the battle screen's window and meters, on a plain inside
+    gameFrame(c, x, y, cw, ch, true);
+    c.fill(x + 5, y + 5, cw - 10, ch - 10, sel ? 0x2a2450 : 0x161230);
+    if (sel) c.frame(x + 4, y + 4, cw - 8, ch - 8, kCursor);
     hit(x, y, cw, ch, HMember, i);
     CharInfo ci = g_.character(members[i]);
     bool down = ci.status[0] == 1;  // unconscious
@@ -774,15 +777,19 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
     static const int turn[8] = {2, 2, 2, 3, 2, 2, 2, 1};
     int dir = sel && !down ? turn[(frame / 90) & 7] : 2;
     const Image& sp = g_.sprite(heroSprite(members[i]), dir, step);
-    c.blit(sp, x + 5 + (32 - sp.w * 2) / 2, y + 8 + (48 - sp.h * 2), 2, down);
-    c.text(x + 40, y + 3, ci.name, col::text);
-    c.text(x + 40, y + 16, fmt("Lv %d", ci.level), col::accent);
+    c.blit(sp, x + 6 + (32 - sp.w * 2) / 2, y + ch - 8 - sp.h * 2, 2, down);
+    outlined(c, x + 42, y + 7, ci.name, sel ? kCursor : 0xf7f7f7);
+    outlined(c, x + 42, y + 19, fmt("Lv %d", ci.level), 0xd8d8d8);
     bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
-    c.text(x + 40, y + 32, fmt("%d", ci.hp), low ? col::hpLow : col::text);
-    c.bar(x + 40, y + 46, 54, 3, ci.hp, ci.maxHp, low ? col::hpLow : col::hp, col::barBg);
-    c.text(x + 40, y + 50, fmt("%d", ci.pp), col::text);
-    c.bar(x + 40, y + 64, 54, 3, ci.pp, ci.maxPp, col::pp, col::barBg);
-    c.text(x + 6, y + 60, "HP/PP", col::dim);
+    // rolling meters like the battle screen's: HP, and PP for those who have it
+    int my = ci.maxPp > 0 ? y + 35 : y + 45;
+    int mx = x + cw - 7 - roller(c, 0, 0, 0, 0, false, 3, true);
+    outlined(c, mx - 15, my + 3, "HP", 0xf7f7f7);
+    roller(c, mx, my, rolled(members[i] * 2, ci.hpRoll), low ? 0xd02828 : 0x101010, true, 3, true);
+    if (ci.maxPp > 0) {
+      outlined(c, mx - 15, my + 22, "PP", 0xf7f7f7);
+      roller(c, mx, my + 19, rolled(members[i] * 2 + 1, ci.ppRoll), 0x101010, true, 3, true);
+    }
   }
   // detail for the selected member
   CharInfo ci = g_.character(members[selMember_]);
