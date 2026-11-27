@@ -16,7 +16,9 @@ void WorldMap::capture(const uint32_t* px, int cols, int rows, int mx0, int my0)
       if (mx < 0) continue;
       uint32_t v32 = px[r * cols + c];
       uint16_t v = (uint16_t)(((v32 >> 8) & 0xf800) | ((v32 >> 5) & 0x07e0) | ((v32 >> 3) & 0x001f));
-      if (!v) v = 1;   // keep pure black distinct from "never seen"
+      // Black is the void around rooms indoors (and outside the drawn screen): never
+      // record it, or each room's surroundings paint over the rooms packed next to it.
+      if (!v) continue;
       if (!ch || mx / kChunk != chunkX) {   // one lookup per chunk, not per pixel
         chunkX = mx / kChunk;
         ch = &chunks_[key(chunkX, my / kChunk)];
@@ -66,6 +68,7 @@ bool WorldMap::load(const std::string& path) {
     Chunk ch;
     ch.px.resize(kChunk * kChunk);
     if (std::fread(ch.px.data(), 2, kChunk * kChunk, f) != (size_t)kChunk * kChunk) break;
+    for (auto& p : ch.px) if (p == 1) p = 0;   // older maps stored the black void as seen: forget it
     chunks_[k] = std::move(ch);
   }
   std::fclose(f);
