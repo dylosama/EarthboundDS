@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <sstream>
+#include "fileio.h"
 extern "C" {
 #include "snes.h"
 }
@@ -45,9 +47,10 @@ static Settings readSettings(const std::string& path) {
 }
 
 static void writeSettings(const std::string& path, const Settings& s) {
-  std::ofstream f(path);
+  std::ostringstream f;
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
     << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\n";
+  writeFileAtomicLater(path, f.str());
 }
 
 void Engine::applySettings() {
@@ -90,6 +93,7 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   refreshStateSlots();
   ui_.setResume(std::ifstream(saveDir_ + "/resume.st").good());
   lastSram_ = readFile(srmPath_);
+  if (lastSram_.empty()) lastSram_ = readFile(srmPath_ + ".new");   // an older version stopped mid-swap
   if (!lastSram_.empty()) snes_loadBattery(snes_, lastSram_.data(), (int)lastSram_.size());
   tracker_ = Tracker();
   tracker_.load(trkPath_);
@@ -1223,38 +1227,29 @@ void Engine::runFrame(bool shown) {
   double ui = std::chrono::duration<double, std::milli>(u1 - u0).count();
   if (emu > timeEmu_) timeEmu_ = emu;
   if (ui > timeUi_) timeUi_ = ui;
-  if (frame_ % 600 == 0) flush();
+  if (frame_ % 600 == 0) flush(frame_ % 3600 == 0, true);   // the map (larger) once a minute
   // Every minute of play, refresh the resume snapshot (copied here, written off-thread),
   // so even a forced close loses at most a minute.
   if (frame_ % 3600 == 0 && playing && !namingSeq_ && !powerOff_) {
     auto st = std::make_shared<std::vector<uint8_t>>(4 << 20);
     st->resize(snes_saveState(snes_, st->data()));
     std::string path = saveDir_ + "/resume.st";
-    std::thread([st, path] { std::ofstream(path, std::ios::binary).write((const char*)st->data(), st->size()); }).detach();
+    writeFileAtomicLater(path, std::string(st->begin(), st->end()));
   }
 }
 
 void Engine::audio(int16_t* out, int frames) { if (snes_) snes_setSamples(snes_, out, frames); }
 
-void Engine::saveBattery() {
+void Engine::saveBattery(bool later) {
   std::vector<uint8_t> buf(0x20000);
   int n = snes_saveBattery(snes_, buf.data());
   if (n <= 0) return;
   buf.resize(n);
   if (buf == lastSram_) return;
-  // Write a new file and swap it in, so a failed or interrupted write never damages
-  // the save; only a save that really reached storage counts as written (else retry).
-  std::string tmp = srmPath_ + ".new";
-  bool ok;
-  {
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    ok = f && f.write((const char*)buf.data(), n) && f.flush();
-  }
-  if (ok) {
-    std::remove(srmPath_.c_str());   // also clears a file this app may not overwrite
-    ok = std::rename(tmp.c_str(), srmPath_.c_str()) == 0;
-  }
-  if (ok) lastSram_ = buf;
+  // A failed or interrupted write never damages the save (see writeFileAtomic); only a
+  // save that really reached storage counts as written (else it is tried again).
+  if (later) { writeFileAtomicLater(srmPath_, std::string(buf.begin(), buf.end())); lastSram_ = buf; }
+  else if (writeFileAtomic(srmPath_, buf.data(), buf.size())) lastSram_ = buf;
 }
 
 // The app is going to the background or closing: if a game is under way, keep an
@@ -1266,17 +1261,18 @@ void Engine::suspend() {
     saveState(saveDir_ + "/resume.st");
 }
 
-void Engine::flush() {
+void Engine::flush(bool all, bool later) {
   if (!snes_) return;
-  saveBattery();
-  if (tracker_.dirty || frame_ % 600 == 0) tracker_.save(trkPath_);
-  if (map_.dirty()) map_.save(mapPath_);
+  if (!later) waitForWrites();   // nothing queued may land after these
+  saveBattery(later);
+  if (tracker_.dirty || frame_ % 600 == 0) tracker_.save(trkPath_, later);
+  if (all && map_.dirty()) map_.save(mapPath_, later);
 }
 
 bool Engine::saveState(const std::string& path) {
   std::vector<uint8_t> st(4 << 20);
   int n = snes_saveState(snes_, st.data());
-  return (bool)std::ofstream(path, std::ios::binary).write((const char*)st.data(), n);
+  return n > 0 && writeFileAtomic(path, st.data(), (size_t)n);
 }
 bool Engine::loadState(const std::string& path) {
   auto st = readFile(path);

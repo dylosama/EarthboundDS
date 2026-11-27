@@ -1,0 +1,74 @@
+#include "fileio.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <cstdio>
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace ebt {
+
+bool writeFileAtomic(const std::string& path, const void* data, size_t size) {
+  static std::atomic<unsigned> serial{0};
+  std::string tmp = path + ".new" + std::to_string(serial++);
+  FILE* f = std::fopen(tmp.c_str(), "wb");
+  if (!f) return false;
+  bool ok = (size == 0 || std::fwrite(data, 1, size, f) == size) && std::fflush(f) == 0;
+#if defined(_WIN32)
+  ok = ok && _commit(_fileno(f)) == 0;
+#else
+  ok = ok && fsync(fileno(f)) == 0;   // on storage before it replaces the old file
+#endif
+  ok = std::fclose(f) == 0 && ok;
+  if (ok && std::rename(tmp.c_str(), path.c_str()) != 0) {
+    // (Windows cannot rename over an existing file)
+    std::remove(path.c_str());
+    ok = std::rename(tmp.c_str(), path.c_str()) == 0;
+  }
+  if (!ok) std::remove(tmp.c_str());
+  return ok;
+}
+
+namespace {
+std::mutex gMu;
+std::condition_variable gCv;
+std::deque<std::pair<std::string, std::string>> gQueue;
+bool gBusy = false, gStarted = false;
+
+void writer() {
+  std::unique_lock<std::mutex> l(gMu);
+  for (;;) {
+    gCv.wait(l, [] { return !gQueue.empty(); });
+    auto job = std::move(gQueue.front());
+    gQueue.pop_front();
+    gBusy = true;
+    l.unlock();
+    writeFileAtomic(job.first, job.second);
+    l.lock();
+    gBusy = false;
+    gCv.notify_all();
+  }
+}
+}  // namespace
+
+void writeFileAtomicLater(const std::string& path, std::string data) {
+  std::lock_guard<std::mutex> l(gMu);
+  if (!gStarted) { std::thread(writer).detach(); gStarted = true; }
+  for (auto& q : gQueue)
+    if (q.first == path) { q.second = std::move(data); return; }
+  gQueue.emplace_back(path, std::move(data));
+  gCv.notify_all();
+}
+
+void waitForWrites() {
+  std::unique_lock<std::mutex> l(gMu);
+  gCv.wait(l, [] { return gQueue.empty() && !gBusy; });
+}
+
+}  // namespace ebt

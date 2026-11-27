@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <cstdio>
+#include "fileio.h"
 
 namespace ebt {
 
@@ -62,20 +63,21 @@ int32_t WorldMap::at(int mx, int my) const {
   return (int32_t)(((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2));
 }
 
-bool WorldMap::save(const std::string& path) {
-  FILE* f = std::fopen(path.c_str(), "wb");
-  if (!f) return false;
-  std::fwrite("EBMAP3", 1, 6, f);
+bool WorldMap::save(const std::string& path, bool later) {
+  std::string out;
+  auto put = [&](const void* p, size_t n) { out.append((const char*)p, n); };
+  put("EBMAP3", 6);
   uint32_t n = (uint32_t)chunks_.size();
-  std::fwrite(&n, 4, 1, f);
+  put(&n, 4);
   for (auto& kv : chunks_) {
-    std::fwrite(&kv.first, 4, 1, f);
-    std::fwrite(kv.second.px.data(), 2, kChunk * kChunk, f);
+    put(&kv.first, 4);
+    put(kv.second.px.data(), 2 * kChunk * kChunk);
   }
   n = (uint32_t)kind_.size();
-  std::fwrite(&n, 4, 1, f);
-  for (auto& kv : kind_) { std::fwrite(&kv.first, 4, 1, f); std::fwrite(&kv.second, 1, 1, f); }
-  std::fclose(f);
+  put(&n, 4);
+  for (auto& kv : kind_) { put(&kv.first, 4); put(&kv.second, 1); }
+  if (later) writeFileAtomicLater(path, std::move(out));
+  else if (!writeFileAtomic(path, out)) return false;
   dirty_ = false;
   return true;
 }

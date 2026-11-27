@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include "fileio.h"
 
 namespace ebt {
 
@@ -38,9 +39,8 @@ int Tracker::enemiesSeenCount(const GameData& g) const {
   return n;
 }
 
-bool Tracker::save(const std::string& path) {
-  std::ofstream f(path);
-  if (!f) return false;
+bool Tracker::save(const std::string& path, bool later) {
+  std::ostringstream f;
   f << "ebthor 1\n" << "frames " << playFrames << "\nmaxlevel " << maxLevel << "\n";
   f << "items " << itemsHeld.to_string() << "\nenemies " << enemiesSeen.to_string() << "\n";
   f << "members " << membersJoined.to_string() << "\n";
@@ -51,6 +51,8 @@ bool Tracker::save(const std::string& path) {
   for (auto& d : seen) f << "seen " << d << "\n";
   for (auto& d : hints) f << "hint " << d << "\n";
   for (auto& d : heard) f << "heard " << d << "\n";
+  if (later) writeFileAtomicLater(path, f.str());
+  else if (!writeFileAtomic(path, f.str())) return false;
   dirty = false;
   return true;
 }

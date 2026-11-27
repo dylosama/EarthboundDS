@@ -27,7 +27,7 @@ class WorldMap {
   void markKind(int mx0, int my0, int cols, int rows, bool indoor);
   int kindAt(int mx, int my) const;
   bool dirty() const { return dirty_; }
-  bool save(const std::string& path);
+  bool save(const std::string& path, bool later = false);   // later: on the background writer
   bool load(const std::string& path);
 
  private:

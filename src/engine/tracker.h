@@ -27,7 +27,7 @@ struct Tracker {
 
   void update(const GameData& g);    // call once per game frame
   bool load(const std::string& path);
-  bool save(const std::string& path);
+  bool save(const std::string& path, bool later = false);   // later: on the background writer
   int itemsHeldCount(const GameData& g) const;
   int enemiesSeenCount(const GameData& g) const;
   bool kindSeen(const GameData& g, int id) const;   // this enemy, or another entry for it, beaten

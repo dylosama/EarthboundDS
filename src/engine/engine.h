@@ -30,7 +30,7 @@ class Engine {
   void setWidescreen(int extraColumns);
   int widescreen() const { return wideExtra_; }
   void runFrame(bool shown = true);      // one 60 Hz game tick + UI redraw (shown = false: no drawing)
-  void flush();                          // write saves now (call on pause/exit)
+  void flush(bool all = true, bool later = false);   // write saves (all: the map too; later: in the background, else now and on storage, for pause/exit)
   void suspend();                        // flush, plus a resume snapshot if a game is under way
 
   // Video. Pixels are 0x00RRGGBB.
@@ -83,7 +83,7 @@ class Engine {
   bool saveState(const std::string& path);
 
  private:
-  void saveBattery();
+  void saveBattery(bool later);
   void driveKeyboard();        // feeds queued bottom-keyboard taps to the game
   void chooseBottomScreen();   // companion / ambient / keyboard / battle
   bool updateBattle();         // battle on screen: fills the battle view, returns false otherwise
