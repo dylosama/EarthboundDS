@@ -32,8 +32,13 @@ enum : uint32_t {
   kAttractSeqHi = 0xC4DCA0,        //   party via C4D9DD, so the tracker must ignore it
   kKeyboardLoop = 0xC1E7E5,        // naming keyboard: per-frame input call, D = its locals
   kTextChar = 0xC10CB6,            // window text printer: A = the game text code being drawn
+  kHaltLoop = 0xC1018C,            // the game waiting forever (after saving and choosing End: "power OFF")
   kMenuLoop = 0xC11BBB,            // menu selection: per-frame input check, D = its locals (D+0x20 = selected item)
 };
+
+bool Patches::halted() const {
+  return snes_ && haltFrame_ && snes_->frames - haltFrame_ <= 1;
+}
 
 bool Patches::menuActive() const {
   return menuSeen_ && snes_ && snes_->frames - menuFrame_ <= 2;
@@ -74,6 +79,7 @@ void Patches::onExec(void* mem, uint32_t pc) {
     gSelf->kbDp_ = s->cpu->dp; gSelf->kbFrame_ = s->frames; gSelf->kbSeen_ = true;
     return;
   }
+  if (pc == kHaltLoop) { gSelf->haltFrame_ = ((Snes*)mem)->frames; return; }
   if (pc == kMenuLoop) {
     Snes* s = (Snes*)mem;
     gSelf->menuDp_ = s->cpu->dp; gSelf->menuFrame_ = s->frames; gSelf->menuSeen_ = true;

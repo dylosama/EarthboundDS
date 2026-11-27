@@ -728,7 +728,8 @@ void Engine::runFrame(bool shown) {
   if (!snes_) return;
   int req = ui_.takeStateRequest();   // between frames, never mid-frame
   if (req > 0) { saveState(statePath(req)); refreshStateSlots(); }
-  if (req == -BottomUI::kResetSlot) { flush(); snes_reset(snes_, false); patches_.setInGame(false); powerOff_ = false; startFlow_ = namingSeq_ = newGame_ = false; }
+  if (req == -BottomUI::kResetSlot) { flush(); snes_reset(snes_, true); patches_.setInGame(false); powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
+    std::remove((saveDir_ + "/resume.st").c_str()); ui_.setResume(false); startFlow_ = namingSeq_ = newGame_ = false; }
   if (req == -BottomUI::kResumeSlot) { if (loadState(saveDir_ + "/resume.st")) ui_.setResume(false); }
   else if (req < 0) loadState(statePath(-req));
   for (int b = 0; b < 12; b++)   // timed holds from the debug interface
@@ -773,8 +774,13 @@ void Engine::runFrame(bool shown) {
   if (!printed.empty()) {
     const std::string& t = guide_.recentText();
     size_t at = t.rfind("poweroffinsteadofjustpressingreset");
-    if (at != std::string::npos && t.size() - at < 60) powerOff_ = true;
+    if (at != std::string::npos && t.size() - at < 60) powerOff_ = powerOffSaved_ = true;
   }
+  // Also when a snapshot is loaded at that screen: the game spinning in its wait-forever
+  // loop for a whole second means it is waiting for the power switch.
+  haltFrames_ = patches_.halted() ? haltFrames_ + 1 : 0;
+  if (haltFrames_ >= 60) powerOff_ = true;
+  ui_.setPowerOffSaved(powerOffSaved_);
   if (playing) {
     tracker_.update(game_);
     if (frame_ % 30 == 0) {
@@ -803,7 +809,7 @@ void Engine::runFrame(bool shown) {
   if (frame_ % 600 == 0) flush();
   // Every minute of play, refresh the resume snapshot (copied here, written off-thread),
   // so even a forced close loses at most a minute.
-  if (frame_ % 3600 == 0 && playing && !namingSeq_) {
+  if (frame_ % 3600 == 0 && playing && !namingSeq_ && !powerOff_) {
     auto st = std::make_shared<std::vector<uint8_t>>(4 << 20);
     st->resize(snes_saveState(snes_, st->data()));
     std::string path = saveDir_ + "/resume.st";
@@ -839,7 +845,7 @@ void Engine::saveBattery() {
 void Engine::suspend() {
   if (!snes_) return;
   flush();
-  if (patches_.inGame() && game_.partyMember(0) && !startFlow_ && !namingSeq_)
+  if (patches_.inGame() && game_.partyMember(0) && !startFlow_ && !namingSeq_ && !powerOff_)
     saveState(saveDir_ + "/resume.st");
 }
 
@@ -862,7 +868,7 @@ bool Engine::loadState(const std::string& path) {
     patches_.setInGame(game_.partyMember(0) != 0);
     // a snapshot starts mid-game: no naming flow, no opening in progress
     startFlow_ = namingSeq_ = newGame_ = kbSigValid_ = false;
-    powerOff_ = false;
+    powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
     lastFileSelects_ = patches_.fileSelectCount();
   }
   return ok;

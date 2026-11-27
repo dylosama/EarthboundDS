@@ -23,6 +23,8 @@ class Patches {
   bool keyboardActive() const;
   // Any game menu waiting for a choice: its selection loop runs every frame.
   bool menuActive() const;
+  // The game is spinning in its wait-forever loop (it wants the power switched off).
+  bool halted() const;
   uint16_t menuDp() const { return menuDp_; }
   uint16_t keyboardDp() const { return kbDp_; }
   // Game text codes printed since the last call (every character the game draws in a window).
@@ -37,6 +39,7 @@ class Patches {
   int fileSelects_ = 0;
   uint16_t kbDp_ = 0;
   uint16_t menuDp_ = 0;
+  uint32_t haltFrame_ = 0;
   uint32_t menuFrame_ = 0;
   bool menuSeen_ = false;
   uint32_t kbFrame_ = 0;

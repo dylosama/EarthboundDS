@@ -110,6 +110,7 @@ class BottomUI {
   static const int kResumeSlot = 99;
   static const int kResetSlot = 98;     // soft reset back to the title screen
   void setResume(bool available) { resume_ = available; }
+  void setPowerOffSaved(bool v) { powerOffSaved_ = v; }
   int takeStateRequest() { int r = stateReq_; stateReq_ = 0; return r; }
   // Keyboard cells the player tapped, as game cursor positions (x, y); the engine
   // moves the game's cursor there and presses A, so the game does the typing.
@@ -121,7 +122,7 @@ class BottomUI {
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
-  bool resume_ = false;
+  bool resume_ = false, powerOffSaved_ = false;
   void drawMap(Canvas& c, uint64_t frame);
   const WorldMap* wmap_ = nullptr;
   int mapZoom_ = 2;              // index into the zoom levels
