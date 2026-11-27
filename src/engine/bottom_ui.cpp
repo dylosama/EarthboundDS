@@ -1560,7 +1560,6 @@ void BottomUI::drawAdventure(Canvas& c) {
       if (showHint) c.textWrap(tx, oy + 15 + lines * 13 + 4, tw, "Hint: " + o.hint, 0xc8b878);
       if (stepLines) {   // the steps: ticked when done, the current one lit
         int y = oy + 15 + lines * 13 + 4 + (hintLines ? hintLines * 13 + 4 : 0);
-        c.fill(tx + 4, y - 2, 1, stepLines * 13 + 2, col::dim);
         for (auto* s : steps) {
           if (!t_.unlocked.count(s->id)) continue;
           bool sd = done || t_.done.count(s->id);
