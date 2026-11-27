@@ -840,16 +840,20 @@ void BottomUI::drawMenuScreen(Canvas& c, uint64_t frame) {
   for (int y = 0; y < c.h(); y += 12)
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
   if (pressedTimer_ > 0) pressedTimer_--;
-  int padY = c.h() - 50;
+  // Just the choices: tap one to pick it (the Thor's own buttons still move and cancel).
   if (menu_.goods) {
-    int cardH = 104, cardY = padY - 6 - cardH;
+    int cardH = 104, cardY = c.h() - 4 - cardH;
     drawMenuItems(c, menu_, 4, 4, c.w() - 8, cardY - 10, frame, true);
     int id = menu_.cur >= 0 ? menu_.items[menu_.cur].itemId : 0;
     drawItemCard(c, 4, cardY, c.w() - 8, cardH, id);
   } else {
-    drawMenuItems(c, menu_, 4, 4, c.w() - 8, padY - 12, frame, true);
+    // a few choices (Yes / No and the like) sit in the middle of the screen
+    std::set<int> ys;
+    for (const auto& it : menu_.items) ys.insert(it.y);
+    int rows = std::max(1, (int)ys.size());
+    int h = std::min(c.h() - 8, rows * 50 - 4);
+    drawMenuItems(c, menu_, 4, (c.h() - h) / 2, c.w() - 8, h, frame, true);
   }
-  drawPad(c, padY);
 }
 // After "End" on the phone: the original wants the console switched off. Offer the reset.
 void BottomUI::drawPowerOff(Canvas& c) {
