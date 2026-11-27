@@ -23,7 +23,7 @@ static std::string fmt(const char* f, ...) {
   return buf;
 }
 
-static const int kTabH = 24, kContentY = 28;
+static const int kTabH = 32, kContentY = 36;   // tabs tall enough to tap easily
 
 // ---- naming keyboard -------------------------------------------------------
 // Mirrors the game's own name-entry grid. gx/gy are the game's cursor values
@@ -216,7 +216,7 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
     c.panel(x, 1, w, kTabH, sel ? col::panelHi : pulse ? 0x4a3a20 : col::panel,
             sel || badge ? col::accent : col::dim);
     int lw = c.textWidth(names[i]);
-    c.text(x + (w - lw) / 2, 5, names[i], sel || badge ? col::accent : col::text);
+    c.text(x + (w - lw) / 2, 1 + (kTabH - 13) / 2, names[i], sel || badge ? col::accent : col::text);
     if (badge) { c.fill(x + w - 7, 3, 5, 5, col::mainC); c.fill(x + w - 6, 2, 3, 7, col::mainC); }
     hit(x, 0, w, kTabH + 2, HTab, i);
   }
