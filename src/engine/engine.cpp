@@ -439,11 +439,10 @@ bool Engine::updateBattle() {
                   ppu->bgLayer[1].tilemapAdr == 0x5800 && ppu->bgLayer[2].tilemapAdr == 0x5c00;
   bool battle = modeOne || modeZero;
   ppu->textLayer = modeZero ? 0 : 2;
-  battleBg_ = modeZero ? 0x06 : 0x03;
+  battleBg_ = modeZero ? 0x0e : 0x03;   // every layer but the text one (mode 0 blends BG3 with BG4 on the sub screen)
   // Battle backgrounds repeat seamlessly side to side (the game scrolls them round), so let
-  // them fill the widescreen margins; text windows stay out. Mode-0 backgrounds blend their
-  // two layers, which the margins (main screen only) cannot show: those keep plain sides.
-  ppu->wideWrap = modeOne ? 0x03 : 0;
+  // them fill the widescreen margins; text windows stay out.
+  ppu->wideWrap = battle ? battleBg_ : 0;
   if (!battle) {
     battleMenu_ = false;
     bg3Battle_ = false;

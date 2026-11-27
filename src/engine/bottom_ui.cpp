@@ -656,8 +656,27 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   const int ph = 60, py = cy - 8 - ph, ow = (c.w() - 8 - 2 * 4) / 3;
   int others[3], o = 0;
   for (int i = 0; i < m; i++) if (members[i] != active && o < 3) others[o++] = members[i];
+  // Followers who don't fight (Pokey, Picky, Buzz Buzz...) take the boxes left over.
+  std::vector<int> guests;
+  for (int s = 0; s < kMaxParty; s++) {
+    int id = g_.partyMember(s);
+    if (id >= 5 && id <= 17 && guestSprite(id)) guests.push_back(id);
+  }
+  if (g_.eventFlag(18) && !t_.done.count("on_h_stone")) guests.push_back(18);
   for (int i = 0; i < 3; i++) {
     int x = 4 + i * (ow + 4);
+    if (i >= o && i - o < (int)guests.size()) {   // a follower
+      int gid = guests[i - o];
+      gameFrame(c, x, py, ow, ph, true);
+      checker(c, x + 5, py + 5, ow - 10, ph - 10);
+      const Image& sp = g_.sprite(guestSprite(gid), 2, (int)((frame / 18) & 1));
+      c.setClip(x + 5, py + 5, x + ow - 5, py + ph - 5);
+      c.blit(sp, x + 7, py + 18 + (ph - 23 - sp.h) / 2);
+      c.resetClip();
+      outlined(c, x + 26, py + 5, guestName(gid), 0xf7f7f7);
+      outlined(c, x + 42, py + 32, "Guest", 0xd8d8d8);
+      continue;
+    }
     if (i >= o) {   // nobody here yet
       c.panel(x, py, ow, ph, 0x14112a, 0x3a3458);
       c.text(x + (ow - c.textWidth("- - -")) / 2, py + (ph - 12) / 2, "- - -", 0x3a3458);

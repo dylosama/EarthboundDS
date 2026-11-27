@@ -64,9 +64,21 @@ int main(int argc, char** argv) {
     else if (cmd == "hold") { std::string b; is >> b; eng.setButton(btn.at(b), true); }
     else if (cmd == "release") { std::string b; is >> b; eng.setButton(btn.at(b), false); }
     else if (cmd == "shot") { std::string n; is >> n; shot(n); }
+    else if (cmd == "margins") {   // share of black pixels in the widescreen sides and in the middle
+      const uint32_t* p = eng.topPixels(); int W = eng.topW(), H = eng.topH(), ex = (W - 256) / 2;
+      long side = 0, sideN = 0, mid = 0, midN = 0;
+      for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        bool blk = (p[y * W + x] & 0xffffff) == 0;
+        if (x < ex || x >= ex + 256) { side += blk; sideN++; } else { mid += blk; midN++; }
+      }
+      printf("margins side %ld%% mid %ld%%\n", sideN ? side * 100 / sideN : 0, midN ? mid * 100 / midN : 0);
+    }
     else if (cmd == "bshot") { std::string n; is >> n; writePng(n, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 2); }
     else if (cmd == "wide") { int e; is >> e; eng.setWidescreen(e); }
-    else if (cmd == "ppu") { Ppu* p = snes->ppu; printf("mode %d", p->mode); for (int i = 0; i < 4; i++) printf(" | bg%d h%d v%d map%04x %c%c tiles%04x main%d", i + 1, p->bgLayer[i].hScroll, p->bgLayer[i].vScroll, p->bgLayer[i].tilemapAdr, p->bgLayer[i].tilemapWider ? 'W' : '-', p->bgLayer[i].tilemapHigher ? 'H' : '-', p->bgLayer[i].tileAdr, p->layer[i].mainScreenEnabled); printf("\n"); }
+    else if (cmd == "ppu") { Ppu* p = snes->ppu; printf("mode %d", p->mode); for (int i = 0; i < 4; i++) printf(" | bg%d h%d v%d map%04x %c%c tiles%04x main%d", i + 1, p->bgLayer[i].hScroll, p->bgLayer[i].vScroll, p->bgLayer[i].tilemapAdr, p->bgLayer[i].tilemapWider ? 'W' : '-', p->bgLayer[i].tilemapHigher ? 'H' : '-', p->bgLayer[i].tileAdr, p->layer[i].mainScreenEnabled);
+      printf(" | sub %d%d%d%d%d math %d%d%d%d%d%d add%d subtr%d half%d fixed %d,%d,%d | battle %d text %d\n", p->layer[0].subScreenEnabled, p->layer[1].subScreenEnabled, p->layer[2].subScreenEnabled, p->layer[3].subScreenEnabled, p->layer[4].subScreenEnabled,
+             p->mathEnabled[0], p->mathEnabled[1], p->mathEnabled[2], p->mathEnabled[3], p->mathEnabled[4], p->mathEnabled[5], p->addSubscreen, p->subtractColor, p->halfColor, p->fixedColorR, p->fixedColorG, p->fixedColorB,
+             eng.ui().screen() == ebt::Screen::Battle, p->textLayer); }
     else if (cmd == "sprites") {   // sprites first last name: sheet of overworld sprite groups, facing down
       int a, b; std::string n; is >> a >> b >> n;
       const int cols = 10, cw = 40, chh = 56;
