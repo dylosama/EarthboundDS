@@ -569,7 +569,11 @@ bool Engine::updateBattle() {
     int id = game_.partyMember(s);
     if (id >= 1 && id <= 4 && game_.character(id).status[0] != 1) standing = true;
   }
-  if (battleCounted_ && v.foes.empty() && standing) battleWon_ = true;
+  // The win shows once the game hands out experience (its own victory moment), not the
+  // instant the last enemy falls.
+  bool gained = false;
+  for (auto& kv : battleStart_) gained = gained || game_.character(kv.first).exp > kv.second.exp;
+  if (battleCounted_ && v.foes.empty() && standing && gained) battleWon_ = true;
   v.won = battleWon_;
   v.start = battleStart_;
   ui_.setBattle(v);
@@ -599,14 +603,26 @@ void Engine::applyBg3Mask() {
   int labels = 0;
   for (int i : cmdLabels_) labels += tile(i) == cmdTiles_[i];
   if (!present && labels < 2) return;
+  // Cells still showing the command window: they match what was recorded (the cursor's cell
+  // changes once the menu is left, so it counts too). Only those joined, cell to cell, to its
+  // own label text are hidden: a window drawn over it (the target prompt) can share blank and
+  // border tiles at the same spots, and must not get holes.
+  std::vector<char> match(8 * 24, 0), keep(8 * 24, 0);
   for (int i = 0; i < 8 * 24; i++) {
-    int rec = cmdTiles_[i] & 0x3ff;   // the menu cursor's cell changes once the menu is left
+    int rec = cmdTiles_[i] & 0x3ff;
     bool cursor = rec == 0x041 || rec == 0x051 || rec == 0x28d || rec == 0x29d;
-    // ...but only while the label beside it is still the command window's: another window
-    // drawn over that spot (the target prompt) must not get a hole.
-    if (cursor && !(i % 24 < 23 && tile(i + 1) == cmdTiles_[i + 1])) cursor = false;
-    if (cursor || tile(i) == cmdTiles_[i]) ppu->bg3CellMask[(i / 24) * 32 + i % 24] = 1;
+    match[i] = cursor || tile(i) == cmdTiles_[i];
   }
+  std::vector<int> q;
+  for (int l : cmdLabels_) if (tile(l) == cmdTiles_[l] && !keep[l]) { keep[l] = 1; q.push_back(l); }
+  if (q.empty() && present)   // drawn again but its text not yet: the whole matching window
+    for (int i = 0; i < 8 * 24; i++) keep[i] = match[i];
+  for (size_t k = 0; k < q.size(); k++) {
+    int i = q[k], x = i % 24, y = i / 24;
+    const int nb[4] = {x > 0 ? i - 1 : -1, x < 23 ? i + 1 : -1, y > 0 ? i - 24 : -1, y < 7 ? i + 24 : -1};
+    for (int j : nb) if (j >= 0 && match[j] && !keep[j]) { keep[j] = 1; q.push_back(j); }
+  }
+  for (int i = 0; i < 8 * 24; i++) if (keep[i]) ppu->bg3CellMask[(i / 24) * 32 + i % 24] = 1;
 }
 
 void Engine::chooseBottomScreen() {

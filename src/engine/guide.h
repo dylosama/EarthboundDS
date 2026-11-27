@@ -11,7 +11,8 @@
 namespace ebt {
 
 // One condition; a mission's unlock/done lists are "any of".
-//   start | after:<id> | text:<phrase> | item:<name> | party:<id>
+//   start | after:<id> | open:<id> | text:<phrase> | item:<name> | party:<id>
+//   beat:<enemy name> | met:<enemy name> | level:<n> | defeated:<n> | found:<n> | melodies:<n>
 struct Cond {
   std::string kind, arg;   // for text, arg is the normalised phrase (lowercase letters/digits)
 };
@@ -24,6 +25,8 @@ struct Objective {
   // Where to go (world pixels), taken from where the relevant people and places
   // stand in the ROM's own placement data. Empty when no single place fits.
   std::vector<std::pair<int, int>> at;
+  std::string parent;     // a step of this main mission (empty: a mission of its own)
+  bool step() const { return !parent.empty(); }
   bool autoTracked() const { return !done.empty(); }
 };
 struct Chapter {
@@ -49,6 +52,9 @@ class Guide {
   void counts(const Tracker& t, int& mainDone, int& mainTotal, int& sideDone, int& sideTotal) const;
   std::vector<std::string> unknownItems(const GameData& g) const;   // data validation
   const Objective* nextMain(const Tracker& t) const;                // first unlocked, unfinished main mission
+  // The steps of a main mission, in order, and the one it is on (unlocked, not done).
+  std::vector<const Objective*> steps(const std::string& mainId) const;
+  const Objective* currentStep(const std::string& mainId, const Tracker& t) const;
   const std::string& recentText() const { return recent_; }        // debugging: normalised printed text
 
  private:

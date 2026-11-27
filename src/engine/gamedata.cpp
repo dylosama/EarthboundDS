@@ -1,4 +1,5 @@
 #include "gamedata.h"
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 
@@ -386,5 +387,29 @@ const Image& GameData::battleSprite(int id) {
     for (int x = 0; x < t2.w; x++) t2.px[(size_t)y * t2.w + x] = im.px[(size_t)(y + y0) * w + x + x0];
   im = std::move(t2);
   return im;
+}
+}  // namespace ebt
+namespace ebt {
+std::string GameData::textCorpus() const {
+  std::string s;
+  if (!rom_) return s;
+  auto put = [&](uint8_t b) {
+    char ch = (char)(b - 0x30);
+    if (std::isalnum((unsigned char)ch)) s += (char)std::tolower((unsigned char)ch);
+  };
+  for (size_t o = 0; o < romSize_; o++) {
+    uint8_t b = rom_[o];
+    if (b >= 0x50 && b < 0xB0) { put(b); continue; }
+    if (b >= 0x15 && b <= 0x17 && o + 1 < romSize_) {
+      int k = (b - 0x15) * 256 + rom_[o + 1];
+      size_t a = kTextDict + 4 * k;
+      if (a + 3 >= romSize_) continue;
+      size_t w = (((size_t)rom_[a + 2] & 0x3f) << 16) | (rom_[a + 1] << 8) | rom_[a];
+      for (int i = 0; i < 40 && w + i < romSize_ && rom_[w + i]; i++)
+        if (rom_[w + i] >= 0x50 && rom_[w + i] < 0xB0) put(rom_[w + i]);
+      o++;
+    }
+  }
+  return s;
 }
 }  // namespace ebt

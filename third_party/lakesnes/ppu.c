@@ -485,8 +485,8 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
     if(layerActive && curLayer < 4 && (x < 0 || x > 255) && !ppu->bgLayer[curLayer].tilemapWider && !(ppu->wideWrap & (1 << curLayer)) && ppu->mode != 7) layerActive = false;
     if(layerActive && curLayer == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
        y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) layerActive = false;
-    if(layerActive && curLayer == 2 && ppu->bg3CellMaskOn && x >= 0 && x < 256 && y >= 1 && y <= 224 &&
-       ppu->bg3CellMask[((y - 1) >> 3) * 32 + (x >> 3)]) layerActive = false;
+    if(layerActive && curLayer == 2 && ppu->bg3CellMaskOn && x >= 0 && x < 256 &&
+       ppu->bg3CellMask[(((y + ppu->bgLayer[2].vScroll) >> 3) & 31) * 32 + (((x + ppu->bgLayer[2].hScroll) >> 3) & 31)]) layerActive = false;
     if(layerActive && curLayer < 4 && ppu->bgLineOk[curLayer]) {
       int v = ppu->bgLine[curLayer][x + PPU_WIDE_MAX];
       pixel = (v >> 15) == curPriority ? (v & 0x7fff) : 0;
@@ -677,8 +677,9 @@ static void ppu_prepareLine(Ppu* ppu, int y) {
       if((x < 0 || x > 255) && !bl->tilemapWider && !(ppu->wideWrap & (1 << l))) { out[x] = 0; continue; }
       if(l == 2 && ppu->bg3Mask && x >= ppu->bg3MaskX0 && x < ppu->bg3MaskX1 &&
          y - 1 >= ppu->bg3MaskY0 && y - 1 < ppu->bg3MaskY1) { out[x] = 0; continue; }
-      if(l == 2 && ppu->bg3CellMaskOn && x >= 0 && x < 256 && y >= 1 && y <= 224 &&
-         ppu->bg3CellMask[((y - 1) >> 3) * 32 + (x >> 3)]) { out[x] = 0; continue; }
+      // cells of the tilemap itself (scroll included), so a hidden window's cells line up exactly
+      if(l == 2 && ppu->bg3CellMaskOn && x >= 0 && x < 256 &&
+         ppu->bg3CellMask[((ly >> 3) & 31) * 32 + (((x + hs) >> 3) & 31)]) { out[x] = 0; continue; }
       out[x] = (uint16_t)ppu_bgFetch(ppu, (x + hs) & 0x3ff, ly, l);
     }
   }

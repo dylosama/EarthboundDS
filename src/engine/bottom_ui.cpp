@@ -251,6 +251,15 @@ void BottomUI::notify(const std::vector<GuideEvent>& ev) {
     return;
   }
   for (auto& e : ev) {
+    if (e.obj->step()) {
+      // a step opening: news only when its mission was already running (the first step comes
+      // with the mission's own pop-up; finished steps are announced by the next one)
+      if (e.kind != GuideEvent::Unlocked) continue;
+      bool parentNew = false;
+      for (auto& f : ev) parentNew = parentNew || (f.kind == GuideEvent::Unlocked && f.obj->id == e.obj->parent);
+      if (!parentNew) toasts_.push_back({"Mission progress", "Next: " + e.obj->text, col::mainC, 240});
+      continue;
+    }
     if (e.kind == GuideEvent::Unlocked)
       toasts_.push_back({e.obj->side ? "New side mission!" : "New main mission!", e.obj->text,
                          e.obj->side ? col::sideC : col::mainC, 300});
@@ -410,7 +419,7 @@ void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
   std::string title = "YOU WON!";
   int bob = (int)((frame / 20) % 2);
-  outlined(c, (c.w() - c.textWidth(title, 2)) / 2, 10 - bob, title, kCursor, 2);
+  outlined(c, (c.w() - c.textWidth(title, 3)) / 2, 8 - bob, title, kCursor, 3);
 
   int members[4], m = 0;
   for (int s = 0; s < kMaxParty && m < 4; s++) {
@@ -418,13 +427,16 @@ void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
     if (id >= 1 && id <= 4) members[m++] = id;
   }
   if (!m) return;
-  const int top = 40, gap = 6;
-  int cols = m == 1 ? 1 : 2, rows = (m + cols - 1) / cols;
-  int bw = (c.w() - 8 - (cols - 1) * gap) / cols, bh = (c.h() - top - 4 - (rows - 1) * gap) / rows;
-  const int s = m == 1 ? 2 : 1;   // one member: everything larger
+  // the boxes of a four-member party; fewer members keep that size, centred
+  const int top = 50, gap = 6, cols = 2;
+  int bw = (c.w() - 8 - gap) / 2, bh = (c.h() - top - 4 - gap) / 2;
+  int rows = (m + 1) / 2;
+  int y0 = top + (c.h() - top - 4 - (rows * bh + (rows - 1) * gap)) / 2;
+  const int s = 1;
   for (int i = 0; i < m; i++) {
     int id = members[i];
-    int x = 4 + (i % cols) * (bw + gap), y = top + (i / cols) * (bh + gap);
+    int inRow = (i / cols == rows - 1 && m % 2) ? 1 : 2;   // a lone box in the last row sits in the middle
+    int x = inRow == 1 ? (c.w() - bw) / 2 : 4 + (i % cols) * (bw + gap), y = y0 + (i / cols) * (bh + gap);
     CharInfo now = g_.character(id);
     auto st = b.start.find(id);
     CharInfo was = st != b.start.end() ? st->second : now;
@@ -940,6 +952,7 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   c.text(10, foot + 22, "Now:", col::dim);
   c.text(40, foot + 22, guide_.chapterVisible(cur, t_) ? chs[cur].title : std::string("Your adventure"), col::accent);
   const Objective* nx = guide_.nextMain(t_);
+  if (nx) if (const Objective* st = guide_.currentStep(nx->id, t_)) nx = st;   // what to do right now
   c.setClip(0, 0, c.w() - 8, y0 + h - 2);
   c.textWrap(10, foot + 36, c.w() - 24, nx ? nx->text : std::string("Explore! A new goal will appear here when you find one."),
              nx ? col::text : col::dim);
@@ -1256,6 +1269,9 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   for (auto& ch : guide_.chapters())
     for (auto& o : ch.objs) {
       if (o.at.empty() || !t_.unlocked.count(o.id) || t_.done.count(o.id)) continue;
+      // one flag per mission: its current step's place when that has one, else the mission's
+      if (o.step() && guide_.currentStep(o.parent, t_) != &o) continue;
+      if (!o.step()) if (const Objective* cs = guide_.currentStep(o.id, t_)) if (!cs->at.empty()) continue;
       auto& chains = destCache_[o.id];
       if (chains.empty()) for (auto& p : o.at) chains.push_back(g_.entranceChain(p.first, p.second));
       for (auto& chain : chains) {
@@ -1382,6 +1398,7 @@ void BottomUI::drawAdventure(Canvas& c) {
   bool nextShown = false;
   for (size_t i = 0; i < ch.objs.size(); i++) {
     const Objective& o = ch.objs[i];
+    if (o.step()) continue;                     // drawn inside their mission's card
     if (!t_.unlocked.count(o.id)) continue;   // the game has not given this one yet
     bool done = t_.done.count(o.id);
     bool fresh = !t_.seen.count(o.id) || visitFresh_.count(o.id);
@@ -1389,7 +1406,19 @@ void BottomUI::drawAdventure(Canvas& c) {
     int tx = 34, tw = c.w() - tx - 10;
     int lines = c.textWrap(tx, 0, tw, o.text, 0, false);
     int hintLines = showHint ? c.textWrap(tx, 0, tw, "Hint: " + o.hint, 0, false) : 0;
-    int h = std::max(30, 18 + lines * 13 + 4 + (hintLines ? hintLines * 13 + 4 : 0));
+    // its steps the game has given so far (later ones stay hidden), and the current one's hint
+    std::vector<const Objective*> steps;
+    for (auto* s : guide_.steps(o.id)) if (t_.unlocked.count(s->id) || done) steps.push_back(s);
+    const Objective* curStep = done ? nullptr : guide_.currentStep(o.id, t_);
+    int stepLines = 0;
+    const int sx = tx + 14, sw = tw - 14;
+    for (auto* s : steps) {
+      if (!t_.unlocked.count(s->id)) continue;
+      stepLines += c.textWrap(sx, 0, sw, s->text, 0, false);
+      if (showHint && s == curStep && !s->hint.empty()) stepLines += c.textWrap(sx, 0, sw, "Hint: " + s->hint, 0, false);
+    }
+    int stepH = stepLines ? stepLines * 13 + 6 : 0;
+    int h = std::max(30, 18 + lines * 13 + 4 + (hintLines ? hintLines * 13 + 4 : 0) + stepH);
     bool next = !done && !o.side && !nextShown && ci == cur;
     if (next) nextShown = true;
     if (oy + h > top && oy < bottom) {
@@ -1418,6 +1447,23 @@ void BottomUI::drawAdventure(Canvas& c) {
       }
       c.textWrap(tx, oy + 15, tw, o.text, done ? col::dim : col::text);
       if (showHint) c.textWrap(tx, oy + 15 + lines * 13 + 4, tw, "Hint: " + o.hint, 0xc8b878);
+      if (stepLines) {   // the steps: ticked when done, the current one lit
+        int y = oy + 15 + lines * 13 + 4 + (hintLines ? hintLines * 13 + 4 : 0);
+        c.fill(tx + 4, y - 2, 1, stepLines * 13 + 2, col::dim);
+        for (auto* s : steps) {
+          if (!t_.unlocked.count(s->id)) continue;
+          bool sd = done || t_.done.count(s->id);
+          bool now = s == curStep;
+          uint32_t mc = sd ? col::ok : now ? col::accent : col::dim;
+          if (sd) { c.fill(tx + 1, y + 4, 2, 3, mc); c.fill(tx + 3, y + 6, 2, 2, mc); c.fill(tx + 5, y + 2, 2, 4, mc); c.fill(tx + 7, y + 1, 2, 2, mc); }
+          else c.fill(tx + 2, y + 3, 5, 5, mc);
+          bool sfresh = !t_.seen.count(s->id);
+          int n = c.textWrap(sx, y, sw, s->text, sd ? col::dim : now ? col::text : col::dim);
+          if (sfresh) { t_.seen.insert(s->id); t_.dirty = true; }
+          y += n * 13;
+          if (showHint && now && !s->hint.empty()) y += 13 * c.textWrap(sx, y, sw, "Hint: " + s->hint, 0xc8b878);
+        }
+      }
       if (fresh && t_.seen.insert(o.id).second) { visitFresh_.insert(o.id); t_.dirty = true; }   // NEW stays for this visit
     }
     oy += h;
