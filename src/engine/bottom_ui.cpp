@@ -245,30 +245,41 @@ bool BottomUI::anyUnseen() const {
 
 void BottomUI::notify(const std::vector<GuideEvent>& ev) {
   if (ev.empty() || !settings_.popups) return;
-  // A save loaded mid-story settles many missions at once: one summary, not a flood.
-  if (ev.size() > 3) {
-    toasts_.push_back({"Adventure updated", "Your missions have caught up with your story.", col::accent, 240});
-    return;
-  }
+  // What is worth a pop-up. Finishing a mission's last step also completes the mission and
+  // opens the next one, so one moment can bring several of these.
+  std::vector<Toast> out;
   for (auto& e : ev) {
     if (e.obj->step()) {
       // a step opening: news only when its mission was already running (the first step comes
-      // with the mission's own pop-up; finished steps are announced by the next one)
+      // with the mission's own pop-up; finished steps are announced by the next one, or by
+      // the mission completing)
       if (e.kind != GuideEvent::Unlocked) continue;
-      bool parentNew = false;
-      for (auto& f : ev) parentNew = parentNew || (f.kind == GuideEvent::Unlocked && f.obj->id == e.obj->parent);
-      if (!parentNew) toasts_.push_back({"Mission progress", "Next: " + e.obj->text, col::mainC, 240});
+      bool parentNew = false, parentDone = false;
+      for (auto& f : ev) {
+        parentNew = parentNew || (f.kind == GuideEvent::Unlocked && f.obj->id == e.obj->parent);
+        parentDone = parentDone || (f.kind != GuideEvent::Unlocked && f.obj->id == e.obj->parent);
+      }
+      if (!parentNew && !parentDone) out.push_back({"Mission progress", "Next: " + e.obj->text, col::mainC, 240});
       continue;
     }
     if (e.kind == GuideEvent::Unlocked)
-      toasts_.push_back({e.obj->side ? "New side mission!" : "New main mission!", e.obj->text,
-                         e.obj->side ? col::sideC : col::mainC, 300});
+      out.push_back({e.obj->side ? "New side mission!" : "New main mission!", e.obj->text,
+                     e.obj->side ? col::sideC : col::mainC, 300});
     else
-      toasts_.push_back({"Mission complete!", e.obj->text, col::ok, 180});
+      out.push_back({e.obj->side ? "Side mission complete!" : "Mission complete!", e.obj->text, col::ok, 300});
   }
+  // A save loaded mid-story settles many missions at once: one summary, not a flood.
+  if (out.size() > 4) {
+    toasts_.push_back({"Adventure updated", "Your missions have caught up with your story.", col::accent, 240});
+    return;
+  }
+  // completions first, then what opens next
+  std::stable_sort(out.begin(), out.end(), [](const Toast& x, const Toast& y) {
+    return (x.colour == col::ok) > (y.colour == col::ok);
+  });
+  for (auto& t : out) toasts_.push_back(t);
   if (toasts_.size() > 6) toasts_.erase(toasts_.begin(), toasts_.end() - 6);
 }
-
 void BottomUI::drawToast(Canvas& c, uint64_t frame) {
   (void)frame;
   if (toasts_.empty()) return;
@@ -285,7 +296,7 @@ void BottomUI::drawToast(Canvas& c, uint64_t frame) {
   c.fill(x + 3, y + 3, 4, h - 6, t.colour);
   c.text(x + 12, y + 4, t.head, t.colour);
   std::string tap = "Tap to view";
-  if ((t.mission || t.enemy || t.item) && t.head != "Mission complete!") c.text(x + w - 10 - c.textWidth(tap), y + 4, tap, col::dim);
+  if ((t.mission || t.enemy || t.item) && t.head.find("complete!") == std::string::npos) c.text(x + w - 10 - c.textWidth(tap), y + 4, tap, col::dim);
   c.setClip(x, y, x + w, y + h - 3);
   int bx = x + 12;
   if (t.item) { c.blit(itemIcon(g_, t.item), bx, y + 18); bx += 22; }   // its icon
@@ -939,10 +950,12 @@ int BottomUI::guestSprite(int id) const {
     case 9: return 46;    // Bubble Monkey
     case 10: return 41;   // Dungeon Man
     case 16: case 17: return 39;   // the bears
+    case 18: return 413;  // Buzz Buzz (not in the party list: see drawParty)
     default: return id >= 11 && id <= 15 ? 42 : 0;   // the Flying Men
   }
 }
 std::string BottomUI::guestName(int id) const {
+  if (id == 18) return "Buzz Buzz";
   if (id == 7) {   // the dog: the name the player gave it
     std::string s = g_.petName();
     return s.empty() ? std::string("Your dog") : s;
@@ -959,6 +972,9 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
     if (id >= 1 && id <= 4 && n < 4) members[n++] = id;
     else if (id >= 5 && id <= 17 && guestSprite(id)) guests.push_back(id);
   }
+  // Buzz Buzz follows as a game entity, not a party slot: event flag 18 is set when he
+  // joins; he leaves for good before you are given the Sound Stone.
+  if (inGame_ && g_.eventFlag(18) && !t_.done.count("on_h_stone")) guests.push_back(18);
   if (n == 0) {
     c.panel(40, 140, c.w() - 80, 40, col::panel, col::border);
     std::string m = "Start or load a game to see your party.";
@@ -976,7 +992,9 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
         int gid = guests[gi];
         c.panel(x, y, cw, ch, 0x1c1836, 0x5a547a);
         const Image& sp = g_.sprite(guestSprite(gid), 2, (int)((frame / 18) & 1));
+        c.setClip(x + 2, y + 2, x + 40, y + ch - 2);
         c.blit(sp, x + 6 + (32 - sp.w * 2) / 2, y + ch - 8 - sp.h * 2, 2);
+        c.resetClip();
         std::string nm = guestName(gid);
         c.setClip(x + 40, y, x + cw - 4, y + ch);
         outlined(c, x + 42, y + 7, nm, 0xf7f7f7);
@@ -1508,10 +1526,8 @@ void BottomUI::drawAdventure(Canvas& c) {
   c.setClip(0, top, c.w(), bottom);
   int oy = top - advScroll_;
   bool nextShown = false;
-  for (size_t i = 0; i < ch.objs.size(); i++) {
+  auto card = [&](size_t i) {
     const Objective& o = ch.objs[i];
-    if (o.step()) continue;                     // drawn inside their mission's card
-    if (!t_.unlocked.count(o.id)) continue;   // the game has not given this one yet
     bool done = t_.done.count(o.id);
     bool fresh = !t_.seen.count(o.id) || visitFresh_.count(o.id);
     bool showHint = !o.hint.empty() && t_.hints.count(o.id);
@@ -1578,6 +1594,32 @@ void BottomUI::drawAdventure(Canvas& c) {
       if (fresh && t_.seen.insert(o.id).second) { visitFresh_.insert(o.id); t_.dirty = true; }   // NEW stays for this visit
     }
     oy += h;
+  };
+  // Active missions first, finished ones in their own section underneath. Steps are drawn
+  // inside their mission's card; missions the game has not given yet stay hidden.
+  std::vector<size_t> active, finished;
+  for (size_t i = 0; i < ch.objs.size(); i++) {
+    const Objective& o = ch.objs[i];
+    if (o.step() || !t_.unlocked.count(o.id)) continue;
+    (t_.done.count(o.id) ? finished : active).push_back(i);
+  }
+  auto heading = [&](const std::string& t, uint32_t colr) {
+    if (oy + 16 > top && oy < bottom) {
+      int ex = c.text(8, oy + 1, t, colr);
+      c.fill(ex + 6, oy + 8, c.w() - ex - 16, 1, 0x3a3458);
+    }
+    oy += 18;
+  };
+  heading(fmt("Active  %d", (int)active.size()), col::accent);
+  if (active.empty()) {
+    if (oy + 16 > top && oy < bottom) c.text(12, oy, "Nothing open right now: the game will hand you more.", col::dim);
+    oy += 20;
+  }
+  for (size_t i : active) card(i);
+  if (!finished.empty()) {
+    oy += 6;
+    heading(fmt("Completed  %d", (int)finished.size()), col::ok);
+    for (size_t i : finished) card(i);
   }
   advMax_ = std::max(0, oy + advScroll_ - bottom + 4);
   advScroll_ = std::clamp(advScroll_, 0, advMax_);
