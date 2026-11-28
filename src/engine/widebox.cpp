@@ -164,10 +164,13 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     }
   }
   if (contIndent == 1000) contIndent = 8;
-  // The tail of a message the game has scrolled up, above a new message: the wide box showed
-  // that message whole already, so it goes, and the new one keeps its place on the top line.
+  // Earlier text above a new message goes, so the new one is on the top line from its first
+  // letter and never moves: in field dialogue everything before the newest message (the game
+  // waited for a button before it, so it was read), in battle the tail of one the game has
+  // scrolled up (battle lines follow each other without a button, so they stay together).
   int firstStart = -1;
-  for (const Word& w : words) if (w.starts && !lines_[w.line].banner) { firstStart = w.line; break; }
+  for (const Word& w : words)
+    if (w.starts && !lines_[w.line].banner && (firstStart < 0 || !shape_.always)) firstStart = w.line;
   if (firstStart > 0)
     words.erase(std::remove_if(words.begin(), words.end(), [&](const Word& w) { return w.line < firstStart && !lines_[w.line].banner; }), words.end());
   int space = spaces ? std::max(3, std::min(8, spaceW / spaces)) : 4;
