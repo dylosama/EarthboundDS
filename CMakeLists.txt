@@ -21,7 +21,7 @@ option(EBT_TOOLS "Build the dev tools on Android" OFF)
 if(NOT ANDROID OR EBT_TOOLS)
   add_executable(headless tools/headless.cpp)
   target_include_directories(headless PRIVATE third_party/stb)
-  target_link_libraries(headless ebengine)
+  target_link_libraries(headless ebengine z)
 
   add_executable(trace tools/trace.cpp)
   target_link_libraries(trace ebengine)

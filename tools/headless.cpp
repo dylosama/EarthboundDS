@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 #include <map>
+#include <zlib.h>
 #include "engine.h"
 #include "icons.h"
 extern "C" {
@@ -28,9 +29,22 @@ static std::vector<uint8_t> readFile(const std::string& p) {
   std::ifstream f(p, std::ios::binary);
   return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), {});
 }
+// Trailer capture: "rec file" writes every following frame (top picture with its
+// sub-pixel scroll and fixed mask, bottom screen, sound) deflated to `file`, until "stop".
+static gzFile recF = nullptr;
+static void recordFrame() {
+  if (!recF) return;
+  int hdr[4] = {eng.topW(), eng.topH(), eng.topShiftX4(), eng.topShiftY4()};
+  gzwrite(recF, hdr, sizeof hdr);
+  gzwrite(recF, eng.topPixels(), eng.topW() * eng.topH() * 4);
+  gzwrite(recF, eng.topFixed(), eng.topW() * eng.topH());
+  gzwrite(recF, eng.bottomPixels(), eng.bottomW() * eng.bottomH() * 4);
+  gzwrite(recF, audio, sizeof audio);
+}
 static void frame() {
   eng.runFrame();
   eng.audio(audio, 800);
+  recordFrame();
 }
 static void writePng(const std::string& name, const uint32_t* p, int w, int h, int scale) {
   std::vector<uint8_t> rgb(w * scale * h * scale * 3);
@@ -59,6 +73,11 @@ int main(int argc, char** argv) {
     std::string cmd; is >> cmd;
     if (cmd.empty() || cmd[0] == '#') continue;
     if (cmd == "wait") { int n; is >> n; while (n--) frame(); }
+    else if (cmd == "rec") { std::string n; is >> n; recF = gzopen(n.c_str(), "wb1"); }
+    else if (cmd == "stop") { if (recF) gzclose(recF); recF = nullptr; }
+    else if (cmd == "smoothscroll") { int v; is >> v; eng.setSmoothScroll(v != 0); }
+    else if (cmd == "touchdown") { int x, y; is >> x >> y; eng.touch(x, y, 0); }
+    else if (cmd == "touchup") { int x, y; is >> x >> y; eng.touch(x, y, 2); }
     else if (cmd == "press") { std::string b; int n = 4, after = 12; is >> b >> n >> after;
       eng.setButton(btn.at(b), true); while (n--) frame();
       eng.setButton(btn.at(b), false); while (after--) frame(); }
@@ -275,5 +294,6 @@ int main(int argc, char** argv) {
     else if (cmd == "dumpvram") { std::string n; is >> n; std::ofstream(n, std::ios::binary).write((char*)snes->ppu->vram, 0x10000); }
     else fprintf(stderr, "unknown cmd %s\n", cmd.c_str());
   }
+  if (recF) gzclose(recF);
   return 0;
 }
