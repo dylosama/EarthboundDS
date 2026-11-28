@@ -40,10 +40,10 @@ const WideBox::Shape WideBox::kBattle = {4, 1, 24, 6, 2, true};
 
 bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
   active_ = false;
-  if (!allowed) { session_ = false; gone_ = 0; return false; }
+  if (!allowed) { session_ = false; gone_ = 0; cols_ = 0; return false; }
   uint16_t map = p->bgLayer[p->textLayer].tilemapAdr;
   auto T = [&](int x, int y) { return (uint16_t)p->vram[(map + (y & 31) * 32 + (x & 31)) & 0x7fff]; };
-  if (s.x != shape_.x || s.y != shape_.y || s.w != shape_.w || s.h != shape_.h) { shape_ = s; session_ = false; gone_ = 0; }
+  if (s.x != shape_.x || s.y != shape_.y || s.w != shape_.w || s.h != shape_.h) { shape_ = s; session_ = false; gone_ = 0; cols_ = 0; }
   const int x0 = s.x, y0 = s.y, x1 = s.x + s.w - 1, y1 = s.y + s.h - 1, stripW = (s.w - 2) * 8;
   // The window, whole and with nothing over it: its frame pieces where they belong, and
   // only text (or blank) inside. A prompt piece may sit in its bottom edge.
@@ -60,7 +60,7 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
     }
   }
   if (!ok) {
-    if (++gone_ > 2) session_ = false;
+    if (++gone_ > 2) { session_ = false; cols_ = 0; }
     return false;
   }
   gone_ = 0;
@@ -91,6 +91,7 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
   }
   if (wrapped || s.always) session_ = true;
   if (!session_) return false;
+  gameL_ = x0 * 8 - p->bgLayer[p->textLayer].hScroll;
   decodeTile(p, 0x3c10, corner_);
   decodeTile(p, 0x3c11, hEdge_);
   decodeTile(p, 0x3c12, vEdge_);
@@ -112,8 +113,8 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
 
 void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
   if (!active_ || bright_ <= 0) return;
-  (void)extra;
-  const int cols = std::min(64, (topW - 16) / 8), boxL = (topW - cols * 8) / 2, rows = shape_.h;
+  const int maxCols = std::min(64, (topW - 16) / 8), rows = shape_.h;
+  int cols = maxCols, boxL = (topW - maxCols * 8) / 2;
   auto shade = [&](uint32_t c) {
     if (bright_ >= 15) return c & 0xffffff;
     uint32_t r = (c >> 16 & 255) * bright_ / 15, g = (c >> 8 & 255) * bright_ / 15, b = (c & 255) * bright_ / 15;
@@ -130,17 +131,6 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
       put(boxL + cx * 8 + (hf ? 7 - sx : sx), topY_ + cy * 8 + (vf ? 7 - sy : sy), px[i]);
     }
   };
-  // The frame, as the game draws its windows, then the blank inside.
-  for (int cy = 0; cy < rows; cy++)
-    for (int cx = 0; cx < cols; cx++) {
-      bool l = cx == 0, r = cx == cols - 1, t = cy == 0, b = cy == rows - 1;
-      if ((l || r) && (t || b)) cell(cx, cy, corner_, r, b);
-      else if (t || b) cell(cx, cy, hEdge_, false, b);
-      else if (l || r) cell(cx, cy, vEdge_, r, false);
-      else cell(cx, cy, blank_, false, false);
-    }
-  for (const auto& pr : prompt_) cell(cols - 1 - pr.first, rows - 1, pr.second.data(), false, false);
-
   // Words: runs of ink with less than three clear columns inside; a wider gap is a space.
   struct Word { int line, c0, c1, gap; bool starts; };
   std::vector<Word> words;
@@ -181,7 +171,7 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     words.erase(std::remove_if(words.begin(), words.end(), [&](const Word& w) { return w.line < firstStart && !lines_[w.line].banner; }), words.end());
   int space = spaces ? std::max(3, std::min(8, spaceW / spaces)) : 4;
   // Lay them out again across the wide box: a message starts a line, its words follow on.
-  const int maxW = cols * 8 - 16;
+  const int maxW = maxCols * 8 - 16;
   struct Placed { int word, x; };
   std::vector<std::vector<Placed>> out;
   int x = 0, prevLine = -1;
@@ -200,6 +190,31 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     prevLine = w.line;
   }
   int first = std::max(0, (int)out.size() - shape_.lines);
+  // Size it to the longest line shown. A new message at the top with fewer words than
+  // before (the window was cleared or moved on) lets it shrink again.
+  int widest = 0;
+  for (int li = first; li < (int)out.size(); li++)
+    for (const Placed& pl : out[li]) widest = std::max(widest, pl.x + words[pl.word].c1 - words[pl.word].c0 + 1);
+  if (!words.empty() && words.front().starts && (int)words.size() < words_) cols_ = 0;
+  words_ = (int)words.size();
+  if (cols_ == 0) left_ = -1;
+  cols_ = std::max(cols_, std::min(maxCols, std::max(shape_.w, (widest + 16 + 7) / 8)));
+  // Where the game's own window sits, until it would run off the right: then where the
+  // widest box would sit, so it can keep growing without moving again.
+  if (left_ < 0 || left_ + cols_ * 8 > topW - 8) left_ = extra + gameL_ + cols_ * 8 <= topW - 8 ? extra + gameL_ : boxL;
+  cols = cols_;
+  boxL = left_;
+  // The frame, as the game draws its windows, then the blank inside.
+  for (int cy = 0; cy < rows; cy++)
+    for (int cx = 0; cx < cols; cx++) {
+      bool l = cx == 0, r = cx == cols - 1, t = cy == 0, b = cy == rows - 1;
+      if ((l || r) && (t || b)) cell(cx, cy, corner_, r, b);
+      else if (t || b) cell(cx, cy, hEdge_, false, b);
+      else if (l || r) cell(cx, cy, vEdge_, r, false);
+      else cell(cx, cy, blank_, false, false);
+    }
+  for (const auto& pr : prompt_) cell(cols - 1 - pr.first, rows - 1, pr.second.data(), false, false);
+
   for (int li = first; li < (int)out.size(); li++) {
     int y0 = topY_ + 8 + 16 * (li - first);
     for (const Placed& pl : out[li]) {
