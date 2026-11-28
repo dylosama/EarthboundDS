@@ -1020,6 +1020,12 @@ void Engine::chooseBottomScreen() {
   }
   // The game's swirl into a battle: start ours with it (the battle screen follows ~1.5 s later).
   if (patches_.swirling() && !battleMenu_ && battleGone_ > 0) preBattle_ = 120;
+  {   // An encounter cut short by a door (an enemy touched the party as it went through): the
+      // party warps and no battle follows, so the swirl stops. A real battle never moves it.
+    int px = game_.posX(), py = game_.posY();
+    if (preBattle_ > 0 && !patches_.swirling() && std::abs(px - swirlX_) + std::abs(py - swirlY_) > 96) preBattle_ = 0;
+    if (patches_.swirling()) { swirlX_ = px; swirlY_ = py; }
+  }
   if (ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
     preBattle_ = 0;
     ui_.setPreBattle(false);

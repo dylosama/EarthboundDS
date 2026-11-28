@@ -47,7 +47,10 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
   const int x0 = s.x, y0 = s.y, x1 = s.x + s.w - 1, y1 = s.y + s.h - 1, stripW = (s.w - 2) * 8;
   // The window, whole and with nothing over it: its frame pieces where they belong, and
   // only text (or blank) inside. A prompt piece may sit in its bottom edge.
-  bool ok = T(x0, y0) == 0x3c10 && T(x1, y0) == 0x7c10 && T(x0, y1) == 0xbc10 && T(x1, y1) == 0xfc10;
+  // (Its left corners may be the ones for a window over another: the command menu stays up
+  // beside a conversation started with Talk to.)
+  auto leftCorner = [&](uint16_t t, uint16_t plain) { return t == plain || t == (plain | 3); };
+  bool ok = leftCorner(T(x0, y0), 0x3c10) && T(x1, y0) == 0x7c10 && leftCorner(T(x0, y1), 0xbc10) && T(x1, y1) == 0xfc10;
   for (int x = x0 + 1; ok && x < x1; x++) {
     uint16_t b = T(x, y1);
     ok = T(x, y0) == 0x3c11 && (b == 0xbc11 || ((b & 0xfc00) == 0x3c00 && (b & 0x3ff) >= 0x14 && (b & 0x3ff) <= 0x1f));
@@ -57,6 +60,8 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
     for (int x = x0 + 1; ok && x < x1; x++) {
       uint16_t t = T(x, y);
       ok = (t & (s.always ? 0xe000 : 0xfc00)) == 0x2000 && (t & 0x3ff) >= 0x40;   // in battle, text in any colours (the SMAAAASH!! banner)
+      // A choice in the message (Yes/No, Buy/Sell): its cursor, in the second palette.
+      if (!ok && (t & 0xfc00) == 0x2400 && ((t & 0x3ff) == 0x041 || (t & 0x3ff) == 0x051)) ok = true;
     }
   }
   if (!ok) {
@@ -78,7 +83,7 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
     for (int r = 0; r < 2; r++)
       for (int c = 0; c < s.w - 2; c++) {
         uint16_t te = T(x0 + 1 + c, y0 + 1 + 2 * k + r);
-        if (te & 0x1c00) g.banner = true;
+        if (te & 0x1c00) g.banner = true;   // (a choice line too: it keeps its own line and spacing)
         decodeTile(p, te, tile, idx);
         for (int i = 0; i < 64; i++)
           if (idx[i] != blankIdx[i]) {
@@ -159,7 +164,7 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
       } else {
         int gp = s - (words.back().c1 + 1);
         words.push_back({k, s, e, gp, false});
-        spaceW += gp; spaces++;
+        if (!g.banner) { spaceW += gp; spaces++; }   // (a choice line's wide gaps are not spaces)
       }
       x = e + 1;
     }

@@ -107,6 +107,7 @@ class Engine {
   uint8_t battleBg_ = 0x03;                   // the battle background's layers (bit per BG)
   int battleFrames_ = 0;
   int preBattle_ = 0;           // frames left of the pre-battle swirl (no battle yet)
+  int swirlX_ = 0, swirlY_ = 0; // where the party was when the swirl last ran
   uint16_t cmdTiles_[8 * 24] = {};
   uint16_t cmdRecs_[5][8 * 24] = {};   // each member's command window as last seen (0: anyone else)
   std::vector<int> cmdLabels_;  // cells of cmdTiles_ holding the window's own text tiles
