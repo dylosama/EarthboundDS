@@ -21,6 +21,7 @@ class Engine {
   bool anyBanner = false;   // tests: keep any banner's letters as the smash picture (YOU WON! too)
   // tests: the command window's own label tiles on screen and not hidden (and how many it has)
   std::pair<int, int> cmdLabelsShown() const;
+  const WideBox& wideBox() const { return wide_; }   // tests
   Engine();
   ~Engine();
   // saveDir: where the battery save (.srm) and companion data (.ebt) live.
@@ -107,6 +108,7 @@ class Engine {
   int battleFrames_ = 0;
   int preBattle_ = 0;           // frames left of the pre-battle swirl (no battle yet)
   uint16_t cmdTiles_[8 * 24] = {};
+  uint16_t cmdRecs_[5][8 * 24] = {};   // each member's command window as last seen (0: anyone else)
   std::vector<int> cmdLabels_;  // cells of cmdTiles_ holding the window's own text tiles
   bool bg3Battle_ = false;      // hide battle windows on the top screen (applyBg3Mask)
   bool bg3List_ = false;        // ... including the Goods/PSI list rows
@@ -137,6 +139,7 @@ class Engine {
   uint16_t psiInfo_[6 * 11] = {};   // the PSI "To one of us / PP Cost" window's cells, as last seen whole
   bool psiInfoOk_ = false;
   void recordPsiInfo();
+  void findCmdLabels();
   uint32_t battleTint_ = 0x6a8a5a;
   bool cmdRecorded_ = false;
   bool cmdEver_ = false;    // cmdTiles_ were recorded at some point (kept across battles)

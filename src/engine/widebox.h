@@ -32,6 +32,8 @@ class WideBox {
   // follow the smooth scroll).
   void draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const;   // extra: the margin each side
   bool active() const { return active_; }
+  struct Geom { int left = -1, cols = 0, rows = 0, used = 0, pages = 0, top = 0; };   // as last drawn (tests)
+  const Geom& geom() const { return geom_; }
 
  private:
   struct Glyphs {   // one source text line: ink pixels (0 = none) of a strip 16 high
@@ -49,6 +51,7 @@ class WideBox {
   // The box's size and place: as tall as its lines and as wide as its longest line (never narrower than the game's
   // window), growing while a message types and never shrinking mid-message, so it doesn't jump.
   mutable int cols_ = 0, rows_ = 0, left_ = -1, words_ = 0;
+  mutable Geom geom_;
   uint32_t corner_[64] = {}, hEdge_[64] = {}, vEdge_[64] = {}, blank_[64] = {};
   std::vector<std::pair<int, std::vector<uint32_t>>> prompt_;   // bottom-edge pieces: cells from the right, pixels
   std::vector<Glyphs> lines_;   // the source lines, as the game drew them

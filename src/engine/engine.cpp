@@ -98,6 +98,14 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   tracker_ = Tracker();
   tracker_.load(trkPath_);
   map_.load(mapPath_);
+  {   // the battle command window, as last seen (see updateBattle)
+    auto c = readFile(saveDir_ + "/battlecmd.bin");
+    if (c.size() == sizeof cmdRecs_) {
+      std::memcpy(cmdRecs_, c.data(), sizeof cmdRecs_);
+      for (int k = 4; k >= 0; k--) if (std::any_of(cmdRecs_[k], cmdRecs_[k] + 8 * 24, [](uint16_t t) { return t != 0; })) { std::memcpy(cmdTiles_, cmdRecs_[k], sizeof cmdTiles_); cmdEver_ = true; }
+      findCmdLabels();
+    }
+  }
   ui_.setWorldMap(&map_);
   return true;
 }
@@ -601,17 +609,19 @@ bool Engine::updateBattle() {
   uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
   auto tile = [&](int x, int y) { return ppu->vram[(map + y * 32 + x) & 0x7fff]; };
   if (cmd) {
+    const int slot = lastActive_ >= 1 && lastActive_ <= 4 ? lastActive_ : 0;   // each member has a window of their own
+    uint16_t* was = cmdRecs_[slot];
     for (int y = 0; y < 8; y++) for (int x = 0; x < 24; x++) cmdTiles_[y * 24 + x] = tile(x, y);
     cmdRecorded_ = cmdEver_ = true;
-    // Its label tiles: text is drawn into tiles of its own, so a tile used once here is the
-    // window's (border pieces and blanks repeat; corners share one tile, flipped).
-    std::map<int, int> uses;
-    for (uint16_t t : cmdTiles_) uses[t & 0x3ff]++;
-    cmdLabels_.clear();
-    for (int i = 0; i < 8 * 24; i++) {
-      int t = cmdTiles_[i] & 0x3ff;
-      bool cursor = t == 0x041 || t == 0x051 || t == 0x28d || t == 0x29d;
-      if (t && !cursor && uses[t] == 1) cmdLabels_.push_back(i);
+    findCmdLabels();
+    // Kept for the next run too: the first menu of the first battle after starting the app
+    // is drawn a frame before it takes input, and without a record it showed for that frame.
+    bool changed = false;   // (the cursor moving or blinking is no change)
+    auto isCursor = [](uint16_t t) { t &= 0x3ff; return t == 0x041 || t == 0x051 || t == 0x28d || t == 0x29d; };
+    for (int i = 0; i < 8 * 24 && !changed; i++) changed = was[i] != cmdTiles_[i] && !isCursor(was[i]) && !isCursor(cmdTiles_[i]);
+    if (changed) {
+      std::memcpy(was, cmdTiles_, sizeof cmdTiles_);
+      if (!saveDir_.empty()) writeFileAtomicLater(saveDir_ + "/battlecmd.bin", std::string((const char*)cmdRecs_, sizeof cmdRecs_));
     }
   }
   // The bottom screen also shows the party's HP/PP and the battle Goods/PSI lists, so their
@@ -814,6 +824,12 @@ void Engine::applyBg3Mask() {
   for (int i = 0; i < 8 * 24; i++)
     if (cmdTiles_[i]) { recN++; same += tile(i) == cmdTiles_[i]; }
   bool whole = recN > 0 && same * 10 >= recN * 9;
+  // Another member's window (the turn passed on): switch to their record.
+  for (int k = 0; k < 5 && !whole; k++) {
+    int n = 0, s = 0;
+    for (int i = 0; i < 8 * 24; i++) if (cmdRecs_[k][i]) { n++; s += tile(i) == cmdRecs_[k][i]; }
+    if (n > 0 && s * 10 >= n * 9) { std::memcpy(cmdTiles_, cmdRecs_[k], sizeof cmdTiles_); findCmdLabels(); whole = true; }
+  }
   if (!whole && (!cmdRecorded_ || !choosing_)) return;
   // The command window (or part of it, as the game puts it back when the target prompt
   // closes): its left border, or at least two of its own label tiles, still in place.
@@ -1350,6 +1366,8 @@ bool Engine::loadState(const std::string& path) {
   bool ok = !st.empty() && snes_loadState(snes_, st.data(), (int)st.size());
   if (ok) {
     patches_.setInGame(game_.partyMember(0) != 0);
+    patches_.forgetFrames();
+    preBattle_ = 0; ui_.setPreBattle(false);
     // a snapshot starts mid-game: no naming flow, no opening in progress
     startFlow_ = namingSeq_ = newGame_ = kbSigValid_ = false;
     powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
@@ -1390,5 +1408,20 @@ void Engine::recordPsiInfo() {
   for (int y = 0; y < 6; y++)
     for (int x = 0; x < 11; x++) psiInfo_[y * 11 + x] = T(1 + x, 3 + y);
   psiInfoOk_ = true;
+}
+}  // namespace ebt
+
+namespace ebt {
+// The command window's label tiles: text is drawn into tiles of its own, so a tile used once
+// in the window is its own (border pieces and blanks repeat; corners share one tile, flipped).
+void Engine::findCmdLabels() {
+  std::map<int, int> uses;
+  for (uint16_t t : cmdTiles_) uses[t & 0x3ff]++;
+  cmdLabels_.clear();
+  for (int i = 0; i < 8 * 24; i++) {
+    int t = cmdTiles_[i] & 0x3ff;
+    bool cursor = t == 0x041 || t == 0x051 || t == 0x28d || t == 0x29d;
+    if (t && !cursor && uses[t] == 1) cmdLabels_.push_back(i);
+  }
 }
 }  // namespace ebt

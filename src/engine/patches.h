@@ -17,6 +17,7 @@ class Patches {
   // false during the title screen's attract demo, which loads demo parties and flags.
   bool inGame() const { return inGame_; }
   void setInGame(bool v) { inGame_ = v; }
+  void forgetFrames() { haltFrame_ = swirlFrame_ = menuFrame_ = kbFrame_ = 0; }   // a state was loaded: frame marks from before it mean nothing
   int fileSelectCount() const { return fileSelects_; }   // bumps each time the file-select menu opens
   // Naming keyboard: its input loop runs every frame while it is on screen.
   // Its locals sit at the direct page the routine uses (captured each frame).

@@ -69,7 +69,7 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
   uint8_t idx[64], blankIdx[64];
   decodeTile(p, 0x2040, blank_, blankIdx);
   lines_.assign(s.lines, Glyphs());
-  bool wrapped = false;
+  bool wrapped = false, bullet = false;
   for (int k = 0; k < s.lines; k++) {
     Glyphs& g = lines_[k];
     g.w = stripW;
@@ -88,8 +88,9 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
           }
       }
     if (first >= 5) wrapped = true;   // an indented line: the game broke a message to fit
+    if (first >= 0 && first < 5) bullet = true;   // a message starts here (menus are indented)
   }
-  if (wrapped || s.always) session_ = true;
+  if (wrapped || bullet || s.always) session_ = true;   // dialogue: compact from its first letter
   if (!session_) return false;
   gameL_ = x0 * 8 - p->bgLayer[p->textLayer].hScroll;
   decodeTile(p, 0x3c10, corner_);
@@ -179,9 +180,9 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
   // grows to the right as far as the screen allows and the text wraps there; it never moves.
   // A new message at the top with fewer words than before (the window was cleared or moved
   // on) starts it afresh.
-  if (!words.empty() && words.front().starts && (int)words.size() < words_) cols_ = 0;
+  if (words.empty() || (words.front().starts && (int)words.size() < words_)) cols_ = 0;   // cleared, or a new page: start small
   words_ = (int)words.size();
-  if (cols_ == 0) { left_ = -1; rows_ = 0; }
+  if (cols_ == 0) { left_ = -1; rows_ = 0; geom_.pages++; }
   if (left_ < 0) left_ = std::max(8, std::min(extra + gameL_, topW - 8 - shape_.w * 8));
   const int roomCols = std::max(shape_.w, std::min(maxCols, (topW - 8 - left_) / 8));
   const int maxW = roomCols * 8 - 16;
@@ -213,6 +214,7 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
   cols = cols_;
   rows = rows_;
   boxL = left_;
+  geom_.left = left_; geom_.cols = cols; geom_.rows = rows; geom_.top = topY_; geom_.used = std::max(0, (int)out.size() - first);
   // The frame, as the game draws its windows, then the blank inside.
   for (int cy = 0; cy < rows; cy++)
     for (int cx = 0; cx < cols; cx++) {
