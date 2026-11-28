@@ -1171,6 +1171,9 @@ void Engine::runFrame(bool shown) {
         r += pr; g += pg; b += pb; total++;
       }
     fadeMix_ = std::max(0, std::min(256, (minLum - 36) * 256 / (200 - 36)));
+    // Only during play: the boot intro's TV static and white flash, the title and the file
+    // select are bright everywhere too, and would tint the black 4:3 margins (green).
+    if (!patches_.inGame() || startFlow_) fadeMix_ = 0;
     if (fadeMix_ > 0) flatColor_ = (uint32_t)(r / total) << 16 | (uint32_t)(g / total) << 8 | (uint32_t)(b / total);
     snes_->ppu->wideBackdrop = fadeMix_ > 0;
   }  // Only track once a real game is in progress: the title screen's attract demo
