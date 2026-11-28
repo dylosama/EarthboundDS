@@ -36,6 +36,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     private boolean ltDown, rtDown;
     private long lastBack;
     private boolean redirecting;   // this instance only hands over to one on the main display
+    private boolean shown;         // between onStart and onStop: the app is on screen
 
     // ---- screen care (OLED) ------------------------------------------------
     // Left alone with the picture standing still, both screens dim after 5 minutes, and
@@ -224,7 +225,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
 
     /** Use the second display when there is one, otherwise share this screen. */
     private void attachBottom() {
-        if (!running) return;
+        if (!running || !shown) return;   // left for another app: no companion until we're back
         Display second = null;
         // Any public second display, whatever its power state: the Thor's lower panel can
         // report itself idle/off for a moment at launch, and falling back to one screen
@@ -267,6 +268,25 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     }
 
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f && running) hideSystemUi(); }
+    // Leaving the app (Home, the app switcher, another app) takes the companion off the lower
+    // panel with it, so the launcher gets it back and that panel can sleep, and stops the
+    // per-refresh vsync callbacks. The game itself is already paused and saved by onPause.
+    @Override protected void onStart() {
+        super.onStart();
+        shown = true;
+        if (running) {
+            android.view.Choreographer.getInstance().removeFrameCallback(vsyncTick);
+            android.view.Choreographer.getInstance().postFrameCallback(vsyncTick);
+        }
+    }
+    @Override protected void onStop() {
+        shown = false;
+        if (running) {
+            android.view.Choreographer.getInstance().removeFrameCallback(vsyncTick);
+            if (presentation != null) { presentation.dismiss(); presentation = null; }
+        }
+        super.onStop();
+    }
     @Override protected void onPause() {
         super.onPause();
         if (!running) return;
