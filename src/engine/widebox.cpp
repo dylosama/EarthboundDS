@@ -172,7 +172,16 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     words.erase(std::remove_if(words.begin(), words.end(), [&](const Word& w) { return w.line < firstStart && !lines_[w.line].banner; }), words.end());
   int space = spaces ? std::max(3, std::min(8, spaceW / spaces)) : 4;
   // Lay them out again across the wide box: a message starts a line, its words follow on.
-  const int maxW = maxCols * 8 - 16;
+  // The box stays where the game's own window sits (where the message started typing): it
+  // grows to the right as far as the screen allows and the text wraps there; it never moves.
+  // A new message at the top with fewer words than before (the window was cleared or moved
+  // on) starts it afresh.
+  if (!words.empty() && words.front().starts && (int)words.size() < words_) cols_ = 0;
+  words_ = (int)words.size();
+  if (cols_ == 0) { left_ = -1; rows_ = 0; }
+  if (left_ < 0) left_ = std::max(8, std::min(extra + gameL_, topW - 8 - shape_.w * 8));
+  const int roomCols = std::max(shape_.w, std::min(maxCols, (topW - 8 - left_) / 8));
+  const int maxW = roomCols * 8 - 16;
   struct Placed { int word, x; };
   std::vector<std::vector<Placed>> out;
   int x = 0, prevLine = -1;
@@ -191,18 +200,12 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     prevLine = w.line;
   }
   int first = std::max(0, (int)out.size() - shape_.lines);
-  // Size it to the longest line shown. A new message at the top with fewer words than
-  // before (the window was cleared or moved on) lets it shrink again.
   int widest = 0;
   for (int li = first; li < (int)out.size(); li++)
     for (const Placed& pl : out[li]) widest = std::max(widest, pl.x + words[pl.word].c1 - words[pl.word].c0 + 1);
-  if (!words.empty() && words.front().starts && (int)words.size() < words_) cols_ = 0;
-  words_ = (int)words.size();
-  if (cols_ == 0) { left_ = -1; rows_ = 0; }
-  cols_ = std::max(cols_, std::min(maxCols, std::max(shape_.w, (widest + 16 + 7) / 8)));
-  // Where the game's own window sits, until it would run off the right: then where the
-  // widest box would sit, so it can keep growing without moving again.
-  if (left_ < 0 || left_ + cols_ * 8 > topW - 8) left_ = extra + gameL_ + cols_ * 8 <= topW - 8 ? extra + gameL_ : boxL;
+  // As wide as its longest line (never narrower than the game's window), growing while a
+  // message types and never shrinking mid-message.
+  cols_ = std::max(cols_, std::min(roomCols, std::max(shape_.w, (widest + 16 + 7) / 8)));
   rows_ = std::max(rows_, 2 + 2 * std::max(1, (int)out.size() - first));   // a frame cell above and below, 2 cells a line
   cols = cols_;
   rows = rows_;
