@@ -154,28 +154,47 @@ Frame gBottomNext;
 bool gBottomNew = false;
 std::thread gBottomThread;
 
+// Idle dimming for the lower panel. Android dims only one of the Thor's panels for a window
+// (both share a display group and so a single brightness override), so the companion's
+// picture itself is darkened: on an OLED a darker pixel is a dimmer, cooler, less worn one.
+std::atomic<bool> gBottomDim{false};
+
 void bottomLoop() {
   pinToCores(3, 6);
   Frame local;
   std::vector<uint32_t> lastBottom;
   ANativeWindow* lastBottomWin = nullptr;
   int lastOx = -1, lastOy = -1;
+  bool lastDim = false;
+  std::vector<uint32_t> dimmed;
   GlPresenter gl;
   while (gRun) {
     {
       std::unique_lock<std::mutex> b(gBottomLock);
       gBottomCv.wait_for(b, std::chrono::milliseconds(100), [] { return gBottomNew || !gRun; });
-      if (!gBottomNew) continue;
+      if (!gBottomNew && gBottomDim.load() == lastDim) continue;
+      if (gBottomNew) std::swap(local, gBottomNext);
       gBottomNew = false;
-      std::swap(local, gBottomNext);
     }
+    if (local.px.empty()) continue;
     int ox, oy;
     screenShift(1, ox, oy);
     std::lock_guard<std::mutex> g(gWinLock[1]);
     // The bottom screen often does not change between frames: skip identical ones.
-    if (gWin[1] == lastBottomWin && local.px == lastBottom && ox == lastOx && oy == lastOy) continue;
-    if (gl.present(1, gWin[1], local.px.data(), local.w, local.h, 3, nullptr, 0, 0, ox, oy)) { if (gWin[1]) gPresentOk[1]++; }
-    else present(1, gWin[1], local.px.data(), local.w, local.h, 3);
+    bool dim = gBottomDim.load();
+    if (gWin[1] == lastBottomWin && local.px == lastBottom && ox == lastOx && oy == lastOy && dim == lastDim) continue;
+    const uint32_t* px = local.px.data();
+    if (dim) {   // about a quarter of each colour: roughly 5% of the light
+      dimmed.resize(local.px.size());
+      for (size_t i = 0; i < local.px.size(); i++) {
+        uint32_t p = local.px[i];
+        dimmed[i] = (p & 0xFF000000u) | ((p >> 2) & 0x003F3F3Fu);
+      }
+      px = dimmed.data();
+    }
+    if (gl.present(1, gWin[1], px, local.w, local.h, 3, nullptr, 0, 0, ox, oy)) { if (gWin[1]) gPresentOk[1]++; }
+    else present(1, gWin[1], px, local.w, local.h, 3);
+    lastDim = dim;
     lastBottom = local.px;
     lastBottomWin = gWin[1];
     lastOx = ox; lastOy = oy;
@@ -492,6 +511,11 @@ JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_loadState(JNIEnv* env, jcl
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_vsync(JNIEnv*, jclass, jlong frameTimeNanos) {
   { std::lock_guard<std::mutex> l(gVsLock); gVsTime = frameTimeNanos; gVsCount++; }
   gVsCv.notify_one();
+}
+
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setBottomDim(JNIEnv*, jclass, jboolean on) {
+  gBottomDim = on;
+  gBottomCv.notify_all();
 }
 
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_stillSeconds(JNIEnv*, jclass) {

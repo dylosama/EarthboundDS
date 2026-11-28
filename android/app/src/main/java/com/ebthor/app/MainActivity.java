@@ -76,6 +76,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         sleepAllowed = sleep;
         applyIdleTo(getWindow());
         if (presentation != null) applyIdleTo(presentation.getWindow());
+        Native.setBottomDim(dim);
     }
 
     // The game draws 60 pictures a second: run each panel at 60 Hz, not 120, which halves its
@@ -230,6 +231,10 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
                 if (plainName(s)) Native.saveState(new File(dir, s + ".st").getAbsolutePath());
                 if (plainName(l)) Native.loadState(new File(dir, l + ".st").getAbsolutePath());
                 if (i.hasExtra("dump")) Native.dumpFrames(dir.getAbsolutePath());
+                if (i.hasExtra("idle")) {   // --ei idle SECONDS: as if nobody had touched anything for that long (0 = input now)
+                    lastInputMs = android.os.SystemClock.uptimeMillis() - i.getIntExtra("idle", 0) * 1000L;
+                    if (i.getIntExtra("idle", 0) == 0) noteInput(); else { idleHandler.removeCallbacks(idleCheck); idleHandler.post(idleCheck); }
+                }
                 String h = i.getStringExtra("hold");   // --es hold LEFT --ei frames 120
                 if (h != null) {
                     String[] names = {"B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"};
