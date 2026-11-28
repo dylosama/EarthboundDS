@@ -132,6 +132,7 @@ int main(int argc, char** argv) {
     else if (cmd == "ui") { int a; is >> a; eng.uiAction((ebt::UiAction)a); }
     else if (cmd == "poke") { unsigned a, v; is >> std::hex >> a >> v; snes->ram[a & 0x1ffff] = v; }
     else if (cmd == "peek") { unsigned a, n; is >> std::hex >> a >> n; printf("peek %05x:", a); for (unsigned i = 0; i < n; i++) printf(" %02x", snes->ram[(a + i) & 0x1ffff]); printf("\n"); }   // peek addr count (hex)
+    else if (cmd == "ramdump") { std::string n; is >> n; FILE* f = fopen(n.c_str(), "wb"); if (f) { fwrite(snes->ram, 1, 0x20000, f); fclose(f); } }   // ramdump path: all 128 KB of work RAM
     else if (cmd == "save") { std::string n; is >> n; std::vector<uint8_t> st(4 << 20); int sz = snes_saveState(snes, st.data());
       std::ofstream(n, std::ios::binary).write((char*)st.data(), sz); }
     else if (cmd == "load") { std::string n; is >> n; if (!eng.loadState(n)) fprintf(stderr, "load failed\n"); }
@@ -276,6 +277,198 @@ int main(int argc, char** argv) {
     else if (cmd == "seen") { int a, b; is >> a >> b; for (int i = a; i <= b && i < 256; i++) eng.tracker().enemiesSeen.set(i); }   // mark enemies met
     else if (cmd == "doors") { int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1; for (auto& d : eng.game().doorLinks()) if (d.sx >= x0 && d.sx <= x1 && d.sy >= y0 && d.sy <= y1) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }
     else if (cmd == "indoor") { const auto& p = eng.ui().indoorPlan(); printf("indoor %d rooms %d unknown %zu key %d,%d pos %d,%d\n", p.indoor(), p.rooms(), p.unknown().size(), p.keyX(), p.keyY(), eng.game().posX(), eng.game().posY()); printf("  %s\n", p.describe().c_str()); }
+    else if (cmd == "doorsweep") {   // doorsweep radius frames: walk into every door near the player; report bottom-screen battle/swirl with no battle
+      int r = 600, nf = 180; is >> r >> nf;
+      eng.saveState("sweep_base.st");
+      int px = eng.game().posX(), py = eng.game().posY();
+      auto doors = eng.game().doorLinks();
+      int n = 0;
+      for (auto& d : doors) {
+        if (std::abs(d.sx - px) > r || std::abs(d.sy - py) > r) continue;
+        eng.loadState("sweep_base.st"); frame();
+        const char* dirs[4] = {"UP", "DOWN", "LEFT", "RIGHT"};
+        const int ox[4] = {0, 0, 12, -12}, oy[4] = {12, -12, 0, 0};
+        int took = -1, battleFr = 0, swirlFr = 0, firstB = -1;
+        for (int k = 0; k < 4 && took < 0; k++) {
+          eng.loadState("sweep_base.st"); frame();
+          auto setPos = [&](int x, int y) { snes->ram[0x9877] = x; snes->ram[0x9878] = x >> 8; snes->ram[0x987B] = y; snes->ram[0x987C] = y >> 8; };
+          setPos(d.sx + ox[k], d.sy + oy[k]);
+          eng.setButton(btn.at(dirs[k]), true);
+          battleFr = swirlFr = 0; firstB = -1;
+          for (int f = 0; f < nf; f++) {
+            if (f == 30) eng.setButton(btn.at(dirs[k]), false);
+            frame();
+            bool b = eng.ui().screen() == ebt::Screen::Battle;
+            if (b) { battleFr++; if (firstB < 0) firstB = f; }
+            if (eng.patches().swirling()) swirlFr++;
+            int x = eng.game().posX(), y = eng.game().posY();
+            if (took < 0 && (std::abs(x - d.dx) < 40 && std::abs(y - d.dy) < 40)) took = k;
+          }
+          eng.setButton(btn.at(dirs[k]), false);
+          if (took >= 0 || battleFr) break;
+        }
+        printf("door %d,%d -> %d,%d took %s battleFrames %d (first %d) swirl %d\n", d.sx, d.sy, d.dx, d.dy, took >= 0 ? dirs[took] : "no", battleFr, firstB, swirlFr);
+        if (battleFr) { char nm[64]; snprintf(nm, sizeof nm, "phantom_%d_%d", d.sx, d.sy); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1); }
+        n++; fflush(stdout);
+      }
+      eng.loadState("sweep_base.st");
+      printf("doorsweep done %d doors\n", n);
+    }
+    else if (cmd == "doorall") {   // doorall srcx srcy DIR frames [from to]: send one reachable door to every door destination in turn
+      int sx, sy, nf = 200, from = 0, to = 1 << 30; std::string dir; is >> sx >> sy >> dir >> nf >> from >> to;
+      uint8_t* rom = snes->cart->rom; int romSize = snes->cart->romSize;
+      size_t entry = 0; std::vector<int> dests;
+      for (int k = 0; k < 1280; k++) {
+        const uint8_t* a = rom + 0x100000 + 4 * k;
+        uint32_t p = a[0] | a[1] << 8 | a[2] << 16;
+        if (p < 0xC00000 || (int)(p - 0xC00000) + 2 >= romSize) continue;
+        size_t o = p - 0xC00000; int n = rom[o] | rom[o + 1] << 8; o += 2;
+        for (int i = 0; i < n && i < 64; i++, o += 5) {
+          if (rom[o + 2] != 2) continue;
+          int x = (k % 32) * 256 + rom[o + 1] * 8, y = (k / 32) * 256 + rom[o] * 8, ptr = rom[o + 3] | rom[o + 4] << 8;
+          if (x == sx && y == sy) entry = o;
+          if (std::find(dests.begin(), dests.end(), ptr) == dests.end()) dests.push_back(ptr);
+        }
+      }
+      if (!entry) { printf("doorall: no door at %d,%d\n", sx, sy); continue; }
+      uint8_t keep0 = rom[entry + 3], keep1 = rom[entry + 4];
+      eng.saveState("sweep_base.st");
+      int bad = 0, i = 0;
+      for (int ptr : dests) {
+        if (i < from || i > to) { i++; continue; }
+        rom[entry + 3] = ptr & 0xff; rom[entry + 4] = ptr >> 8;
+        eng.loadState("sweep_base.st");
+        size_t d = 0x0F0000 + ptr;
+        int dy = ((rom[d + 6] | rom[d + 7] << 8) & 0x3fff) * 8, dx = ((rom[d + 8] | rom[d + 9] << 8) & 0x3fff) * 8;
+        { int x = sx + (dir == "LEFT" ? 12 : dir == "RIGHT" ? -12 : 0), y = sy + (dir == "UP" ? 12 : dir == "DOWN" ? -12 : 0); snes->ram[0x9877] = x; snes->ram[0x9878] = x >> 8; snes->ram[0x987B] = y; snes->ram[0x987C] = y >> 8; }
+        eng.setButton(btn.at(dir), true);
+        int battleFr = 0, firstB = -1, swirlFr = 0, arrived = -1, lastScr = (int)eng.ui().screen(), flips = 0, foes = 0;
+        for (int f = 0; f < nf; f++) {
+          if (f == 24) eng.setButton(btn.at(dir), false);
+          frame();
+          int scr = (int)eng.ui().screen();
+          if (scr != lastScr) { flips++; lastScr = scr; }
+          if (eng.ui().screen() == ebt::Screen::Battle) { battleFr++; if (firstB < 0) firstB = f; }
+          if (eng.patches().swirling()) swirlFr++;
+          foes = std::max(foes, (int)eng.ui().battleView().foes.size());
+          if (getenv("DOORLOG") && (eng.patches().swirling() || scr != 0)) printf("  f%d swirl %d screen %d foes %zu\n", f, eng.patches().swirling(), scr, eng.ui().battleView().foes.size());
+          if (arrived < 0 && std::abs(eng.game().posX() - dx) < 48 && std::abs(eng.game().posY() - dy) < 48) arrived = f;
+        }
+        eng.setButton(btn.at(dir), false);
+        bool odd = (battleFr || swirlFr) && !foes;   // a swirl or battle screen with no battle after it
+        if (odd) bad++;
+        printf("dest %d ptr %04x -> %d,%d style %02x arrived %d screenFlips %d battleFrames %d (first %d) swirl %d foes %d%s\n", i, ptr, dx, dy, rom[d + 10], arrived, flips, battleFr, firstB, swirlFr, foes, odd ? "  <<<" : "");
+        if (odd) { char nm[64]; snprintf(nm, sizeof nm, "phantom_%d", i); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1); shot(std::string(nm) + "_top"); }
+        fflush(stdout); i++;
+      }
+      rom[entry + 3] = keep0; rom[entry + 4] = keep1;
+      eng.loadState("sweep_base.st");
+      printf("doorall done %zu destinations, %d odd\n", dests.size(), bad);
+    }
+    else if (cmd == "battlesweep") {   // battlesweep state from to frames: every enemy group, random play; flags top windows shown briefly
+      std::string base; int from, to, nf = 2400, full = 0, seed = 12345; is >> base >> from >> to >> nf >> full >> seed;
+      uint8_t* rom = snes->cart->rom;
+      const char* keys[] = {"A", "A", "A", "B", "UP", "DOWN", "LEFT", "RIGHT", "A", "B"};
+      unsigned rng = (unsigned)seed;
+      std::vector<uint32_t> snap;
+      for (int g = from; g <= to; g++) {
+        eng.loadState(base);
+        std::vector<uint8_t> code = {0x18, 0x04};
+        if (full) {   // the whole party, strong, with their PSI (learned by level)
+          for (int id = 2; id <= 4; id++) { code.push_back(0x1f); code.push_back(0x11); code.push_back((uint8_t)id); }
+          for (int id = 1; id <= 4; id++) {
+            uint8_t* c = snes->ram + 0x99CE + 95 * (id - 1);
+            auto w16 = [&](int o, int v) { c[o] = v; c[o + 1] = v >> 8; };
+            c[5] = (uint8_t)full; w16(10, 600); w16(12, 400); w16(69, 600); w16(71, 600); w16(75, 400); w16(77, 400);
+            for (int k = 21; k <= 27; k++) c[k] = 90;
+          }
+        }
+        for (uint8_t b : {(uint8_t)0x1f, (uint8_t)0x23, (uint8_t)(g & 0xff), (uint8_t)(g >> 8), (uint8_t)0x02}) code.push_back(b);
+        for (size_t i = 0; i < code.size(); i++) rom[0x07c58f + i] = code[i];
+        for (int i = 0; i < 5; i++) frame();
+        eng.setButton(btn.at("START"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("START"), false); for (int i = 0; i < 30; i++) frame();
+        eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false); for (int i = 0; i < 2; i++) frame();
+        std::map<int, int> run, total, flashes; std::map<int, std::vector<uint32_t>> first;
+        int battleF = 0, dropRun = 0, drops = 0, held = -1, holdLeft = 0, endF = -1, ws = 0;
+        bool seenBattle = false;
+        for (int f = 0; f < nf; f++) {
+          if (holdLeft > 0 && --holdLeft == 0) { eng.setButton(held, false); }
+          if (holdLeft == 0 && f % 7 == 0) { rng = rng * 1103515245 + 12345; held = btn.at(keys[(rng >> 16) % 10]); eng.setButton(held, true); holdLeft = 3; }
+          frame();
+          bool inB = eng.ui().screen() == ebt::Screen::Battle;
+          if (inB) { if (dropRun > 0 && dropRun < 10 && seenBattle) { drops++; printf("g%d f%d bottom left battle for %d frames\n", g, f, dropRun); } dropRun = 0; seenBattle = true; battleF++; }
+          else if (seenBattle) { if (++dropRun > 200 && endF < 0) endF = f; }
+          if (endF >= 0) break;
+          Ppu* p = snes->ppu;
+          if (!inB || p->forcedBlank || p->brightness == 0) { for (auto& r : run) r.second = 0; continue; }
+          uint16_t map = p->bgLayer[p->textLayer].tilemapAdr;
+          auto T = [&](int x, int y) { return (uint16_t)p->vram[(map + (y & 31) * 32 + (x & 31)) & 0x7fff]; };
+          std::map<int, bool> vis;
+          for (int y = 0; y < 28; y++) for (int x = 0; x < 32; x++) {
+            uint16_t t = T(x, y); int c = t & 0x3ff;
+            if ((c != 0x10 && c != 0x13) || (t & 0xc000)) continue;
+            if (p->bg3CellMaskOn && p->bg3CellMask[(y & 31) * 32 + x]) continue;
+            int w = 0; for (int xx = x + 1; xx < 32; xx++) { uint16_t u = T(xx, y); if (((u & 0x3ff) == 0x10 || (u & 0x3ff) == 0x13) && (u & 0x4000)) { w = xx - x + 1; break; } }
+            if (w < 3) continue;
+            vis[y * 100 + x + w * 10000] = true;
+          }
+          for (auto& r : run) if (!vis.count(r.first) && r.second > 0) {
+            if (r.second <= 4) { flashes[r.first]++; if (flashes[r.first] <= 2) { char nm[64]; snprintf(nm, sizeof nm, "flash_g%d_%d_%d", g, r.first, flashes[r.first]); writePng(nm, first[r.first].data(), eng.topW(), eng.topH(), 1); } }
+            r.second = 0;
+          }
+          for (auto& v : vis) { int& r = run[v.first]; if (r == 0) first[v.first].assign((const uint32_t*)eng.topPixels(), (const uint32_t*)eng.topPixels() + eng.topW() * eng.topH()); r++; total[v.first]++; if (r == 8 && total[v.first] == 8) { char nm[64]; snprintf(nm, sizeof nm, "win_g%d_%d", g, v.first); shot(nm); } }
+          ws++;
+        }
+        if (held >= 0) eng.setButton(held, false);
+        printf("group %d battleFrames %d drops %d end %d windows:", g, battleF, drops, endF);
+        for (auto& t : total) printf(" [%d,%d w%d: %d%s]", t.first % 100, t.first / 100 % 100, t.first / 10000, t.second, flashes[t.first] ? (" FLASH x" + std::to_string(flashes[t.first])).c_str() : "");
+        printf("\n"); fflush(stdout);
+      }
+    }
+    else if (cmd == "textsweep") {   // textsweep state from to frames: show each NPC's text (jump from the check text); flag box jumps
+      std::string base; int from, to, nf = 900; is >> base >> from >> to >> nf;
+      uint8_t* rom = snes->cart->rom;
+      std::vector<uint32_t> seen;
+      int texts = 0, flagged = 0;
+      for (int id = from; id <= to; id++) {
+        int cfg = 0x0F8985 + id * 17; uint32_t tp = rom[cfg + 9] | rom[cfg + 10] << 8 | rom[cfg + 11] << 16;
+        if (tp < 0xC00000 || std::find(seen.begin(), seen.end(), tp) != seen.end()) continue;
+        seen.push_back(tp);
+        eng.loadState(base);
+        const uint8_t code[6] = {0x0A, (uint8_t)tp, (uint8_t)(tp >> 8), (uint8_t)(tp >> 16), 0x00, 0x02};
+        for (int i = 0; i < 6; i++) rom[0x07c58f + i] = code[i];
+        for (int i = 0; i < 5; i++) frame();
+        eng.setButton(btn.at("START"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("START"), false); for (int i = 0; i < 30; i++) frame();
+        eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false);
+        ebt::WideBox::Geom pg; bool pa = false, ever = false; int off = 0, gapRun = 0, shots = 0, activeF = 0;
+        std::string why;
+        auto flag = [&](const char* w, int f) { why += std::string(" ") + w + "@" + std::to_string(f); if (shots < 3) { char nm[64]; snprintf(nm, sizeof nm, "t%d_%s_%d", id, w, f); shot(nm); shots++; } };
+        for (int f = 0; f < nf; f++) {
+          if (f % 24 == 20) eng.setButton(btn.at("A"), true); if (f % 24 == 23) eng.setButton(btn.at("A"), false);
+          frame();
+          if (eng.ui().screen() == ebt::Screen::Battle) break;   // the text started a battle: the battle sweep covers those
+          const auto& wb = eng.wideBox(); const auto g = wb.geom(); bool a = wb.active();
+          if (a) {
+            activeF++;
+            if (pa && g.pages == pg.pages) {
+              if (g.left != pg.left) flag("moved", f);
+              if (g.rows < pg.rows) flag("shrank", f);
+              if (g.top != pg.top) flag("vmove", f);
+            }
+            if (g.rows > 2 + 2 * std::max(1, g.used)) flag("emptyrows", f);
+            if (!pa && ever && gapRun > 0 && gapRun <= 3) flag("blink", f);
+            ever = true; gapRun = 0; off = 0;
+          } else { gapRun++; if (ever && ++off > 150) break; }
+          pa = a; pg = g;
+        }
+        eng.setButton(btn.at("A"), false);
+        texts++;
+        if (!why.empty()) { flagged++; printf("npc %d text %06x active %d:%s\n", id, tp, activeF, why.substr(0, 200).c_str()); }
+        else if (!activeF) printf("npc %d text %06x never wide\n", id, tp);
+        fflush(stdout);
+      }
+      printf("textsweep done %d texts, %d flagged\n", texts, flagged);
+    }
     else if (cmd == "swirl") { const Ppu* p = snes->ppu; printf("swirl %d frame %u win", eng.patches().swirling() ? 1 : 0, (unsigned)snes->frames);
       for (int i = 0; i < 6; i++) printf(" %d%d%d%d", p->windowLayer[i].window1enabled, p->windowLayer[i].window2enabled, p->windowLayer[i].window1inversed, p->windowLayer[i].window2inversed);
       printf(" w1 %d-%d w2 %d-%d main%d%d%d%d bright%d cm%d\n", p->window1left, p->window1right, p->window2left, p->window2right, p->layer[0].mainScreenWindowed, p->layer[1].mainScreenWindowed, p->layer[2].mainScreenWindowed, p->layer[3].mainScreenWindowed, p->brightness, p->clipMode); }
