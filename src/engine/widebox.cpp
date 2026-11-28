@@ -61,7 +61,9 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
       uint16_t t = T(x, y);
       ok = (t & (s.always ? 0xe000 : 0xfc00)) == 0x2000 && (t & 0x3ff) >= 0x40;   // in battle, text in any colours (the SMAAAASH!! banner)
       // A choice in the message (Yes/No, Buy/Sell): its cursor, in the second palette.
-      if (!ok && (t & 0xfc00) == 0x2400 && ((t & 0x3ff) == 0x041 || (t & 0x3ff) == 0x051)) ok = true;
+      // (A chosen item shows a dot instead, for a moment.)
+      const int c = t & 0x3ff;
+      if (!ok && (t & 0xfc00) == 0x2400 && (c == 0x041 || c == 0x051 || c == 0x28d || c == 0x29d)) ok = true;
     }
   }
   if (!ok) {
