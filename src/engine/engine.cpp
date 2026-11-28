@@ -465,6 +465,19 @@ bool Engine::updateBattle() {
   battleGone_ = 0;
   const uint8_t* ram = snes_->ram;
   auto w = [&](uint32_t a) { return (int)(ram[a] | ram[a + 1] << 8); };
+  // A battler's conditions: afflictions +0x1D..0x23, guarding +0x24, shield hits +0x25,
+  // offense/defense/speed/guts/luck words from +0x26 and their bases as bytes from +0x32.
+  auto statusOf = [&](uint32_t b) {
+    BattlerStatus st;
+    for (int k = 0; k < 7; k++) st.aff[k] = ram[b + 0x1D + k];
+    st.guarding = ram[b + 0x24] != 0;
+    st.shieldHits = st.aff[6] ? ram[b + 0x25] : 0;
+    for (int k = 0; k < 5; k++) {   // (a base above 255 does not fit its byte: no comparison)
+      int now = w(b + 0x26 + 2 * k), base = ram[b + 0x32 + k];
+      st.stat[k] = now > 255 || base == 255 ? 0 : now > base ? 1 : now < base ? -1 : 0;
+    }
+    return st;
+  };
   BattleView v;
   v.started = battleFrames_++ == 0;
   if (v.started || battleStart_.empty())   // everyone as the battle begins
@@ -515,12 +528,17 @@ bool Engine::updateBattle() {
     f.maxHp = std::max(f.hp, game_.enemyInfo(f.id).hp);
     f.target = ram[b + 0x4A] == 1;   // set on the battler the target cursor points at
     f.slot = s;
+    f.st = statusOf(b);
     v.foes.push_back(f);
   }
   for (int s = 0; s < 8; s++) {   // party battlers: +0 = character id
     uint32_t b = kBattlers + s * kBattlerSize;
     int id = w(b);
     if (ram[b + 0x0C] && ram[b + 0x0E] == 0 && id >= 1 && id <= 4 && ram[b + 0x4A] == 1) v.allyTarget = id;
+    if (ram[b + 0x0C] && ram[b + 0x0E] == 0) {
+      if (id >= 1 && id <= 4) v.status[id] = statusOf(b);
+      else if (id >= 0x80) { int gid = ram[b + 0x0F] >= 5 && ram[b + 0x0F] <= 17 ? ram[b + 0x0F] : 18; v.status[-100 - gid] = statusOf(b); }
+    }
   }
   // The enemy box takes the battle background's main colour: averaged over the middle of
   // the top screen now and then, leaving out black and near-greys.

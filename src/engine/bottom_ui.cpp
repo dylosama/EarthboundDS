@@ -361,6 +361,105 @@ static void outlined(Canvas& c, int x, int y, const std::string& s, uint32_t col
   c.text(x, y, s, col, scale);
 }
 
+
+// ---- Battle conditions: small pixel icons ----
+// 9x9 pictures: '#' the icon's colour, 'w' white, 'k' dark, '.' clear; drawn with a dark edge.
+namespace {
+struct StatusIcon { const char* rows[9]; uint32_t col; };
+const StatusIcon kIcPoison = {{"....#....", "...###...", "...###...", "..#####..", "..#####..", ".###w###.", ".##w####.", "..#####..", "...###..."}, 0x78d058};
+const StatusIcon kIcTear = {{"....#....", "...###...", "...###...", "..#####..", "..#####..", ".###w###.", ".##w####.", "..#####..", "...###..."}, 0x58a8f0};
+const StatusIcon kIcBolt = {{".....###.", "....###..", "...###...", "..######.", ".....##..", "....##...", "...##....", "..##.....", ".#......."}, 0xf8d848};
+const StatusIcon kIcSleep = {{".........", "....#####", ".......#.", "......#..", ".#####...", "....#####", "...#.....", "..#......", ".#####..."}, 0x98c8ff};
+const StatusIcon kIcNausea = {{"..#####..", ".#.....#.", "#..###..#", "#.#...#.#", "#.#.#.#.#", "#.#..#..#", "#..#....#", ".#..###..", "..#......"}, 0xb8d860};
+const StatusIcon kIcSun = {{"#...#...#", ".#.....#.", "...###...", "..#####..", "#.#####.#", "..#####..", "...###...", ".#.....#.", "#...#...#"}, 0xf89838};
+const StatusIcon kIcCold = {{"....#....", ".#..#..#.", "..#.#.#..", "...###...", "#########", "...###...", "..#.#.#..", ".#..#..#.", "....#...."}, 0xb0e8ff};
+const StatusIcon kIcDiamond = {{".........", "..#####..", ".#w###w#.", "#########", ".#######.", "..#####..", "...###...", "....#....", "........."}, 0x68e0e8};
+const StatusIcon kIcMushroom = {{"...###...", ".##w###w.", "#########", "#w#####w#", ".#######.", "...www...", "...www...", "...www...", "..wwwww.."}, 0xe04848};
+const StatusIcon kIcGhost = {{"...###...", "..#####..", ".##k#k##.", ".#######.", ".#######.", ".#######.", ".#######.", ".#.#.#.#.", "........."}, 0xb088f0};
+const StatusIcon kIcLock = {{"...###...", "..#...#..", "..#...#..", ".#######.", ".###k###.", ".###k###.", ".#######.", ".#######.", "........."}, 0xb8b8c8};
+const StatusIcon kIcStone = {{".........", ".#######.", ".##k####.", ".###k###.", ".####k##.", ".###k###.", ".##k####.", ".#######.", "........."}, 0x9898a0};
+const StatusIcon kIcStrange = {{"..####...", ".#....#..", "......#..", ".....#...", "....#....", "....#....", ".........", "....#....", "....#...."}, 0xf878c8};
+const StatusIcon kIcNoPsi = {{"#...#...#", "#...#...#", "#...#...#", ".#..#..#.", "..#####..", "....#....", "....#....", "...###...", "........."}, 0xb088f0};
+const StatusIcon kIcHome = {{"....#....", "...###...", "..#####..", ".#######.", "#########", ".##...##.", ".##.w.##.", ".##.w.##.", ".#######."}, 0xe0a060};
+const StatusIcon kIcShield = {{"#########", "#########", "#########", "#########", ".#######.", ".#######.", "..#####..", "...###...", "....#...."}, 0x5890f0};
+const StatusIcon kIcPowerShield = {{"#########", "#w#####w#", "##w###w##", "###w#w###", ".###w###.", ".#######.", "..#####..", "...###...", "....#...."}, 0x5890f0};
+const StatusIcon kIcGuard = {{"#########", "#.......#", "#.......#", "#.......#", ".#.....#.", ".#.....#.", "..#...#..", "...#.#...", "....#...."}, 0xd0d0d0};
+const StatusIcon kIcUp = {{"....#....", "...###...", "..#####..", ".#######.", "...###...", "...###...", "...###...", "...###...", "........."}, 0x70e070};
+const StatusIcon kIcDown = {{".........", "...###...", "...###...", "...###...", "...###...", ".#######.", "..#####..", "...###...", "....#...."}, 0xff6a5a};
+
+struct Badge { const StatusIcon* ic; uint32_t col; std::string word; };
+
+// What a fighter is under, most serious first.
+std::vector<Badge> badgesOf(const BattlerStatus& s) {
+  std::vector<Badge> b;
+  auto add = [&](const StatusIcon& ic, const std::string& w, uint32_t col = 0) { b.push_back({&ic, col ? col : ic.col, w}); };
+  switch (s.aff[0]) {   // 1 (knocked out) shows on the picture itself
+    case 2: add(kIcDiamond, "Diamond"); break;
+    case 3: add(kIcBolt, "Numb"); break;
+    case 4: add(kIcNausea, "Nausea"); break;
+    case 5: add(kIcPoison, "Poison"); break;
+    case 6: add(kIcSun, "Sunstroke"); break;
+    case 7: add(kIcCold, "Cold"); break;
+  }
+  if (s.aff[1] == 1) add(kIcMushroom, "Mushroom");
+  else if (s.aff[1] == 2) add(kIcGhost, "Possessed");
+  switch (s.aff[2]) {
+    case 1: add(kIcSleep, "Asleep"); break;
+    case 2: add(kIcTear, "Crying"); break;
+    case 3: add(kIcLock, "Can't move"); break;
+    case 4: add(kIcStone, "Solid"); break;
+  }
+  if (s.aff[3]) add(kIcStrange, "Strange");
+  if (s.aff[4]) add(kIcNoPsi, "No PSI");
+  if (s.aff[5]) add(kIcHome, "Homesick");
+  if (s.aff[6] >= 1 && s.aff[6] <= 4) {   // 1/2 against PSI, 3/4 against attacks; 1/3 bounce it back
+    bool psi = s.aff[6] <= 2, power = s.aff[6] == 1 || s.aff[6] == 3;
+    std::string w = std::string(psi ? "PSI shield" : "Shield");
+    if (s.shieldHits > 0) w += fmt(" %d", s.shieldHits);
+    add(power ? kIcPowerShield : kIcShield, w, psi ? 0xb088f0 : 0x5890f0);
+  }
+  if (s.guarding) add(kIcGuard, "Guard");
+  static const char* sn[5] = {"Off", "Def", "Spd", "Guts", "Luck"};
+  for (int k = 0; k < 5; k++)
+    if (s.stat[k]) add(s.stat[k] > 0 ? kIcUp : kIcDown, sn[k]);
+  return b;
+}
+
+void drawIcon(Canvas& c, int x, int y, const Badge& b) {
+  auto at = [&](int i, int j) { return i >= 0 && i < 9 && j >= 0 && j < 9 && b.ic->rows[i][j] != '.'; };
+  for (int i = -1; i <= 9; i++)   // the dark edge
+    for (int j = -1; j <= 9; j++)
+      if (!at(i, j) && (at(i - 1, j) || at(i + 1, j) || at(i, j - 1) || at(i, j + 1))) c.fill(x + j, y + i, 1, 1, 0x101010);
+  for (int i = 0; i < 9; i++)
+    for (int j = 0; j < 9; j++) {
+      char ch = b.ic->rows[i][j];
+      if (ch != '.') c.fill(x + j, y + i, 1, 1, ch == 'w' ? 0xf8f8f8 : ch == 'k' ? 0x202028 : b.col);
+    }
+}
+}  // namespace
+
+// A row of condition icons from x, y within maxW pixels; with words, each icon has its word
+// while they all fit. Returns the width used (0: nothing to show).
+int BottomUI::drawStatus(Canvas& c, int x, int y, int maxW, const BattlerStatus& s, bool words) {
+  std::vector<Badge> b = badgesOf(s);
+  if (b.empty()) return 0;
+  int need = 0;
+  for (const auto& e : b) need += 12 + c.textWidth(e.word) + 6;
+  bool w = words && need <= maxW;
+  int cx = x;
+  for (size_t i = 0; i < b.size(); i++) {
+    int iw = w ? 12 + c.textWidth(b[i].word) + 6 : 11;
+    int left = (int)b.size() - (int)i - 1;
+    if (cx + iw > x + maxW || (left > 0 && cx + iw + 14 > x + maxW && !w)) {   // no room: "+n"
+      outlined(c, cx + 1, y - 1, fmt("+%d", (int)b.size() - (int)i), 0xf7f7f7);
+      break;
+    }
+    drawIcon(c, cx + 1, y + 1, b[i]);
+    if (w) outlined(c, cx + 13, y - 1, b[i].word, b[i].col);
+    cx += iw;
+  }
+  return cx - x;
+}
 // Rolling-number cells like the game's HP/PP meter: white cells, blank before the first
 // digit, and the digits scroll like an odometer as the value rolls (v carries the
 // fraction the game keeps). unknown shows "?" cells. Returns the width; draw = false
@@ -592,7 +691,9 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     c.blit(sp, lx + kBattleSpriteX + (kBattleSpriteW - sp.w * 2) / 2, battleFeet(H) - sp.h * 2, 2, down);
     int nx = g_.expToNext(ci);
     std::string t = nx < 0 ? std::string("Top level") : fmt("%d exp to next level", nx);
-    outlined(c, mx - 20, 4 + H - 8 - 16, t, 0xf7f7f7);
+    auto st = b.status.find(active);   // conditions take the line when there are any
+    if (st == b.status.end() || !drawStatus(c, mx - 20, 4 + H - 8 - 16, lx + pw - 12 - (mx - 20), st->second, true))
+      outlined(c, mx - 20, 4 + H - 8 - 16, t, 0xf7f7f7);
   }  // The enemy box: the same window with the checker in the battle background's colour.
   gameFrame(c, rx, 4, pw, H, false);
   checker(c, rx + 8, 12, pw - 16, H - 16, shade(b.tint, 0.62), shade(b.tint, 0.48));
@@ -626,6 +727,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     outlined(c, colX - 20, 46, "HP", 0xf7f7f7);
     roller(c, colX, 40, f.hp, 0x101010, true, dg, false, !f.known);
     outlined(c, colX + rw + 3, 52, tot, 0xf7f7f7);
+    drawStatus(c, colX - 20, 4 + H - 8 - 16, rx + pw - 12 - (colX - 20), f.st, true);
   } else {
     for (int i = 0; i < n && 14 + (i + 1) * rowH <= H; i++) {
       const auto& f = b.foes[i];
@@ -650,6 +752,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       int tw2 = c.textWidth(fmt("/%d", std::max(f.maxHp, 999)));
       int ex = rx + pw - 12 - tw2 - 3 - rw;
       roller(c, ex, y - 2, f.hp, 0x101010, true, dg, true, !f.known);
+      { int sx = rx + 38 + std::min(c.textWidth(f.name), pw - 126) + 4; drawStatus(c, sx, y + 1, ex - 4 - sx, f.st, false); }
       outlined(c, ex + rw + 3, y + 2, tot, 0xf7f7f7);
     }
     if (!n) outlined(c, rx + 14, 16, "...", dimText);
@@ -690,6 +793,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       c.resetClip();
       outlined(c, x + 9, py + 5, guestName(gid), 0xf7f7f7);
       outlined(c, x + 42, py + 32, "Guest", 0xd8d8d8);
+      { auto gs = b.status.find(-100 - gid); if (gs != b.status.end()) drawStatus(c, x + 6, py + ph - 17, 22, gs->second, false); }
       continue;
     }
     if (i >= o) {   // nobody here yet
@@ -707,6 +811,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     else if (low) c.frame(x + 4, py + 4, ow - 8, ph - 8, col::hpLow);
     const Image& sp = g_.sprite(heroSprite(others[i]), 2, 0);
     c.blit(sp, x + 7, py + 18 + (ph - 23 - sp.h) / 2, 1, ci.status[0] == 1);
+    { auto os = b.status.find(others[i]); if (os != b.status.end()) drawStatus(c, x + 6, py + ph - 17, 22, os->second, false); }
     outlined(c, x + 9, py + 5, ci.name, 0xf7f7f7);
     std::string lv = fmt("Lv %d", ci.level);
     outlined(c, x + ow - 8 - c.textWidth(lv), py + 5, lv, 0xf7f7f7);

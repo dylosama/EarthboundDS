@@ -59,6 +59,17 @@ struct EquipRequest {
 };
 
 // Live battle state, read from RAM and the screen by the engine.
+// A fighter's conditions in battle (its battler record): the game's seven affliction groups,
+// guarding, the shield and how many hits it has left, and stats raised or lowered by PSI/items.
+struct BattlerStatus {
+  uint8_t aff[7] = {};   // 0 ko/diamond/paralysis/nausea/poison/sunstroke/cold, 1 mushroom/possessed,
+                         // 2 asleep/crying/immobile/solid, 3 strange, 4 cant concentrate (turns),
+                         // 5 homesick, 6 shield (1 PSI power, 2 PSI, 3 power, 4 plain)
+  bool guarding = false;
+  int shieldHits = 0;
+  int8_t stat[5] = {};   // offense, defense, speed, guts, luck: +1 above its base, -1 below
+};
+
 struct BattleView {
   struct Foe {
     std::string name;
@@ -66,6 +77,7 @@ struct BattleView {
     bool known = false;           // defeated before: in the compendium, HP shown
     bool target = false;          // the game's target cursor is on it
     int slot = 0;                 // its battler slot
+    BattlerStatus st;
   };
   std::vector<Foe> foes;          // enemies still standing, in the game's order (A, B, C...)
   bool menu = false;              // a party member's command menu is waiting for a choice
@@ -77,6 +89,7 @@ struct BattleView {
   uint32_t tint = 0x6a8a5a;       // main colour of the battle background: the enemy box's checker
   bool won = false;               // every enemy is gone and the party stands: the victory screen
   std::map<int, CharInfo> start;  // each member as the battle began (to show what it brought)
+  std::map<int, BattlerStatus> status;   // party members (character id) and guests (-100 - id)
 };
 
 // Live state of the game's naming keyboard, read from RAM by the engine.
@@ -198,6 +211,7 @@ class BottomUI {
   Image smashImg_;
   std::map<int, std::array<int, 4>> fxBox_;   // where each target's box is drawn (x, y, w, h)
   void drawFx(Canvas& c);
+  int drawStatus(Canvas& c, int x, int y, int maxW, const BattlerStatus& s, bool words);
   std::map<int, double> rollShown_;   // meter values as drawn (member id * 2 + 0 HP / 1 PP)
   double rolled(int key, double v);   // eases a meter towards the game's rolling value      // the game's swirl is on: cover the screen until the battle shows
   void drawSwirl(Canvas& c, double reveal);
