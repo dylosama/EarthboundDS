@@ -35,7 +35,7 @@ AAudioStream* gAudio = nullptr;
 const int kRate = 48000, kFramesPerTick = kRate / 60;
 void raisePriority();
 void pinToCores(int first, int last);
-void bottomShift(int& dx, int& dy);
+void screenShift(int which, int& dx, int& dy);
 
 // Integer-upscale src into the window buffer (nearest), letting the compositor
 // do the final fit. Keeps pixels crisp without a GL dependency.
@@ -170,7 +170,7 @@ void bottomLoop() {
       std::swap(local, gBottomNext);
     }
     int ox, oy;
-    bottomShift(ox, oy);
+    screenShift(1, ox, oy);
     std::lock_guard<std::mutex> g(gWinLock[1]);
     // The bottom screen often does not change between frames: skip identical ones.
     if (gWin[1] == lastBottomWin && local.px == lastBottom && ox == lastOx && oy == lastOy) continue;
@@ -206,7 +206,9 @@ void renderLoop() {
     std::lock_guard<std::mutex> g(gWinLock[0]);
     auto p0 = std::chrono::steady_clock::now();
     // GPU scaling when available (far cheaper), the CPU copy otherwise.
-    if (gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy)) { if (gWin[0]) gPresentOk[0]++; }
+    int tox, toy;
+    screenShift(0, tox, toy);
+    if (gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy, tox, toy)) { if (gWin[0]) gPresentOk[0]++; }
     else present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy);
     if (local[0].vsync) {   // on time = posted early enough to be shown at the next refresh
       struct timespec ts;
@@ -242,11 +244,12 @@ void noteMotion(const uint32_t* px, int w, int h) {
   if (changed * 100 > n * 3) gLastMotionMs = nowMs();   // over 3% of the picture changed
 }
 
-// Bottom screen pixel shift (OLED): the companion's panels stay in place for hours, so the
-// whole picture moves by up to two pixels, one step every few minutes.
-void bottomShift(int& dx, int& dy) {
+// Pixel shift (OLED): the companion's panels, and on top any window, sprite or HUD that sits
+// still for a long time, would wear their outline into the panel, so each screen's whole
+// picture moves by up to two pixels, one step every few minutes (the two screens out of step).
+void screenShift(int which, int& dx, int& dy) {
   static const int kOrbit[8][2] = {{0, 0}, {1, 0}, {2, 1}, {2, 2}, {1, 2}, {0, 1}, {1, 1}, {2, 0}};
-  int k = (int)((nowMs() / (3 * 60 * 1000)) % 8);
+  int k = (int)((nowMs() / (3 * 60 * 1000) + which * 4) % 8);
   dx = kOrbit[k][0]; dy = kOrbit[k][1];
 }
 

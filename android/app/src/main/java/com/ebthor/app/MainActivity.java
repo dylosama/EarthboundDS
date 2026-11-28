@@ -44,6 +44,9 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     // saves as it does for any screen-off). A credits roll or cutscene keeps moving, so it
     // is never dimmed. Any button, stick or touch brings full brightness straight back.
     private static final int DIM_AFTER_S = 5 * 60, SLEEP_AFTER_S = 15 * 60, STILL_FOR_S = 60;
+    // A moving picture with nobody playing (a battle's animated background, the map's water)
+    // never counts as still, so with no input at all for longer it dims and may sleep anyway.
+    private static final int DIM_ANYWAY_S = 10 * 60, SLEEP_ANYWAY_S = 30 * 60;
     private static final float DIM_LEVEL = 0.08f;
     private static volatile long lastInputMs = android.os.SystemClock.uptimeMillis();
     private static MainActivity instance;
@@ -54,7 +57,8 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             if (!running) return;
             int idle = (int) ((android.os.SystemClock.uptimeMillis() - lastInputMs) / 1000);
             boolean still = Native.stillSeconds() >= STILL_FOR_S;
-            applyIdle(idle >= DIM_AFTER_S && still, idle >= SLEEP_AFTER_S && still);
+            applyIdle((idle >= DIM_AFTER_S && still) || idle >= DIM_ANYWAY_S,
+                      (idle >= SLEEP_AFTER_S && still) || idle >= SLEEP_ANYWAY_S);
             idleHandler.postDelayed(this, 5000);
         }
     };
@@ -72,6 +76,22 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         sleepAllowed = sleep;
         applyIdleTo(getWindow());
         if (presentation != null) applyIdleTo(presentation.getWindow());
+    }
+
+    // The game draws 60 pictures a second: run each panel at 60 Hz, not 120, which halves its
+    // refresh and the compositor's work for it (less power and heat, same smoothness).
+    static void prefer60Hz(android.view.Window w, Display d) {
+        if (w == null || d == null) return;
+        Display.Mode best = null;
+        Display.Mode cur = d.getMode();
+        for (Display.Mode m : d.getSupportedModes())
+            if (Math.abs(m.getRefreshRate() - 60f) < 1f && m.getPhysicalWidth() == cur.getPhysicalWidth()
+                    && m.getPhysicalHeight() == cur.getPhysicalHeight()) best = m;
+        if (best == null) return;
+        WindowManager.LayoutParams lp = w.getAttributes();
+        if (lp.preferredDisplayModeId == best.getModeId()) return;
+        lp.preferredDisplayModeId = best.getModeId();
+        w.setAttributes(lp);
     }
 
     private void applyIdleTo(android.view.Window w) {
@@ -111,6 +131,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
 
     private void init() {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        prefer60Hz(getWindow(), getDisplay());
         displays = (DisplayManager) getSystemService(DISPLAY_SERVICE);
         romFile = new File(getFilesDir(), "game.sfc");
         if (romFile.length() > 0) startGame(); else showPicker(null);
@@ -242,6 +263,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             try {
                 presentation = new BottomPresentation(this, second);
                 presentation.show();
+                prefer60Hz(presentation.getWindow(), second);
                 if (dimmed || sleepAllowed) applyIdleTo(presentation.getWindow());
             } catch (WindowManager.InvalidDisplayException e) {
                 presentation = null;
