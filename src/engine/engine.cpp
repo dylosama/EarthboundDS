@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "battlecmd_default.h"
 #include <cctype>
 #include <map>
 #include <memory>
@@ -99,12 +100,14 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   tracker_.load(trkPath_);
   map_.load(mapPath_);
   {   // the battle command window, as last seen (see updateBattle)
+    // Seen windows first; a member never seen yet starts from the recorded layout.
+    std::memcpy(cmdRecs_, kDefaultCmdRecs, sizeof cmdRecs_);
     auto c = readFile(saveDir_ + "/battlecmd.bin");
-    if (c.size() == sizeof cmdRecs_) {
-      std::memcpy(cmdRecs_, c.data(), sizeof cmdRecs_);
-      for (int k = 4; k >= 0; k--) if (std::any_of(cmdRecs_[k], cmdRecs_[k] + 8 * 24, [](uint16_t t) { return t != 0; })) { std::memcpy(cmdTiles_, cmdRecs_[k], sizeof cmdTiles_); cmdEver_ = true; }
-      findCmdLabels();
-    }
+    auto used = [](const uint16_t* r) { return std::any_of(r, r + 8 * 24, [](uint16_t t) { return t != 0; }); };
+    if (c.size() == sizeof cmdRecs_)
+      for (int k = 0; k < 5; k++) { const uint16_t* r = (const uint16_t*)c.data() + k * 8 * 24; if (used(r)) std::memcpy(cmdRecs_[k], r, sizeof cmdRecs_[k]); }
+    for (int k = 4; k >= 0; k--) if (used(cmdRecs_[k])) { std::memcpy(cmdTiles_, cmdRecs_[k], sizeof cmdTiles_); cmdEver_ = true; }
+    findCmdLabels();
   }
   ui_.setWorldMap(&map_);
   return true;
@@ -449,7 +452,10 @@ bool Engine::updateBattle() {
                  ppu->bgLayer[0].tilemapAdr == 0x5800 && ppu->bgLayer[1].tilemapAdr == 0x5c00;
   bool modeZero = !ppu->forcedBlank && ppu->mode == 0 && !ppu->bgLayer[0].tilemapWider &&
                   ppu->bgLayer[1].tilemapAdr == 0x5800 && ppu->bgLayer[2].tilemapAdr == 0x5c00;
-  bool battle = modeOne || modeZero;
+  // Some scenes borrow the battle backgrounds and their layout (the Magic Cake vision): only
+  // a screen while the game runs its battle code is one (it starts a couple of frames before
+  // the battle shows and never pauses for more than a few frames).
+  bool battle = (modeOne || modeZero) && patches_.battleCodeAge() <= 120;
   ppu->textLayer = modeZero ? 0 : 2;
   battleBg_ = modeZero ? 0x0e : 0x03;   // every layer but the text one (mode 0 blends BG3 with BG4 on the sub screen)
   // Battle backgrounds repeat seamlessly side to side (the game scrolls them round), so let

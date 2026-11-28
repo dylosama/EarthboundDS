@@ -34,11 +34,16 @@ enum : uint32_t {
   kTextChar = 0xC10CB6,            // window text printer: A = the game text code being drawn
   kSwirl = 0xC0AE34,               // screen effects on the field: the battle swirl (with the colour window), door fades
   kHaltLoop = 0xC1018C,            // the game waiting forever (after saving and choosing End: "power OFF")
+  kBattleCode = 0xC213BF,          // runs every battle frame and only in battles (found by profiling battles against visions)
   kMenuLoop = 0xC11BBB,            // menu selection: per-frame input check, D = its locals (D+0x20 = selected item)
 };
 
 bool Patches::swirling() const {
   return snes_ && swirlFrame_ && snes_->frames - swirlFrame_ <= 3;
+}
+
+uint32_t Patches::battleCodeAge() const {
+  return snes_ && battleFrame_ ? snes_->frames - battleFrame_ : 0xffffffffu;
 }
 
 bool Patches::halted() const {
@@ -91,6 +96,7 @@ void Patches::onExec(void* mem, uint32_t pc) {
     if (ppu->windowLayer[5].window1enabled || ppu->windowLayer[5].window2enabled) gSelf->swirlFrame_ = ((Snes*)mem)->frames;
     return;
   }
+  if (pc == kBattleCode) { gSelf->battleFrame_ = ((Snes*)mem)->frames; return; }
   if (pc == kHaltLoop) { gSelf->haltFrame_ = ((Snes*)mem)->frames; return; }
   if (pc == kMenuLoop) {
     Snes* s = (Snes*)mem;

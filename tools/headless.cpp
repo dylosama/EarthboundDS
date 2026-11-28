@@ -31,6 +31,9 @@ static std::vector<uint8_t> readFile(const std::string& p) {
 }
 // Trailer capture: "rec file" writes every following frame (top picture with its
 // sub-pixel scroll and fixed mask, bottom screen, sound) deflated to `file`, until "stop".
+static std::vector<uint8_t> pcBits;   // pcprof: code addresses run while on
+static void (*pcPrev)(void*, uint32_t) = nullptr;
+static void pcHook(void* m, uint32_t pc) { pcBits[pc >> 3 & 0x1fffff] |= 1 << (pc & 7); if (pcPrev) pcPrev(m, pc); }
 static gzFile recF = nullptr;
 static void recordFrame() {
   if (!recF) return;
@@ -109,6 +112,13 @@ int main(int argc, char** argv) {
       printf("  raw"); for (int y = 44; y < 62; y++) printf(" %d", p->winEdges[0][0][y]); printf("\n"); }
     else if (cmd == "win") { Ppu* p = snes->ppu; printf("win clip%d prevent%d", p->clipMode, p->preventMathMode); for (int i = 0; i < 6; i++) printf(" L%d:%d%d%d%d m%d mw%d sw%d", i, p->windowLayer[i].window1enabled, p->windowLayer[i].window1inversed, p->windowLayer[i].window2enabled, p->windowLayer[i].window2inversed, p->windowLayer[i].maskLogic, i < 5 ? p->layer[i].mainScreenWindowed : 0, i < 5 ? p->layer[i].subScreenWindowed : 0); printf("\n"); for (int y = 1; y < 225; y++) printf("  y%3d w1 %3d-%3d%c w2 %3d-%3d%c  e1 %d..%d e2 %d..%d\n", y, p->winEdges[0][0][y], p->winEdges[0][1][y], p->winEdges[0][2][y] ? ' ' : 'x', p->winEdges[1][0][y], p->winEdges[1][1][y], p->winEdges[1][2][y] ? ' ' : 'x', ppu_windowEdge(p, 0, true, y), ppu_windowEdge(p, 0, false, y), ppu_windowEdge(p, 1, true, y), ppu_windowEdge(p, 1, false, y)); }
     else if (cmd == "bstate") { const auto& bv = eng.ui().battleView(); printf("bstate f%u screen %d won %d foes %zu\n", (unsigned)snes->frames, (int)eng.ui().screen(), bv.won, bv.foes.size()); }
+    else if (cmd == "pcprof") {   // pcprof on | pcprof off file: the set of code addresses run in between
+      std::string w, n; is >> w >> n;
+      if (w == "on") { pcBits.assign(0x200000, 0); if (snes->cpu->execHook != pcHook) { pcPrev = snes->cpu->execHook; snes->cpu->execHook = pcHook; } }
+      else { snes->cpu->execHook = pcPrev; std::ofstream(n, std::ios::binary).write((char*)pcBits.data(), pcBits.size()); }
+    }
+    else if (cmd == "bcage") { int n; is >> n; std::map<unsigned,int> h; int inB = 0; for (int i = 0; i < n; i++) { frame(); unsigned g = eng.patches().battleCodeAge(); h[g > 9 ? 99 : g]++; inB += eng.ui().screen() == ebt::Screen::Battle; } printf("bcage"); for (auto& e : h) printf(" %u:%d", e.first, e.second); printf(" battleScreen %d\n", inB); }
+    else if (cmd == "bcstart") { int n; is >> n; int last = -1; for (int i = 0; i < n; i++) { frame(); const Ppu* p = snes->ppu; bool lay = !p->forcedBlank && !p->bgLayer[0].tilemapWider && ((p->mode == 1 && p->bgLayer[0].tilemapAdr == 0x5800 && p->bgLayer[1].tilemapAdr == 0x5c00) || (p->mode == 0 && p->bgLayer[1].tilemapAdr == 0x5800 && p->bgLayer[2].tilemapAdr == 0x5c00)); unsigned g = eng.patches().battleCodeAge(); int st = lay * 100 + (g > 9 ? 99 : (int)g); if (st != last) printf("bcstart f%d layout %d age %u bright %d\n", i, lay, g, p->brightness); last = st; } }
     else if (cmd == "ppu") { Ppu* p = snes->ppu; printf("mode %d", p->mode); for (int i = 0; i < 4; i++) printf(" | bg%d h%d v%d map%04x %c%c tiles%04x main%d", i + 1, p->bgLayer[i].hScroll, p->bgLayer[i].vScroll, p->bgLayer[i].tilemapAdr, p->bgLayer[i].tilemapWider ? 'W' : '-', p->bgLayer[i].tilemapHigher ? 'H' : '-', p->bgLayer[i].tileAdr, p->layer[i].mainScreenEnabled);
       printf(" | sub %d%d%d%d%d math %d%d%d%d%d%d add%d subtr%d half%d fixed %d,%d,%d | battle %d text %d\n", p->layer[0].subScreenEnabled, p->layer[1].subScreenEnabled, p->layer[2].subScreenEnabled, p->layer[3].subScreenEnabled, p->layer[4].subScreenEnabled,
              p->mathEnabled[0], p->mathEnabled[1], p->mathEnabled[2], p->mathEnabled[3], p->mathEnabled[4], p->mathEnabled[5], p->addSubscreen, p->subtractColor, p->halfColor, p->fixedColorR, p->fixedColorG, p->fixedColorB,

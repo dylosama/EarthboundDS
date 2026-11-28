@@ -17,7 +17,7 @@ class Patches {
   // false during the title screen's attract demo, which loads demo parties and flags.
   bool inGame() const { return inGame_; }
   void setInGame(bool v) { inGame_ = v; }
-  void forgetFrames() { haltFrame_ = swirlFrame_ = menuFrame_ = kbFrame_ = 0; }   // a state was loaded: frame marks from before it mean nothing
+  void forgetFrames() { haltFrame_ = swirlFrame_ = menuFrame_ = kbFrame_ = battleFrame_ = 0; }   // a state was loaded: frame marks from before it mean nothing
   int fileSelectCount() const { return fileSelects_; }   // bumps each time the file-select menu opens
   // Naming keyboard: its input loop runs every frame while it is on screen.
   // Its locals sit at the direct page the routine uses (captured each frame).
@@ -28,6 +28,9 @@ class Patches {
   bool halted() const;
   // The game's battle swirl is playing on the field (a battle is about to start).
   bool swirling() const;
+  // Frames since the game last ran its battle code (large when never): screens that borrow
+  // the battle backgrounds (visions, the Magic Cake) look like a battle but do not run it.
+  uint32_t battleCodeAge() const;
   uint16_t menuDp() const { return menuDp_; }
   uint16_t keyboardDp() const { return kbDp_; }
   // Game text codes printed since the last call (every character the game draws in a window).
@@ -42,7 +45,7 @@ class Patches {
   int fileSelects_ = 0;
   uint16_t kbDp_ = 0;
   uint16_t menuDp_ = 0;
-  uint32_t haltFrame_ = 0, swirlFrame_ = 0;
+  uint32_t haltFrame_ = 0, swirlFrame_ = 0, battleFrame_ = 0;
   uint32_t menuFrame_ = 0;
   bool menuSeen_ = false;
   uint32_t kbFrame_ = 0;
