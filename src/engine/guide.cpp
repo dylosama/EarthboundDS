@@ -220,6 +220,112 @@ static std::vector<Cond> parseConds(const std::string& s) {
   return out;
 }
 
+// Each main and side mission's title: id|title. Original wording, and no more than the
+// mission's own text already says.
+static const char* kTitles = R"TITLES(
+on_meteor|The Night Visitor
+on_home|Walking Picky Home
+on_sanct1|The First Sanctuary
+on_road|Roadblock
+on_map|A Map of Onett
+on_cap|The Lost Cap
+on_betterbat|Batter Up
+on_bracelet|Arm Yourself
+on_charm|A Gift by the Shack
+on_escargo|Spare Pockets
+on_comp1|First Entries
+on_lv5|First Steps
+on_items1|Pockets Full
+tw_paula|The Missing Girl
+tw_sanct2|The Second Sanctuary
+tw_band|Debts of the Stage
+tw_parents|Safe and Sound
+tw_bike|Two Wheels
+tw_teddy|A Loyal Bear
+tw_mouse|The Way Out
+tw_hardhat|Hard Hat Zone
+tw_pan|Kitchen Armory
+tw_ribbon|A Ribbon of Her Own
+tw_comp|Taking Notes
+tw_lv10|Finding Your Feet
+tw_items|Collector
+th_town|Something Wrong in Threed
+wi_jeff|The Boy in the North
+th_zombies|Night of the Living Town
+th_saturn|Beyond the Falls
+th_sanct3|The Third Sanctuary
+th_fix|Tinkerer's Touch
+th_jeffgun|A Sharper Shot
+th_ness3|Swing Harder
+th_silver|Silver Lining
+th_comp|Bestiary Builder
+th_lv18|Battle-Tested
+th_items|Treasure Trove
+th_mel|Three Notes
+de_road|City Bound
+de_lens|Needle in the Sand
+de_worm|Desert Crawler
+de_bat|Desert Slugger
+fs_diamond|Encore Trouble
+fs_store|Strange Days in Fourside
+fs_tower|To the Top
+fs_sanct4|The Fourth Sanctuary
+fs_teleport|Lessons in Speed
+fs_bear|A Bigger Bear
+fs_pendant|The Hidden Pendant
+fs_pan|A Better Pan
+fs_comp|Know Your Foes
+fs_lv25|Hardened
+fs_items|Overflowing Bag
+fs_mel|Halfway There
+su_stoic|Members Only
+da_poo|The Prince's Trial
+su_museum|A Day at the Museum
+fs_venus|A Collector's Request
+su_sanct5|The Fifth Sanctuary
+su_sanct6|The Sixth Sanctuary
+da_bracer|The Royal Bracer
+su_comp|Seasoned Hunter
+su_lv35|Veteran
+su_items|Hoarder's Pride
+su_mel|Six of Eight
+sc_sail|Across the Sea
+sc_pyramid|Secrets of the Pyramid
+sc_sub|Passage to the Swamp
+dd_swamp|Into the Darkness
+sc_egg|Keep It Warm
+sc_band|Casket Treasure
+sc_worm|Sand Crawler
+dd_love|Monkey Business
+dd_casey|The Boss's Bat
+sc_sword|Blade of Legend
+sc_comp|Monster Scholar
+sc_lv45|Seasoned Hero
+sc_items|Curio Cabinet
+te_book|Courage in Print
+te_sanct7|The Seventh Sanctuary
+te_sanct8|The Last Sanctuary
+te_diadem|The Royal Crown
+te_rabbit|A Lucky Find
+te_sea|Fire and Ice
+te_cloak|The Giants' Cloak
+te_cherub|Treasure in the Caves
+te_moonbeam|A Brighter Shot
+te_comp|Living Encyclopedia
+te_lv55|Legend in the Making
+te_items|Grand Collection
+te_mel|The Full Song
+fi_magicant|The Inner Realm
+fi_mbat|A Bat of Dreams
+fi_goddess|A Band of Dreams
+fi_phase|A Rare Ingredient
+fi_end|The Last Journey
+fi_gutsy|Prize of the Deep
+fi_comp|The Complete Record
+fi_lv70|At the Peak
+fi_items|Everything and More
+)TITLES";
+
 Guide::Guide() {
   std::istringstream in(kGuideData);
   std::string line, lastMain, prevStep;
@@ -255,6 +361,13 @@ Guide::Guide() {
         for (auto& c : *list) if (c.kind == "text") phrases_.push_back(c.arg);
       ch_.back().objs.push_back(o);
     }
+  }
+  std::istringstream tin(kTitles);
+  while (std::getline(tin, line)) {
+    size_t k = line.find('|');
+    if (k == std::string::npos) continue;
+    std::string id = line.substr(0, k);
+    for (auto& ch : ch_) for (auto& o : ch.objs) if (o.id == id) o.title = line.substr(k + 1);
   }
 }
 
@@ -393,6 +506,7 @@ void Guide::counts(const Tracker& t, int& md, int& mt, int& sd, int& st) const {
 
 std::vector<std::string> Guide::unknownItems(const GameData& g) const {
   std::vector<std::string> bad;
+  for (auto& c : ch_) for (auto& o : c.objs) if (!o.step() && o.title.empty()) bad.push_back("no title: " + o.id);
   for (auto& c : ch_)
     for (auto& o : c.objs)
       for (auto* list : {&o.unlock, &o.done})

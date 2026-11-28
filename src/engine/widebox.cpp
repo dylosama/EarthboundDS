@@ -188,6 +188,9 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
   // A new message at the top with fewer words than before (the window was cleared or moved
   // on) starts it afresh.
   if (words.empty() || (words.front().starts && (int)words.size() < words_)) cols_ = 0;   // cleared, or a new page: start small
+  // Text gone from the window (the game scrolled it up between messages): the box gets only
+  // as tall as what is left. It still never moves or narrows, and never shrinks while typing.
+  else if ((int)words.size() < words_) rows_ = 0;
   words_ = (int)words.size();
   if (cols_ == 0) { left_ = -1; rows_ = 0; geom_.pages++; }
   if (left_ < 0) left_ = std::max(8, std::min(extra + gameL_, topW - 8 - shape_.w * 8));

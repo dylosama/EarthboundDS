@@ -20,6 +20,7 @@ struct Cond {
 struct Objective {
   std::string id;
   bool side = false;
+  std::string title;    // main and side missions (steps have none)
   std::string text, hint;
   std::vector<Cond> unlock, done;
   // Where to go (world pixels), taken from where the relevant people and places

@@ -128,7 +128,10 @@ class BottomUI {
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
   void setBattle(const BattleView& v) { battle_ = v; }
   const BattleView& battleView() const { return battle_; }
-  void setPreBattle(bool v) { preBattle_ = v; }
+  // The game's move into a battle: 1 while its swirl runs, 2 after it (the field dims and
+  // fades out) until the battle shows; 0 otherwise.
+  void setPreBattle(int phase) { preBattle_ = phase; }
+  void setTopBright(int b) { topBright_ = b; }   // the top screen's brightness, 0..15: the battle screen fades with it
   // Battle effects shown over whoever they happened to: target > 0 is an enemy's battler slot,
   // < 0 a party member (-character id), 0 the middle of the screen.
   enum FxKind { FxDamage, FxHeal, FxSmash, FxMiss, FxDodge, FxMortal, FxDefeated };
@@ -204,7 +207,8 @@ class BottomUI {
   BattleView battle_;
   int swirl_ = 0;               // battle transition frames left
   int swirlT_ = 0;              // swirl animation clock
-  bool preBattle_ = false;
+  int preBattle_ = 0;
+  int topBright_ = 15;
   int foeTap_ = -1;
   struct Fx { int kind, target, amount, age; };
   std::vector<Fx> fx_;

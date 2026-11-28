@@ -681,7 +681,7 @@ bool Engine::updateBattle() {
   // The game's big-letter banner (SMAAAASH!!, YOU WON!): a run of consecutive tiles with the
   // row under it 0x10 further on. While enemies stand it is a smash; it lands on the next hit.
   {
-    bool banner = false;
+    bool banner = false, winStart = false;
     int bx = 0, by = 0, bn = 0;
     for (int y = 0; y < 10 && !banner; y++)
       for (int x = 0; x + 4 < 32 && !banner; x++) {
@@ -691,6 +691,7 @@ bool Engine::updateBattle() {
           if (a < 0x40 || b != a + 0x10 || (k && a != (tile(x + k - 1, y) & 0x3ff) + 1)) break;
           run++;
         }
+        winStart = winStart || run >= 2;   // YOU WON! as its first letters type
         banner = run >= 5;
         if (banner) { bx = x; by = y; bn = run; }
       }
@@ -724,7 +725,8 @@ bool Engine::updateBattle() {
     }
     // A banner that comes up once every enemy is gone is the game's YOU WON!: the victory
     // screen shows with it (experience fills in as the game hands it out).
-    if (banner && !bannerPrev_ && v.foes.empty() && battleCounted_ && standing) battleWon_ = true;
+    // (Once two of its letters are up, so the victory screen comes with the game's banner.)
+    if (winStart && v.foes.empty() && battleCounted_ && standing) battleWon_ = true;
     bannerPrev_ = banner;
     if (smashWait_ > 0) smashWait_--;
     if (mortalWait_ > 0) mortalWait_--;
@@ -1013,33 +1015,44 @@ void Engine::chooseBottomScreen() {
       bg3Battle_ = false;
       ppu->bg3CellMaskOn = false;
       preBattle_ = 0;
-      ui_.setPreBattle(false);
+      ui_.setPreBattle(0);
       ui_.setScreen(Screen::Defeated);
       return;
     }
   }
-  // The game's swirl into a battle: start ours with it (the battle screen follows ~1.5 s later).
-  if (patches_.swirling() && !battleMenu_ && battleGone_ > 0) preBattle_ = 120;
-  {   // An encounter cut short by a door (an enemy touched the party as it went through): the
-      // party warps and no battle follows, so the swirl stops. A real battle never moves it.
+  // The game's move into a battle, mirrored on the bottom screen in step with it: our spiral
+  // turns while the game's swirl runs (phase 1); after a full swirl, while the game dims the
+  // field and fades out, ours holds dimmed and fades with it (phase 2) until the battle shows.
+  // A swirl much shorter than the game's battle swirl (~46 frames) is not one: ours ends with
+  // it. So does phase 2 if no battle comes, or the party warps (an encounter a door cut short).
+  {
+    bool sw = patches_.swirling() && !battleMenu_ && battleGone_ > 0;
     int px = game_.posX(), py = game_.posY();
-    if (preBattle_ > 0 && !patches_.swirling() && std::abs(px - swirlX_) + std::abs(py - swirlY_) > 96) preBattle_ = 0;
-    if (patches_.swirling()) { swirlX_ = px; swirlY_ = py; }
+    if (sw && prePhase_ != 2) {
+      if (prePhase_ == 0) swirlRun_ = 0;
+      prePhase_ = 1; swirlRun_++; preBattle_ = 150; swirlX_ = px; swirlY_ = py;
+    } else if (prePhase_ == 1) {
+      prePhase_ = swirlRun_ >= 30 ? 2 : 0;
+      if (!prePhase_) preBattle_ = 0;
+    }
+    if (prePhase_ == 2 && std::abs(px - swirlX_) + std::abs(py - swirlY_) > 96) preBattle_ = 0;
+    if (preBattle_ <= 0) prePhase_ = 0;
   }
+  ui_.setTopBright(ppu->forcedBlank ? 0 : ppu->brightness);
   if (ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
-    preBattle_ = 0;
-    ui_.setPreBattle(false);
+    preBattle_ = 0; prePhase_ = 0;
+    ui_.setPreBattle(0);
     ui_.setScreen(Screen::Battle);
     return;
   }
   battleMenu_ = false;
   if (preBattle_ > 0 && ui_.settings().battleUi && patches_.inGame()) {   // swirl until the battle shows
     preBattle_--;
-    ui_.setPreBattle(true);
+    ui_.setPreBattle(prePhase_ ? prePhase_ : 2);
     ui_.setScreen(Screen::Battle);
     return;
   }
-  ui_.setPreBattle(false);
+  ui_.setPreBattle(0);
   // "Yep" on the summary fades the screen out into the opening cutscene (the party is
   // only filled in a few seconds later): end the naming screens the moment it fades.
   if (namingSeq_ && (ppu->forcedBlank || ppu->brightness < 15)) namingSeq_ = false;
@@ -1373,7 +1386,7 @@ bool Engine::loadState(const std::string& path) {
   if (ok) {
     patches_.setInGame(game_.partyMember(0) != 0);
     patches_.forgetFrames();
-    preBattle_ = 0; ui_.setPreBattle(false);
+    preBattle_ = prePhase_ = 0; ui_.setPreBattle(0);
     // a snapshot starts mid-game: no naming flow, no opening in progress
     startFlow_ = namingSeq_ = newGame_ = kbSigValid_ = false;
     powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;

@@ -352,6 +352,7 @@ int main(int argc, char** argv) {
           if (eng.patches().swirling()) swirlFr++;
           foes = std::max(foes, (int)eng.ui().battleView().foes.size());
           if (getenv("DOORLOG") && (eng.patches().swirling() || scr != 0)) printf("  f%d swirl %d screen %d foes %zu\n", f, eng.patches().swirling(), scr, eng.ui().battleView().foes.size());
+          if (getenv("DOORSHOT") && f >= atoi(getenv("DOORSHOT")) && f % 6 == 0 && f < atoi(getenv("DOORSHOT")) + 240) { char nm[48]; snprintf(nm, sizeof nm, "ds%04d", f); shot(nm); snprintf(nm, sizeof nm, "db%04d", f); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1); }
           if (arrived < 0 && std::abs(eng.game().posX() - dx) < 48 && std::abs(eng.game().posY() - dy) < 48) arrived = f;
         }
         eng.setButton(btn.at(dir), false);
@@ -396,6 +397,16 @@ int main(int argc, char** argv) {
           if (holdLeft == 0 && f % 7 == 0) { rng = rng * 1103515245 + 12345; held = btn.at(keys[(rng >> 16) % 10]); eng.setButton(held, true); holdLeft = 3; }
           frame();
           bool inB = eng.ui().screen() == ebt::Screen::Battle;
+          if (getenv("WINSHOT")) {   // the frames around our victory screen appearing: top and bottom
+            static std::vector<std::vector<uint32_t>> ring; static bool wasWon = false; static int after = -1;
+            ring.push_back(std::vector<uint32_t>((const uint32_t*)eng.topPixels(), (const uint32_t*)eng.topPixels() + eng.topW() * eng.topH()));
+            if (ring.size() > 40) ring.erase(ring.begin());
+            bool won = eng.ui().battleView().won;
+            if (won && !wasWon) { for (size_t k = 0; k < ring.size(); k += 4) { char nm[48]; snprintf(nm, sizeof nm, "win_g%d_m%02d", g, (int)(ring.size() - 1 - k)); writePng(nm, ring[k].data(), eng.topW(), eng.topH(), 1); } after = 0; printf("g%d won at f%d\n", g, f); }
+            if (after >= 0 && after % 4 == 0 && after <= 24) { char nm[48]; snprintf(nm, sizeof nm, "win_g%d_p%02d", g, after); shot(nm); snprintf(nm, sizeof nm, "winb_g%d_p%02d", g, after); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1); }
+            if (after >= 0) after++;
+            wasWon = won; if (f == 0) { ring.clear(); wasWon = false; after = -1; }
+          }
           if (inB) { if (dropRun > 0 && dropRun < 10 && seenBattle) { drops++; printf("g%d f%d bottom left battle for %d frames\n", g, f, dropRun); } dropRun = 0; seenBattle = true; battleF++; }
           else if (seenBattle) { if (++dropRun > 200 && endF < 0) endF = f; }
           if (endF >= 0) break;
@@ -444,7 +455,7 @@ int main(int argc, char** argv) {
         std::string why;
         auto flag = [&](const char* w, int f) { why += std::string(" ") + w + "@" + std::to_string(f); if (shots < 3) { char nm[64]; snprintf(nm, sizeof nm, "t%d_%s_%d", id, w, f); shot(nm); shots++; } };
         for (int f = 0; f < nf; f++) {
-          if (f % 24 == 20) eng.setButton(btn.at("A"), true); if (f % 24 == 23) eng.setButton(btn.at("A"), false);
+          if (f % 12 == 8) eng.setButton(btn.at("A"), true); if (f % 12 == 11) eng.setButton(btn.at("A"), false);
           frame();
           if (eng.ui().screen() == ebt::Screen::Battle) break;   // the text started a battle: the battle sweep covers those
           const auto& wb = eng.wideBox(); const auto g = wb.geom(); bool a = wb.active();
@@ -458,7 +469,7 @@ int main(int argc, char** argv) {
             if (g.rows > 2 + 2 * std::max(1, g.used)) flag("emptyrows", f);
             if (!pa && ever && gapRun > 0 && gapRun <= 3) flag("blink", f);
             ever = true; gapRun = 0; off = 0;
-          } else { gapRun++; if (ever && ++off > 150) break; }
+          } else { gapRun++; if ((ever && ++off > 120) || (!ever && f > 240)) break; }
           pa = a; pg = g;
         }
         eng.setButton(btn.at("A"), false);

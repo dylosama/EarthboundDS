@@ -196,7 +196,11 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   c.resetClip();
   if (screen_ == Screen::Ambient) { drawAmbient(c); return; }
   if (screen_ == Screen::Keyboard) { drawKeyboard(c, frame); return; }
-  if (screen_ == Screen::Battle) { drawBattle(c, frame); return; }
+  if (screen_ == Screen::Battle) {
+    drawBattle(c, frame);
+    if (topBright_ < 15 && !battle_.won) c.blendAll(0, 256 - topBright_ * 256 / 15);   // fading in or out with the game
+    return;
+  }
   if (screen_ == Screen::Menu) { drawMenuScreen(c, frame); return; }
   if (screen_ == Screen::PowerOff) { drawPowerOff(c); return; }
   if (screen_ == Screen::Defeated) { drawDefeated(c, frame); return; }
@@ -248,6 +252,7 @@ void BottomUI::notify(const std::vector<GuideEvent>& ev) {
   // What is worth a pop-up. Finishing a mission's last step also completes the mission and
   // opens the next one, so one moment can bring several of these.
   std::vector<Toast> out;
+  auto named = [](const Objective* o) { return o->title.empty() ? o->text : o->title + ": " + o->text; };
   for (auto& e : ev) {
     if (e.obj->step()) {
       // a step opening: news only when its mission was already running (the first step comes
@@ -263,10 +268,10 @@ void BottomUI::notify(const std::vector<GuideEvent>& ev) {
       continue;
     }
     if (e.kind == GuideEvent::Unlocked)
-      out.push_back({e.obj->side ? "New side mission!" : "New main mission!", e.obj->text,
+      out.push_back({e.obj->side ? "New side mission!" : "New main mission!", named(e.obj),
                      e.obj->side ? col::sideC : col::mainC, 300});
     else
-      out.push_back({e.obj->side ? "Side mission complete!" : "Mission complete!", e.obj->text, col::ok, 300});
+      out.push_back({e.obj->side ? "Side mission complete!" : "Mission complete!", named(e.obj), col::ok, 300});
   }
   // A save loaded mid-story settles many missions at once: one summary, not a flood.
   if (out.size() > 4) {
@@ -619,9 +624,11 @@ static int battleFeet(int H) { return 4 + H - 14; }
 
 void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   const BattleView& b = battle_;
-  if (preBattle_) { drawSwirl(c, 0); swirl_ = 30; return; }   // the battle is on its way
+  // The battle on its way: our spiral turns while the game's swirl runs, then holds, dimmed
+  // like the field behind the game's, and fades out with the top screen.
+  if (preBattle_ == 1) { drawSwirl(c, 0); return; }
+  if (preBattle_ == 2) { swirlT_--; drawSwirl(c, 0); c.blendAll(0, 120); return; }
   if (b.won) { drawVictory(c, frame); return; }
-  if (b.started && swirl_ == 0) { swirl_ = 30; }
   c.clear(0x0e0b1c);
   for (int y = 0; y < c.h(); y += 12)
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
@@ -844,7 +851,6 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     c.text((c.w() - c.textWidth(t)) / 2, cy + cmdH / 2 - 6, t, col::dim);
   }
   drawFx(c);
-  if (swirl_ > 0) { drawSwirl(c, 1.0 - swirl_ / 30.0); swirl_--; }
 }
 
 // Effects over the battle boxes: numbers rising from whoever was hit or healed, the game's
@@ -1786,8 +1792,24 @@ void BottomUI::drawAdventure(Canvas& c) {
       hit(2, std::max(oy, top), 30, h - 2, HCheck, (int)i);
       std::string tag = o.side ? "SIDE" : "MAIN";
       int ex = c.text(tx, oy + 2, tag, o.side ? col::sideC : col::mainC);
-      if (fresh) ex = c.text(ex + 8, oy + 2, "NEW", col::accent);
-      else if (next) ex = c.text(ex + 8, oy + 2, "NEXT", col::accent);
+      // The title, then NEW/NEXT, kept clear of the Hint and Map buttons on the right.
+      int right = c.w() - 10;
+      if (!o.hint.empty() && !done) {
+        right -= c.textWidth(showHint ? "Hide hint" : "Hint") + 18;
+        if (!o.at.empty()) right -= c.textWidth("Map") + 18;
+      }
+      const char* badge = fresh ? "NEW" : next ? "NEXT" : nullptr;
+      if (!o.title.empty()) {
+        int room = right - (ex + 8) - (badge ? c.textWidth(badge) + 8 : 0);
+        std::string t = o.title;
+        if (c.textWidth(t) > room) {
+          while (!t.empty() && c.textWidth(t + "...") > room) t.pop_back();
+          while (!t.empty() && t.back() == ' ') t.pop_back();
+          t += "...";
+        }
+        ex = c.text(ex + 8, oy + 2, t, done ? col::dim : col::text);
+      }
+      if (badge) ex = c.text(ex + 8, oy + 2, badge, col::accent);
       if (!o.hint.empty() && !done) {   // opt-in hint, so the mission text itself never spoils
         std::string hl = showHint ? "Hide hint" : "Hint";
         int hw = c.textWidth(hl) + 12, hx = c.w() - 10 - hw;
@@ -1801,7 +1823,7 @@ void BottomUI::drawAdventure(Canvas& c) {
         c.text(hx + 6, oy + 2, hl, col::accent);
         hit(hx - 6, std::max(oy, top), hw + 12, 20, HHint, (int)i);
       }
-      c.textWrap(tx, oy + 15, tw, o.text, done ? col::dim : col::text);
+      c.textWrap(tx, oy + 15, tw, o.text, done ? col::dim : 0xd2cee2);   // (a little softer than its title)
       if (showHint) c.textWrap(tx, oy + 15 + lines * 13 + 4, tw, "Hint: " + o.hint, 0xc8b878);
       if (stepLines) {   // the steps: ticked when done, the current one lit
         int y = oy + 15 + lines * 13 + 4 + (hintLines ? hintLines * 13 + 4 : 0);
