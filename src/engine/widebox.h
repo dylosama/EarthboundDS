@@ -46,9 +46,9 @@ class WideBox {
   int topY_ = 0;           // the box's top on screen
   int bright_ = 15;
   int gameL_ = 0;           // the game's window's left edge, before the widescreen margin
-  // The box's size and place: as wide as its longest line (never narrower than the game's
+  // The box's size and place: as tall as its lines and as wide as its longest line (never narrower than the game's
   // window), growing while a message types and never shrinking mid-message, so it doesn't jump.
-  mutable int cols_ = 0, left_ = -1, words_ = 0;
+  mutable int cols_ = 0, rows_ = 0, left_ = -1, words_ = 0;
   uint32_t corner_[64] = {}, hEdge_[64] = {}, vEdge_[64] = {}, blank_[64] = {};
   std::vector<std::pair<int, std::vector<uint32_t>>> prompt_;   // bottom-edge pieces: cells from the right, pixels
   std::vector<Glyphs> lines_;   // the source lines, as the game drew them

@@ -113,7 +113,8 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
 
 void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
   if (!active_ || bright_ <= 0) return;
-  const int maxCols = std::min(64, (topW - 16) / 8), rows = shape_.h;
+  const int maxCols = std::min(64, (topW - 16) / 8);
+  int rows = shape_.h;
   int cols = maxCols, boxL = (topW - maxCols * 8) / 2;
   auto shade = [&](uint32_t c) {
     if (bright_ >= 15) return c & 0xffffff;
@@ -197,12 +198,14 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     for (const Placed& pl : out[li]) widest = std::max(widest, pl.x + words[pl.word].c1 - words[pl.word].c0 + 1);
   if (!words.empty() && words.front().starts && (int)words.size() < words_) cols_ = 0;
   words_ = (int)words.size();
-  if (cols_ == 0) left_ = -1;
+  if (cols_ == 0) { left_ = -1; rows_ = 0; }
   cols_ = std::max(cols_, std::min(maxCols, std::max(shape_.w, (widest + 16 + 7) / 8)));
   // Where the game's own window sits, until it would run off the right: then where the
   // widest box would sit, so it can keep growing without moving again.
   if (left_ < 0 || left_ + cols_ * 8 > topW - 8) left_ = extra + gameL_ + cols_ * 8 <= topW - 8 ? extra + gameL_ : boxL;
+  rows_ = std::max(rows_, 2 + 2 * std::max(1, (int)out.size() - first));   // a frame cell above and below, 2 cells a line
   cols = cols_;
+  rows = rows_;
   boxL = left_;
   // The frame, as the game draws its windows, then the blank inside.
   for (int cy = 0; cy < rows; cy++)
