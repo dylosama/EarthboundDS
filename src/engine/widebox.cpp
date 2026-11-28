@@ -99,7 +99,10 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
   }
   if (wrapped || bullet || s.always) session_ = true;   // dialogue: compact from its first letter
   if (!session_) return false;
-  gameL_ = x0 * 8 - p->bgLayer[p->textLayer].hScroll;
+  // Scroll registers are 10-bit: the game shakes the screen with small offsets either way,
+  // and -1 reads as 1023 (the box would land far off screen and blink).
+  auto sgn = [](int v) { v &= 0x3ff; return v >= 512 ? v - 1024 : v; };
+  gameL_ = x0 * 8 - sgn(p->bgLayer[p->textLayer].hScroll);
   decodeTile(p, 0x3c10, corner_);
   decodeTile(p, 0x3c11, hEdge_);
   decodeTile(p, 0x3c12, vEdge_);
@@ -111,7 +114,7 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
     decodeTile(p, b, px.data());
     prompt_.push_back({x1 - x, px});
   }
-  topY_ = y0 * 8 - p->bgLayer[p->textLayer].vScroll - 1;   // screen row 0 is the picture's line 1
+  topY_ = y0 * 8 - sgn(p->bgLayer[p->textLayer].vScroll) - 1;   // screen row 0 is the picture's line 1
   bright_ = p->forcedBlank ? 0 : p->brightness;
   for (int y = y0; y <= y1; y++)
     for (int x = x0; x <= x1; x++) p->bg3CellMask[(y & 31) * 32 + (x & 31)] = 1;

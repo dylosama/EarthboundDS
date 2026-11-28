@@ -1011,7 +1011,9 @@ void Engine::chooseBottomScreen() {
       if (game_.character(id).status[0] != 1) { down = false; break; }
       down = true;
     }
-    if (down) {
+    // While the game still shows the lost battle ("...collapsed" and its fade), both screens
+    // stay with it; ours turns to the defeat once the battle has gone, as the game's does.
+    if (down && battleGone_ > 0) {
       bg3Battle_ = false;
       ppu->bg3CellMaskOn = false;
       preBattle_ = 0;
