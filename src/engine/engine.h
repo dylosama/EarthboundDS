@@ -130,6 +130,8 @@ class Engine {
   int flatMix_ = 0;             // how far the bottom screen is mixed towards it (0..256)
   bool listChosen_ = false;     // the command cursor is on Goods/PSI
   int listHold_ = 0;            // frames to keep the list rows hidden
+  MenuView lastList_;           // the battle list (Goods, PSI...) last open
+  int listGrace_ = 0;           // frames it stays on the bottom screen after it closes
   uint32_t battleTint_ = 0x6a8a5a;
   bool cmdRecorded_ = false;
   bool cmdEver_ = false;    // cmdTiles_ were recorded at some point (kept across battles)

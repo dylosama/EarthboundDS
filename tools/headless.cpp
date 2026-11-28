@@ -69,10 +69,20 @@ int main(int argc, char** argv) {
   std::ifstream sc(argv[2]);
   std::string line;
   while (std::getline(sc, line)) {
+    fflush(stdout);   // the tool aborts at exit: keep what each command printed
     std::istringstream is(line);
     std::string cmd; is >> cmd;
     if (cmd.empty() || cmd[0] == '#') continue;
     if (cmd == "wait") { int n; is >> n; while (n--) frame(); }
+    else if (cmd == "hidetop") { int v; is >> v; auto st = eng.ui().settings(); st.battleHideTop = v != 0; eng.ui().setSettings(st); }
+    else if (cmd == "menulog") {   // menulog N: N frames, the open menu on each
+      int n; is >> n;
+      while (n--) {
+        frame();
+        auto m = eng.menuDebug();
+        printf("f%u menu %d cur %d n %zu %s\n", (unsigned)snes->frames, m.active, m.cur, m.items.size(), m.items.empty() ? "" : m.items[0].label.c_str());
+      }
+    }
     else if (cmd == "rec") { std::string n; is >> n; recF = gzopen(n.c_str(), "wb1"); }
     else if (cmd == "stop") { if (recF) gzclose(recF); recF = nullptr; }
     else if (cmd == "smoothscroll") { int v; is >> v; eng.setSmoothScroll(v != 0); }

@@ -453,7 +453,7 @@ bool Engine::updateBattle() {
     ppu->bg3CellMaskOn = false;
     if (++battleGone_ > 120) {   // a later battle is a new one
       battleCounted_ = false; battleFrames_ = 0; cmdRecorded_ = false;
-      lastCmd_ = MenuView(); lastActive_ = 0; battleWon_ = false; battleStart_.clear(); memberHp_.clear(); smashWait_ = mortalWait_ = 0;
+      lastCmd_ = MenuView(); lastList_ = MenuView(); listGrace_ = 0; lastActive_ = 0; battleWon_ = false; battleStart_.clear(); memberHp_.clear(); smashWait_ = mortalWait_ = 0;
       for (int& g : guestHp_) g = -1;
       for (int& i : prevId_) i = 0;
       for (int& i : stable_) i = 0;
@@ -550,7 +550,14 @@ bool Engine::updateBattle() {
   v.cmd = lastCmd_;
   v.menu = cmd;
   v.active = lastActive_;
-  if (!cmd && m.active) v.list = m;
+  // Going between the PSI windows (into Recover, or back out with B) the game closes one
+  // menu a couple of frames before the next takes input: keep the list up through that gap
+  // instead of falling back to the command screen for those frames. Not over a target choice.
+  bool targeting = v.allyTarget != 0;
+  for (const auto& f : v.foes) targeting = targeting || f.target;
+  if (!cmd && m.active) { v.list = lastList_ = m; listGrace_ = 8; }
+  else if (!cmd && !targeting && listGrace_ > 0 && lastList_.active) { v.list = lastList_; listGrace_--; }
+  else listGrace_ = 0;
   battleMenu_ = cmd;
   // Something being picked (a command, a target, an item): the only time the command window
   // can still be up behind another one.
