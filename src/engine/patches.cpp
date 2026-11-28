@@ -34,7 +34,7 @@ enum : uint32_t {
   kTextChar = 0xC10CB6,            // window text printer: A = the game text code being drawn
   kSwirl = 0xC0AE34,               // screen effects on the field: the battle swirl (with the colour window), door fades
   kHaltLoop = 0xC1018C,            // the game waiting forever (after saving and choosing End: "power OFF")
-  kBattleCode = 0xC213BF,          // runs every battle frame and only in battles (found by profiling battles against visions)
+  kBattleCode = 0xC2DCD8,          // runs every battle frame and only in battles (found by profiling battles against visions)
   kMenuLoop = 0xC11BBB,            // menu selection: per-frame input check, D = its locals (D+0x20 = selected item)
 };
 

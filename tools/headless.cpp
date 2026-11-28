@@ -402,6 +402,8 @@ int main(int argc, char** argv) {
           if (fo) { foes = std::max(foes, fo); swirlRun = 0; }
           if (swirlRun > 0 && --swirlRun == 0) { noFoeSwirl++; why += " swirlnobattle@" + std::to_string(f); }
           if (inB) battleF++;
+          if (getenv("WARPLOG") && (sw || inB || eng.patches().battleCodeAge() == 0)) { const Ppu* pp = snes->ppu; printf("  f%d swirl %d battle %d foes %d age %u bright %d fb %d pos %d,%d win5 %d%d\n", f, sw, inB, fo, eng.patches().battleCodeAge(), pp->brightness, pp->forcedBlank, eng.game().posX(), eng.game().posY(), pp->windowLayer[5].window1enabled, pp->windowLayer[5].window2enabled); }
+          if (getenv("WARPSHOT") && f >= atoi(getenv("WARPSHOT")) && f < atoi(getenv("WARPSHOT")) + 40 && f % 2 == 0) { char nm[48]; snprintf(nm, sizeof nm, "ws%d_%03d", n, f); shot(nm); snprintf(nm, sizeof nm, "wsb%d_%03d", n, f); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1); }
           Ppu* p = snes->ppu;
           if (f > 120 && !inB && (p->forcedBlank || p->brightness == 0)) dark++;
           if (f == 100 || f == nf - 1) { char nm[48]; snprintf(nm, sizeof nm, "w%03d_%s", n, f == 100 ? "a" : "z"); shot(nm); snprintf(nm, sizeof nm, "wb%03d_%s", n, f == 100 ? "a" : "z"); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1); }
