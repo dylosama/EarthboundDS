@@ -293,7 +293,7 @@ MenuView Engine::readMenu() {
     // the item keeps the PSI ability, so name it in full ("PSI Fire " + alpha).
     if (it.label.size() == 1 && it.label[0] >= '[' && it.label[0] <= '_') {
       std::string psi = game_.psiLabel(w(b + 0x0C));
-      if (!psi.empty()) it.label = psi;
+      if (!psi.empty()) { it.label = psi; it.ppCost = game_.psiCost(w(b + 0x0C)); }
     }
     std::string name = it.label.substr(0, it.label.find('$'));   // shop lines may carry a price
     while (!name.empty() && name.back() == ' ') name.pop_back();
@@ -453,7 +453,7 @@ bool Engine::updateBattle() {
     ppu->bg3CellMaskOn = false;
     if (++battleGone_ > 120) {   // a later battle is a new one
       battleCounted_ = false; battleFrames_ = 0; cmdRecorded_ = false;
-      lastCmd_ = MenuView(); lastList_ = MenuView(); listGrace_ = 0; lastActive_ = 0; battleWon_ = false; battleStart_.clear(); memberHp_.clear(); smashWait_ = mortalWait_ = 0;
+      lastCmd_ = MenuView(); lastList_ = MenuView(); listGrace_ = 0; listWasUp_ = noPP_ = psiInfoOk_ = false; lastActive_ = 0; battleWon_ = false; battleStart_.clear(); memberHp_.clear(); smashWait_ = mortalWait_ = 0;
       for (int& g : guestHp_) g = -1;
       for (int& i : prevId_) i = 0;
       for (int& i : stable_) i = 0;
@@ -541,8 +541,8 @@ bool Engine::updateBattle() {
   // kept with the game's own layout (Paula's has Pray, Jeff's Spy...). $89CA = whose turn.
   const MenuView& m = menuNow_;
   bool cmd = m.active && !m.items.empty() && m.items[0].label == "Bash";
-  if (cmd) {
-    lastCmd_ = m;
+  if (cmd || (m.active && !lastActive_)) {   // (or any battle menu, until a command menu says who)
+    if (cmd) lastCmd_ = m;
     int idx = ram[0x89CA];
     int id = idx < kMaxParty ? game_.partyMember(idx) : 0;
     if (id >= 1 && id <= 4) lastActive_ = id;
@@ -555,9 +555,22 @@ bool Engine::updateBattle() {
   // instead of falling back to the command screen for those frames. Not over a target choice.
   bool targeting = v.allyTarget != 0;
   for (const auto& f : v.foes) targeting = targeting || f.target;
-  if (!cmd && m.active) { v.list = lastList_ = m; listGrace_ = 8; }
+  bool listUp = !cmd && m.active;
+  if (listUp) { v.list = lastList_ = m; listGrace_ = 8; }
   else if (!cmd && !targeting && listGrace_ > 0 && lastList_.active) { v.list = lastList_; listGrace_--; }
   else listGrace_ = 0;
+  if (v.list.active && lastActive_ >= 1 && lastActive_ <= 4) v.list.ppHave = game_.character(lastActive_).pp;
+  // A PSI ability picked without the PP for it: the game says so over its PSI windows. Its
+  // "To one of us / PP Cost" window is kept (moved clear of the message, applyBg3Mask).
+  bool psiList = false;
+  for (const auto& it : m.items) psiList = psiList || it.ppCost >= 0;
+  if (listUp && psiList) recordPsiInfo();
+  if (cmd || m.active) noPP_ = false;
+  else if (listWasUp_ && lastList_.cur >= 0 && lastList_.cur < (int)lastList_.items.size()) {
+    int cost = lastList_.items[lastList_.cur].ppCost;
+    noPP_ = cost >= 0 && lastActive_ >= 1 && lastActive_ <= 4 && cost > game_.character(lastActive_).pp;
+  }
+  listWasUp_ = listUp;
   battleMenu_ = cmd;
   // Something being picked (a command, a target, an item): the only time the command window
   // can still be up behind another one.
@@ -742,6 +755,36 @@ void Engine::applyBg3Mask() {
     for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = 1;
   // The battle message window, widened when a message runs over lines.
   wide_.prepare(ppu, wideExtra_ > 0, WideBox::kBattle);
+  // "Not enough PP": the message and the PSI's "To one of us / PP Cost" window only. The game
+  // draws the message over that window and leaves the command, category and ability windows
+  // around it; the bottom screen has those, so they go, and the cost window moves three rows
+  // down: still tucked under the message's edge as the game overlaps windows, its text clear.
+  if (noPP_) {
+    // The message, framed at its spot; once it closes the game redraws its windows a few
+    // frames before the PSI list takes input again: those stay hidden too.
+    uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
+    auto T = [&](int x, int y) { return (int)(ppu->vram[(map + y * 32 + x) & 0x7fff] & 0x3ff); };
+    bool msgUp = wide_.active() || ((T(4, 1) | 3) == 0x13 && (T(27, 1) | 3) == 0x13 && T(4, 6) == T(4, 1) && T(27, 6) == T(27, 1) && T(15, 1) == 0x11);
+    bool show = msgUp && psiInfoOk_;
+    for (int y = 0; y < 14; y++)
+      for (int x = 0; x < 32; x++) {
+        bool msg = y >= 1 && y <= 6 && x >= 4 && x <= 27;   // the battle message window
+        ppu->bg3CellMask[y * 32 + x] = msg && show ? wide_.active() : 1;
+      }
+    for (int y = 0; show && y < 6; y++)
+      for (int x = 0; x < 11; x++) {
+        int cy = 6 + y, cx = 1 + x, c = cy * 32 + cx;   // three rows down, under the message's lower edge
+        if (cy <= 6 && cx >= 4) continue;            // the message lies over it there, as in the game
+        uint16_t t = psiInfo_[y * 11 + x];
+        if (y == 0 && x == 0) t = 0x3c10;          // plain corners: nothing under it now
+        else if (y == 0 && x == 10) t = 0x7c10;
+        else if (y == 5 && x == 0) t = 0xbc10;
+        else if (y == 5 && x == 10) t = 0xfc10;
+        ppu->bg3CellMask[c] = 0;
+        ppu->bg3CellSwap[c] = t;
+      }
+    return;
+  }
   // Only while something is being picked: once the turn plays out, the game prints its
   // messages into the same spot and reuses the command window's tile numbers for their
   // letters, and matching those punched holes in the message window.
@@ -1308,5 +1351,26 @@ std::pair<int, int> Engine::cmdLabelsShown() const {
   for (int i : cmdLabels_)
     n += p->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff] == cmdTiles_[i] ? (p->bg3CellMaskOn && p->bg3CellMask[(i / 24) * 32 + i % 24] ? 1000 : 1) : 0;   // shown + 1000 * hidden
   return {n, (int)cmdLabels_.size()};
+}
+}  // namespace ebt
+
+namespace ebt {
+// The battle PSI list's "To one of us / PP Cost" window (columns 1-11, rows 3-8 of the text
+// layer), kept while it is whole so it can be shown on its own when the game refuses a PSI.
+void Engine::recordPsiInfo() {
+  Ppu* ppu = snes_->ppu;
+  uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
+  auto T = [&](int x, int y) { return (uint16_t)ppu->vram[(map + y * 32 + x) & 0x7fff]; };
+  auto corner = [&](uint16_t t) { return (t & 0x3ff) == 0x010 || (t & 0x3ff) == 0x013; };   // plain, or over another window
+  bool ok = corner(T(1, 3)) && corner(T(11, 3)) && T(1, 8) == 0xbc10 && T(11, 8) == 0xfc10;
+  for (int x = 2; ok && x <= 10; x++) ok = T(x, 3) == 0x3c11 && T(x, 8) == 0xbc11;
+  for (int y = 4; ok && y <= 7; y++) {
+    ok = T(1, y) == 0x3c12 && T(11, y) == 0x7c12;
+    for (int x = 2; ok && x <= 10; x++) ok = (T(x, y) & 0x3ff) >= 0x40;
+  }
+  if (!ok) return;
+  for (int y = 0; y < 6; y++)
+    for (int x = 0; x < 11; x++) psiInfo_[y * 11 + x] = T(1 + x, 3 + y);
+  psiInfoOk_ = true;
 }
 }  // namespace ebt

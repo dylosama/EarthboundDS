@@ -433,3 +433,14 @@ std::string GameData::petName() const {
   return s;
 }
 }  // namespace ebt
+namespace ebt {
+// A PSI ability's PP: its record names a battle action (+4, a word), and battle actions are
+// 12-byte records whose byte 3 is the PP cost.
+int GameData::psiCost(int ability) const {
+  static const size_t kPsiTable = 0x158A50, kActions = 0x157B68;
+  if (!rom_ || ability <= 0 || ability >= 64 || kPsiTable + ability * 15 + 6 > romSize_) return -1;
+  const uint8_t* e = rom_ + kPsiTable + ability * 15;
+  size_t a = kActions + (size_t)(e[4] | e[5] << 8) * 12 + 3;
+  return a < romSize_ ? rom_[a] : -1;
+}
+}  // namespace ebt

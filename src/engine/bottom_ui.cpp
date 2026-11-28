@@ -870,9 +870,18 @@ void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w
     }
     int sc = menuBig ? 2 : 1;
     uint32_t tc = pressed ? 0x101018 : cur ? kCursor : enabled ? kWinText : 0x4a4468;
+    // PSI: its PP cost at the right, in red when whoever is choosing has too little.
+    int costW = 0;
+    if (it.ppCost >= 0) {
+      std::string cs = fmt("%d PP", it.ppCost);
+      bool short_ = m.ppHave >= 0 && it.ppCost > m.ppHave;
+      costW = c.textWidth(cs) + 10;
+      c.text(x + bw - costW, y + (bh - 13) / 2, cs, pressed ? 0x101018 : short_ ? 0xff6a5a : enabled ? 0xb8b0d8 : 0x4a4468);
+      if (short_ && !pressed) tc = cur ? 0xd8a080 : 0x8a6a78;
+    }
     int lw = c.textWidth(it.label, sc);
-    int lx = it.itemId ? tx : m.goods ? x + 12 + 16 * (bh >= 40 ? 2 : 1) : x + (bw - lw) / 2;
-    c.setClip(x, y, x + bw - 4, y + bh);
+    int lx = it.itemId ? tx : m.goods ? x + 12 + 16 * (bh >= 40 ? 2 : 1) : x + (bw - costW - lw) / 2;
+    c.setClip(x, y, x + bw - 4 - costW, y + bh);
     c.text(lx, y + (bh - 13 * sc) / 2, it.label, tc, sc);
     c.resetClip();
     if (enabled) hit(x, y, bw, bh, HMenuItem, it.slot);

@@ -64,6 +64,8 @@ class GameData {
   // A PSI ability (the PSI table's index, as battle PSI menus store it) as the game names
   // it with its level letter, e.g. "PSI Fire [" (the font draws [ \ ] ^ _ as alpha..omega).
   std::string psiLabel(int ability) const;
+  // What a PSI ability costs in PP (-1 if not known).
+  int psiCost(int ability) const;
   // Tests: every piece of game text in the ROM, lowercase letters and digits only (dictionary
   // words expanded, control codes skipped), for checking mission text triggers.
   std::string textCorpus() const;

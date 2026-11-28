@@ -288,7 +288,7 @@ int main(int argc, char** argv) {
     else if (cmd == "lag") { printf("lag %d %d\n", snes->ppu->rawFixX, snes->ppu->rawFixY); }
     else if (cmd == "overclock") { int v; is >> v; snes->overclock = v != 0; }
     else if (cmd == "fxlog") eng.ui().fxLog = true;
-    else if (cmd == "tmap") { Ppu* p = snes->ppu; uint16_t m = p->bgLayer[p->textLayer].tilemapAdr; printf("tmap layer%d h%d v%d\n", p->textLayer, p->bgLayer[p->textLayer].hScroll, p->bgLayer[p->textLayer].vScroll); for (int y = 0; y < 10; y++) { for (int x = 0; x < 32; x++) printf(" %04x", p->vram[(m + y * 32 + x) & 0x7fff]); printf("\n"); } }
+    else if (cmd == "tmap") { Ppu* p = snes->ppu; uint16_t m = p->bgLayer[p->textLayer].tilemapAdr; printf("tmap layer%d h%d v%d\n", p->textLayer, p->bgLayer[p->textLayer].hScroll, p->bgLayer[p->textLayer].vScroll); for (int y = 0; y < 16; y++) { for (int x = 0; x < 32; x++) printf(" %04x", p->vram[(m + y * 32 + x) & 0x7fff]); printf("\n"); } }
     else if (cmd == "anybanner") eng.anyBanner = true;
     else if (cmd == "cmdvis") { auto r = eng.cmdLabelsShown(); if (r.first) printf("cmdvis f%u %d/%d\n", (unsigned)snes->frames, r.first, r.second); }
     else if (cmd == "fx") { int k, t, a; is >> k >> t >> a; eng.ui().battleFx((ebt::BottomUI::FxKind)k, t, a); }

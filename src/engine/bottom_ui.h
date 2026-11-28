@@ -43,11 +43,12 @@ enum class Screen {
 
 // A game menu waiting for a choice (any window with selectable items), read from RAM.
 struct MenuView {
-  struct Item { std::string label; int x = 0, y = 0, slot = 0, itemId = 0; };   // itemId: matching item, 0 = none
+  struct Item { std::string label; int x = 0, y = 0, slot = 0, itemId = 0, ppCost = -1; };   // itemId: matching item, 0 = none; ppCost: a PSI ability's PP (-1 = not PSI)
   bool active = false;
   std::vector<Item> items;
   int cur = -1;                   // index into items of the game's cursor
   bool goods = false;             // the items are things (Goods, Equip, shop lists)
+  int ppHave = -1;                // PSI lists: the PP of whoever is choosing (-1 = not known)
 };
 
 // Equipment change the player asked for on the Goods tab (Equip view).

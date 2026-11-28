@@ -132,6 +132,11 @@ class Engine {
   int listHold_ = 0;            // frames to keep the list rows hidden
   MenuView lastList_;           // the battle list (Goods, PSI...) last open
   int listGrace_ = 0;           // frames it stays on the bottom screen after it closes
+  bool listWasUp_ = false;      // a battle list took input last frame
+  bool noPP_ = false;           // the game is saying "Not enough PP" for the PSI just picked
+  uint16_t psiInfo_[6 * 11] = {};   // the PSI "To one of us / PP Cost" window's cells, as last seen whole
+  bool psiInfoOk_ = false;
+  void recordPsiInfo();
   uint32_t battleTint_ = 0x6a8a5a;
   bool cmdRecorded_ = false;
   bool cmdEver_ = false;    // cmdTiles_ were recorded at some point (kept across battles)
