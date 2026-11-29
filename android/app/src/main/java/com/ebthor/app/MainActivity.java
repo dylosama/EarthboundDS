@@ -23,7 +23,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 public final class MainActivity extends Activity implements DisplayManager.DisplayListener {
-    private static final int PICK_ROM = 1;
+    private static final int PICK_ROM = 1, PICK_SAVE = 2;
     private File romFile;
     private boolean running;
     private BottomPresentation presentation;
@@ -108,9 +108,47 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         @Override public void doFrame(long t) {
             if (!running) return;
             Native.vsync(t);
+            int h = Native.takeHaptic();
+            if (h != 0) playHaptic(h);
+            if (Native.takeImportRequest()) {   // Import a save file: the player picks it here
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                try { startActivityForResult(i, PICK_SAVE); }
+                catch (android.content.ActivityNotFoundException e) { Native.importSave(null); }
+            }
             android.view.Choreographer.getInstance().postFrameCallback(this);
         }
     };
+
+    // Vibrations, numbered as ebt::Haptic: taps on the lower screen and the game's big moments.
+    private android.os.Vibrator vibrator;
+    private void playHaptic(int h) {
+        if (android.os.Build.VERSION.SDK_INT < 29) return;   // the effects below need Android 10
+        if (vibrator == null) vibrator = (android.os.Vibrator) getSystemService(VIBRATOR_SERVICE);
+        if (vibrator == null || !vibrator.hasVibrator()) return;
+        android.os.VibrationEffect e;
+        switch (h) {
+            case 1: e = android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_TICK); break;           // a button
+            case 2: e = android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_CLICK); break;          // a tab
+            case 3: e = android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_DOUBLE_CLICK); break;   // YOU WON!
+            case 4: e = android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_HEAVY_CLICK); break;   // a party member is hit
+            case 5: e = android.os.VibrationEffect.createWaveform(new long[] {0, 60, 40, 120},                                // battle swirl: a rising swell
+                    new int[] {0, 70, 0, 160}, -1); break;
+            case 6: e = android.os.VibrationEffect.createWaveform(new long[] {0, 70, 50, 110},                                // SMAAAASH!!
+                    new int[] {0, 255, 0, 255}, -1); break;
+            case 7: e = android.os.VibrationEffect.createWaveform(new long[] {0, 180}, new int[] {0, 200}, -1); break;          // mortal damage
+            case 8: e = android.os.VibrationEffect.createWaveform(new long[] {0, 40, 70, 40, 70, 90},                         // level up
+                    new int[] {0, 90, 0, 150, 0, 230}, -1); break;
+            case 9: e = android.os.VibrationEffect.createWaveform(new long[] {0, 150, 150, 150, 150},                         // the party is defeated
+                    new int[] {0, 220, 150, 90, 40}, -1); break;
+            default: return;
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            vibrator.vibrate(e, android.os.VibrationAttributes.createForUsage(
+                    h <= 2 ? android.os.VibrationAttributes.USAGE_TOUCH : android.os.VibrationAttributes.USAGE_MEDIA));
+        else vibrator.vibrate(e);
+    }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -204,6 +242,18 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == PICK_SAVE) {
+            if (res != RESULT_OK || data == null || data.getData() == null) return;   // backed out: nothing changes
+            byte[] bytes = null;
+            try (InputStream in = getContentResolver().openInputStream(data.getData())) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[1 << 14];
+                for (int n; (n = in.read(buf)) > 0 && out.size() <= (1 << 16); ) out.write(buf, 0, n);
+                bytes = out.toByteArray();   // a save is 8 KB: anything past 64 KB is not one
+            } catch (Exception e) { bytes = null; }
+            Native.importSave(bytes);
+            return;
+        }
         if (req == PICK_ROM) picking = false;
         if (req != PICK_ROM || res != RESULT_OK || data == null) return;
         Uri uri = data.getData();

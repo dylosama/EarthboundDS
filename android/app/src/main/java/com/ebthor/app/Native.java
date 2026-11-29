@@ -16,6 +16,9 @@ final class Native {
     static native void uiAction(int action);
     static native void setPaused(boolean paused);
     static native void setBottomDim(boolean on);   // idle dimming for the lower panel
+    static native boolean takeImportRequest();   // the player tapped Import a save file
+    static native int importSave(byte[] data);   // null = could not be read; 0 = imported
+    static native int takeHaptic();     // vibration the game asked for (MainActivity.playHaptic), 0 = none
     static native int stillSeconds();   // how long the game picture has stayed nearly still
     static native int topWidth();
     static native int topHeight();

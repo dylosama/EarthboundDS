@@ -25,7 +25,11 @@ struct Settings {
   bool popups = true;          // mission pop-ups on other tabs
   bool menus = true;           // game menus as touch buttons on the bottom
   bool modernControls = true;  // Start = menu, A = talk/check/confirm, B = back, hold B to run
+  bool haptics = true;         // vibration on taps and big game moments
+  bool tabsBottom = false;     // the companion's tabs along the lower edge instead of the top
 };
+// Vibrations the app plays (the strongest asked for in a frame wins). Matches MainActivity.playHaptic.
+enum Haptic { HapNone, HapTick, HapClick, HapWin, HapHit, HapEncounter, HapSmash, HapMortal, HapLevelUp, HapDefeat };
 enum class UiAction { NextTab, PrevTab, ScrollUp, ScrollDown, PageLeft, PageRight };
 enum { kTouchDown = 0, kTouchMove = 1, kTouchUp = 2 };
 enum { kBottomW = 412, kBottomH = 360 };
@@ -140,8 +144,25 @@ class BottomUI {
   const Image& smashImage() const { return smashImg_; }   // the game's SMAAAASH!! as it shows it
   void battleFx(FxKind k, int target, int amount = 0) {
     if (fxLog) printf("fx kind%d target%d amount%d\n", (int)k, target, amount);
+    bool member = target < 0 && target > -100;   // a party member (not an enemy or a helper)
+    if (k == FxSmash) haptic(HapSmash);
+    else if (k == FxMortal && member) haptic(HapMortal);
+    else if (k == FxDamage && member && amount > 0) haptic(HapHit);
     fx_.push_back({k, target, amount, 0}); if (fx_.size() > 12) fx_.erase(fx_.begin());
   }
+  // Importing a save from another playthrough: a confirmed tap asks the app for its file
+  // chooser; the engine reports how it went (Engine::importSave's code).
+  bool takeImportRequest() { bool r = importReq_; importReq_ = false; return r; }
+  void setImportResult(int code) {
+    importMsg_ = code == 0 ? "Save imported. Choose your file on the title screen."
+               : code == 1 ? "That file is not an EarthBound (USA) save."
+               : code == 3 ? "Could not read that file."
+                           : "Could not write the save. Nothing was changed.";
+    importMsgUntil_ = now_ + 600;
+  }
+  // A vibration for the app to play; the strongest asked for since the last take wins.
+  void haptic(int h) { if (settings_.haptics && h > haptic_) haptic_ = h; }
+  int takeHaptic() { int h = haptic_; haptic_ = HapNone; return h; }
   int takeFoeTap() { int t = foeTap_; foeTap_ = -1; return t; }   // battler slot tapped while choosing a target
   void setMenu(const MenuView& v) { if (v.items.size() != menu_.items.size() || (!v.items.empty() && v.items[0].slot != menu_.items[0].slot)) menuSel_ = -1; menu_ = v; }
   // Menu item the player tapped (its pool slot), -1 = none.
@@ -175,7 +196,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -211,6 +232,12 @@ class BottomUI {
   int preBattle_ = 0;
   int topBright_ = 15;
   int foeTap_ = -1;
+  int haptic_ = 0;
+  bool importReq_ = false;
+  uint64_t now_ = 0, importArmUntil_ = 0, importMsgUntil_ = 0;   // frames
+  std::string importMsg_;
+  void drawImport(Canvas& c, int x, int y, int w, uint32_t textCol);
+  int setPages() const { return debugTools_ ? 4 : 3; }
   struct Fx { int kind, target, amount, age; };
   std::vector<Fx> fx_;
   Image smashImg_;

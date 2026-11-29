@@ -56,6 +56,8 @@ static void frame() {
     for (int id = 0; id < 4; id++) { uint32_t c = 0x99CE + 95 * id; w16(c + 69, 900); w16(c + 71, 900); for (int k = 0; k < 7; k++) r[c + 14 + k] = 0; }
   }
   eng.runFrame();
+  static const bool hapLog = getenv("HAPLOG") != nullptr;   // tests: each vibration the app would play
+  if (int h = eng.ui().takeHaptic(); h && hapLog) printf("haptic %d at frame %d\n", h, (int)snes->frames);
   eng.audio(audio, 800);
   recordFrame();
 }
@@ -172,6 +174,17 @@ int main(int argc, char** argv) {
       writePng(n, cv.data(), cv.w(), cv.h(), 2);
     }
     else if (cmd == "tab") { int t; is >> t; eng.ui().setTab(t); }
+    else if (cmd == "importsave") {   // importsave file: as the app does with a chosen save file
+      std::string n; is >> n; std::ifstream f(n, std::ios::binary);
+      std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      int code = f ? eng.importSave(d.data(), d.size()) : 3; eng.ui().setImportResult(code);
+      printf("importsave %s: %d (import asked %d)\n", n.c_str(), code, (int)eng.ui().takeImportRequest());
+    }
+    else if (cmd == "setopt") {   // setopt tabsBottom 1 (only the options tests need)
+      std::string k; int v; is >> k >> v; auto st = eng.ui().settings();
+      if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v;
+      eng.ui().setSettings(st);
+    }
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
     else if (cmd == "ui") { int a; is >> a; eng.uiAction((ebt::UiAction)a); }
     else if (cmd == "poke") { unsigned a, v; is >> std::hex >> a >> v; snes->ram[a & 0x1ffff] = v; }

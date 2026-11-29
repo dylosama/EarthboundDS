@@ -98,9 +98,22 @@ void BottomUI::drawAmbient(Canvas& c) {
     c.text(x + (w - c.textWidth(s)) / 2, y + 40, s, kWinText);
     hit(x, y, w, h, HStateLoad, kResumeSlot);
   }
+  if (!resume_) drawImport(c, (c.w() - 300) / 2, 222, 300, fg);   // a save from another playthrough
   std::string a = "Made with Claude", b = "Prompted by dylosama";
   c.text((c.w() - c.textWidth(a)) / 2, c.h() - 44, a, fg);
   c.text((c.w() - c.textWidth(b)) / 2, c.h() - 28, b, fg);
+}
+
+// The button that brings in a save from another playthrough (title screen and Settings),
+// with a second tap to confirm, since it sets the current save aside.
+void BottomUI::drawImport(Canvas& c, int x, int y, int w, uint32_t textCol) {
+  bool armed = now_ < importArmUntil_;
+  int h = 34;
+  c.panel(x, y, w, h, armed ? kWinHi : kWin, armed ? kCursor : kWinBorder);
+  std::string t = armed ? "Replace your save? Tap again" : "Import a save file";
+  c.text(x + (w - c.textWidth(t)) / 2, y + (h - 13) / 2, t, armed ? kCursor : kWinText);
+  hit(x, y, w, h, HImport, 0);
+  if (now_ < importMsgUntil_) c.textWrap(x, y + h + 8, w, importMsg_, textCol);
 }
 
 void BottomUI::drawKeyboard(Canvas& c, uint64_t frame) {
@@ -191,6 +204,7 @@ void BottomUI::drawKeyboard(Canvas& c, uint64_t frame) {
 
 void BottomUI::draw(Canvas& c, uint64_t frame) {
   hits_.clear();
+  now_ = frame;
   if (screen_ != Screen::Defeated) defeatT_ = 0;
   c.setFont(&g_.font());
   c.resetClip();
@@ -233,6 +247,13 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   else drawSettings(c);
   c.resetClip();
   drawToast(c, frame);
+  // Tabs along the lower edge: the strip (a margin row and the tabs) moves from the top to
+  // the bottom, everything else up by as much, and the tap areas with them.
+  if (settings_.tabsBottom) {
+    const int strip = 1 + kTabH;
+    c.rotateRowsUp(strip);
+    for (Hit& h : hits_) h.y += h.kind == HTab ? c.h() - strip : -strip;
+  }
 }
 
 // Overworld sprite group for a hero as the game currently draws them: Ness wears his
@@ -296,7 +317,7 @@ void BottomUI::drawToast(Canvas& c, uint64_t frame) {
   if (toastHold_ > 0) { toastHold_--; return; }
   Toast& t = toasts_.front();
   int shown = std::min(14, toasts_.front().timer);   // slide out over the last frames
-  int y = 30 - (14 - shown) * 5;
+  int y = (settings_.tabsBottom ? 1 + kTabH + 4 : 30) - (14 - shown) * 5;   // just under the tabs, or the top edge
   int w = c.w() - 16, x = 8;
   int lines = c.textWrap(x + 12, 0, w - 24, t.body, 0, false);
   lines = std::min(lines, 3);
@@ -2080,8 +2101,8 @@ void BottomUI::drawStats(Canvas& c) {
 }
 
 void BottomUI::drawSettings(Canvas& c) {
-  static const char* pages[3] = {"Options", "Controls", "Testing"};
-  int np = debugTools_ ? 3 : 2;
+  static const char* pages[4] = {"Options", "Controls", "Save file", "Testing"};
+  int np = setPages();
   if (settingsPage_ >= np) settingsPage_ = 0;
   for (int i = 0; i < np; i++) {
     int w = (c.w() - 4) / np - 3, x = 2 + i * (w + 3), y = kContentY;
@@ -2092,7 +2113,18 @@ void BottomUI::drawSettings(Canvas& c) {
   }
   int top = kContentY + 24;
   if (settingsPage_ == 1) { drawControls(c); return; }
-  if (settingsPage_ == 2) {   // development builds only
+  if (settingsPage_ == 2) {   // bring in a save from another playthrough
+    c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
+    c.text(12, top + 8, "Import a save file", col::accent);
+    int lines = c.textWrap(12, top + 26, c.w() - 24,
+        "Carry on a playthrough from a console or another emulator: choose its EarthBound (USA) "
+        "battery save, usually a .srm file. It replaces the save here, which is kept as a backup, "
+        "and the game restarts at its file select. Missions catch up with your story; the map "
+        "fills in as you explore.", col::dim);
+    drawImport(c, 40, top + 26 + lines * 13 + 14, c.w() - 80, col::text);
+    return;
+  }
+  if (settingsPage_ == 3) {   // development builds only
     c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
     c.text(12, top + 8, "Test save states", col::accent);
     c.textWrap(12, top + 26, c.w() - 24, "Snapshots of the whole game for testing. Load one from here, or from the title screen to skip the opening. They do not replace your real save.", col::dim);
@@ -2108,15 +2140,17 @@ void BottomUI::drawSettings(Canvas& c) {
       {&settings_.popups, "Mission pop-ups", "Announce new and finished missions."},
       {&settings_.modernControls, "Modern controls", "Start menu, A talk, B run, Y bike (see Controls)."},
       {&settings_.menus, "Touch menus", "Game menus as buttons on this screen."},
+      {&settings_.haptics, "Vibration", "On taps here, hits, wins and level ups."},
+      {&settings_.tabsBottom, "Tabs at the bottom", "These tabs along the lower edge."},
   };
   int y = top + 6;
   for (int i = 0; i < (int)(sizeof opts / sizeof opts[0]); i++) {
     const Opt& o = opts[i];
     int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
-    int h = 18 + lines * 13;
+    int h = 16 + lines * 13;   // nine fit with their switches
     c.panel(6, y, c.w() - 12, h, col::bg2, col::dim);
-    c.text(14, y + 2, o.name, col::text);
-    c.textWrap(14, y + 15, c.w() - 110, o.desc, col::dim);
+    c.text(14, y + 1, o.name, col::text);
+    c.textWrap(14, y + 14, c.w() - 110, o.desc, col::dim);
     // switch
     int sx = c.w() - 70, sy = y + (h - 22) / 2;
     c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
@@ -2139,6 +2173,7 @@ void BottomUI::tap(int x, int y) {
     if (x < h.x || y < h.y || x >= h.x + h.w || y >= h.y + h.h) continue;
     int story = guide_.currentChapter(t_);
     int cur = advChapter_ < 0 ? story : std::min(advChapter_, story);
+    haptic(h.kind == HTab ? HapClick : HapTick);
     switch (h.kind) {
       case HTab: tab_ = h.arg; break;
       case HMember: if (selMember_ != h.arg) { goodsSel_ = -1; equipSlotSel_ = -1; } selMember_ = h.arg; break;
@@ -2163,7 +2198,11 @@ void BottomUI::tap(int x, int y) {
       case HChapNext: advChapter_ = std::min(story, cur + 1); advScroll_ = 0; break;
       case HChapAuto: advChapter_ = -1; advScroll_ = 0; break;
       case HStatsPage: statsPage_ = h.arg; break;
-      case HSetPage: settingsPage_ = h.arg; break;
+      case HSetPage: settingsPage_ = h.arg; importArmUntil_ = 0; break;
+      case HImport:
+        if (now_ < importArmUntil_) { importReq_ = true; importArmUntil_ = 0; }
+        else { importArmUntil_ = now_ + 240; importMsgUntil_ = 0; }   // 4 s to confirm
+        break;
       case HGoodsView: goodsView_ = h.arg; equipSlotSel_ = -1; break;
       case HEquipSlot: equipSlotSel_ = equipSlotSel_ == h.arg ? -1 : h.arg; break;
       case HEquipPick: {
@@ -2184,8 +2223,9 @@ void BottomUI::tap(int x, int y) {
       case HItemCell: itemSel_ = itemSel_ == h.arg ? 0 : h.arg; break;
       case HFoe: foeTap_ = h.arg; pressedTimer_ = 6; break;
       case HToggle: {
-        bool* v[7] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus};
-        if (h.arg >= 0 && h.arg < 7) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        bool* v[9] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus, &settings_.haptics, &settings_.tabsBottom};
+        if (h.arg >= 0 && h.arg < 9) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        if (h.arg == 7 && settings_.haptics) haptic(HapClick);   // just turned on: a taste of it
         break;
       }
       case HStateSave: stateReq_ = h.arg; break;
@@ -2263,14 +2303,14 @@ void BottomUI::action(UiAction a) {
       else if (tab_ == TabMap) mapZoom_ = std::max(0, mapZoom_ - 1);
       else if (tab_ == TabAdventure) { if (guide_.chapterVisible(cur - 1, t_)) advChapter_ = cur - 1; advScroll_ = 0; }
       else if (tab_ == TabStats) statsPage_ = (statsPage_ + 2) % 3;
-      else settingsPage_ = (settingsPage_ + (debugTools_ ? 2 : 1)) % (debugTools_ ? 3 : 2);
+      else settingsPage_ = (settingsPage_ + setPages() - 1) % setPages();
       break;
     case UiAction::PageRight:
       if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 1) % 4; goodsSel_ = -1; }
       else if (tab_ == TabMap) mapZoom_ = std::min(3, mapZoom_ + 1);
       else if (tab_ == TabAdventure) { advChapter_ = std::min(story, cur + 1); advScroll_ = 0; }
       else if (tab_ == TabStats) statsPage_ = (statsPage_ + 1) % 3;
-      else settingsPage_ = (settingsPage_ + 1) % (debugTools_ ? 3 : 2);
+      else settingsPage_ = (settingsPage_ + 1) % setPages();
       break;
   }
 }

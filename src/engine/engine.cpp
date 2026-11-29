@@ -43,6 +43,8 @@ static Settings readSettings(const std::string& path) {
     else if (k == "popups") s.popups = v;
     else if (k == "menus") s.menus = v;
     else if (k == "modernControls") s.modernControls = v;
+    else if (k == "haptics") s.haptics = v;
+    else if (k == "tabsBottom") s.tabsBottom = v;
   }
   return s;
 }
@@ -50,7 +52,7 @@ static Settings readSettings(const std::string& path) {
 static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
-    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\n";
+    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom << "\n";
   writeFileAtomicLater(path, f.str());
 }
 
@@ -1078,9 +1080,19 @@ void Engine::chooseBottomScreen() {
       ppu->bg3CellMaskOn = false;
       preBattle_ = 0;
       ui_.setPreBattle(0);
+      if (ui_.screen() != Screen::Defeated) ui_.haptic(HapDefeat);
       ui_.setScreen(Screen::Defeated);
       return;
     }
+  }
+  // Vibrations for the game's big moments: the YOU WON! screen, and a level up (a level that
+  // climbs during play; loading a save or another file only takes the new levels in).
+  if (battleWon_ && !hapWon_) ui_.haptic(HapWin);
+  hapWon_ = battleWon_;
+  for (int id = 1; id <= 4; id++) {
+    int lv = patches_.inGame() ? game_.character(id).level : 0;
+    if (hapLevel_[id] > 0 && lv > hapLevel_[id]) ui_.haptic(HapLevelUp);
+    hapLevel_[id] = lv;
   }
   // The game's move into a battle, mirrored on the bottom screen in step with it: our spiral
   // turns while the game's swirl runs (phase 1); after a full swirl, while the game dims the
@@ -1093,6 +1105,7 @@ void Engine::chooseBottomScreen() {
     if (sw && prePhase_ != 2) {
       if (prePhase_ == 0) swirlRun_ = 0;
       prePhase_ = 1; swirlRun_++; preBattle_ = 150; swirlX_ = px; swirlY_ = py;
+      if (swirlRun_ == 30) ui_.haptic(HapEncounter);   // long enough to be a battle's swirl
     } else if (prePhase_ == 1) {
       prePhase_ = swirlRun_ >= 30 ? 2 : 0;
       if (!prePhase_) preBattle_ = 0;
@@ -1465,6 +1478,43 @@ bool Engine::saveState(const std::string& path) {
   int n = snes_saveState(snes_, st.data());
   return n > 0 && writeFileAtomic(path, st.data(), (size_t)n);
 }
+int Engine::importSave(const uint8_t* d, size_t n) {
+  // The game's save: 0x2000 bytes, three files each written twice, every copy in a 0x500
+  // block that starts with the game's own signature.
+  const size_t kSram = 0x2000;
+  if (!snes_ || !d || n < kSram || n > 0x10000) return 1;
+  bool sig = false;
+  for (size_t k = 0; k < 6; k++) sig = sig || memcmp(d + k * 0x500, "HAL Laboratory, inc.", 20) == 0;
+  if (!sig) return 1;
+  flush();   // what is on screen now, saved as it stands, before it is set aside
+  waitForWrites();   // and no older write still queued can land on top of the new save
+  for (const std::string& p : {srmPath_, trkPath_, mapPath_, saveDir_ + "/resume.st"}) {
+    auto old = readFile(p);
+    if (!old.empty() && !writeFileAtomic(p + ".before-import", old.data(), old.size())) return 2;
+  }
+  std::vector<uint8_t> s(d, d + kSram);
+  if (!writeFileAtomic(srmPath_, s.data(), s.size())) return 2;
+  lastSram_ = s;
+  // A different playthrough: the companion's own records start again with it (missions
+  // catch up with the story by themselves; the map fills in as it is walked).
+  std::remove((saveDir_ + "/resume.st").c_str());
+  std::remove(trkPath_.c_str());
+  std::remove(mapPath_.c_str());
+  tracker_ = Tracker();
+  map_ = WorldMap();
+  for (int& lv : hapLevel_) lv = 0;
+  // Back to the title, as a reset does, with the new save in the cartridge.
+  snes_reset(snes_, true);
+  snes_loadBattery(snes_, s.data(), (int)s.size());
+  patches_.setInGame(false); patches_.forgetFrames();
+  powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
+  ui_.setResume(false);
+  startFlow_ = namingSeq_ = newGame_ = false;
+  creditsPhase_ = 0; preBattle_ = prePhase_ = 0; ui_.setPreBattle(0);
+  invKnown_ = false;
+  return 0;
+}
+
 bool Engine::loadState(const std::string& path) {
   auto st = readFile(path);
   bool ok = !st.empty() && snes_loadState(snes_, st.data(), (int)st.size());
@@ -1472,6 +1522,7 @@ bool Engine::loadState(const std::string& path) {
     patches_.setInGame(game_.partyMember(0) != 0);
     patches_.forgetFrames();
     creditsPhase_ = 0;
+    for (int& lv : hapLevel_) lv = 0;   // its levels are where the count starts
     preBattle_ = prePhase_ = 0; ui_.setPreBattle(0);
     // a snapshot starts mid-game: no naming flow, no opening in progress
     startFlow_ = namingSeq_ = newGame_ = kbSigValid_ = false;

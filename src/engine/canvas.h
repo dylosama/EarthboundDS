@@ -39,6 +39,12 @@ class Canvas {
       p = r << 16 | g << 8 | b;
     }
   }
+  void rotateRowsUp(int n) {   // the top n rows move to the bottom, the rest up by n
+    if (n <= 0 || n >= h_) return;
+    std::vector<uint32_t> top(px_.begin(), px_.begin() + n * w_);
+    std::copy(px_.begin() + n * w_, px_.end(), px_.begin());
+    std::copy(top.begin(), top.end(), px_.end() - n * w_);
+  }
   void fill(int x, int y, int w, int h, uint32_t c);
   void frame(int x, int y, int w, int h, uint32_t c);            // 1px outline
   void panel(int x, int y, int w, int h, uint32_t bg, uint32_t border); // rounded window

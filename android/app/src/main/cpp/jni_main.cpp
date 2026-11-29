@@ -245,6 +245,8 @@ void renderLoop() {
 // dimming in Java (a credits roll or a cutscene keeps moving, so it never dims those).
 // A sparse grid of the top picture is compared frame to frame.
 std::atomic<int64_t> gLastMotionMs{0};
+std::atomic<int> gHaptic{0};   // vibration waiting for the app (ebt::Haptic), 0 = none
+std::atomic<bool> gImportReq{false};   // the player asked to import a save: the app opens its file chooser
 int64_t nowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -379,6 +381,11 @@ void loop() {
       auto f0 = clock::now();
       gEngine->runFrame();
       gGameFrames++;
+      if (int h = gEngine->ui().takeHaptic()) {   // the app plays the strongest one waiting
+        int c = gHaptic.load();
+        while (h > c && !gHaptic.compare_exchange_weak(c, h)) {}
+      }
+      if (gEngine->ui().takeImportRequest()) gImportReq = true;
       { std::string j = gEngine->takeJudderNote(); if (!j.empty()) LOGI("%s", j.c_str()); }
       frameMs = frameMs * 0.8 + ms(f0) * 0.2;
       gEngine->audio(samples.data(), n);
@@ -516,6 +523,25 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_vsync(JNIEnv*, jclass, jlong f
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setBottomDim(JNIEnv*, jclass, jboolean on) {
   gBottomDim = on;
   gBottomCv.notify_all();
+}
+
+JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_takeHaptic(JNIEnv*, jclass) { return gHaptic.exchange(0); }
+JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_takeImportRequest(JNIEnv*, jclass) { return gImportReq.exchange(false); }
+
+// The chosen save file's bytes (null: it could not be read). Returns Engine::importSave's code.
+JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_importSave(JNIEnv* env, jclass, jbyteArray data) {
+  std::lock_guard<std::mutex> g(gLock);
+  if (!gEngine) return 2;
+  int code = 3;
+  if (data) {
+    jsize n = env->GetArrayLength(data);
+    std::vector<uint8_t> buf((size_t)n);
+    env->GetByteArrayRegion(data, 0, n, (jbyte*)buf.data());
+    code = gEngine->importSave(buf.data(), buf.size());
+  }
+  gEngine->ui().setImportResult(code);
+  LOGI("importSave: %d", code);
+  return code;
 }
 
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_stillSeconds(JNIEnv*, jclass) {

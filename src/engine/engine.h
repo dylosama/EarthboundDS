@@ -79,6 +79,11 @@ class Engine {
   // Worst time (ms) in each part of a frame since the last call: emulation, map capture, bottom screen.
   void takeTimes(double& emu, double& capture, double& ui) { emu = timeEmu_; capture = timeCapture_; ui = timeUi_; timeEmu_ = timeCapture_ = timeUi_ = 0; }
   bool loadState(const std::string& path);
+  // A battery save from another EarthBound (USA) playthrough (an emulator's .srm, or one
+  // dumped from a cartridge) replaces this one; the old files are kept as *.before-import
+  // and the game restarts at its file select. 0 = done, 1 = not an EarthBound save,
+  // 2 = could not be written.
+  int importSave(const uint8_t* data, size_t size);
   // Development: hold a pad button for a number of frames (for scripted testing).
   void holdButton(int button, int frames);
   bool saveState(const std::string& path);
@@ -153,6 +158,8 @@ class Engine {
   int battleGone_ = 0;
   // The ending's credits: 1 = cast (and the dark scene after it), 2 = staff roll, 3 = dark after it.
   int creditsPhase_ = 0, creditsWait_ = 0;
+  bool hapWon_ = false;
+  int hapLevel_[5] = {};   // each character's level last frame, for the level-up vibration
   bool topFlat_ = false;   // the game's 4:3 picture is all one colour this frame
   std::vector<std::pair<int, int>> keyQ_;
   int keyPhase_ = 0, keyTimer_ = 0, keyIdle_ = 0;
