@@ -150,6 +150,9 @@ class Engine {
   int choosing_ = 0;            // in battle: a command, target or item being picked (frames left)
   bool battleCounted_ = false; // this battle's enemies have been counted in the compendium
   int battleGone_ = 0;
+  // The ending's credits: 1 = cast (and the dark scene after it), 2 = staff roll, 3 = dark after it.
+  int creditsPhase_ = 0, creditsWait_ = 0;
+  bool topFlat_ = false;   // the game's 4:3 picture is all one colour this frame
   std::vector<std::pair<int, int>> keyQ_;
   int keyPhase_ = 0, keyTimer_ = 0, keyIdle_ = 0;
   bool namingSeq_ = false;     // inside the new-game naming screens

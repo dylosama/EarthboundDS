@@ -1029,6 +1029,26 @@ void Engine::chooseBottomScreen() {
     ppu->bg3MaskX0 = 0; ppu->bg3MaskX1 = 256; ppu->bg3MaskY0 = 0; ppu->bg3MaskY1 = 224;
   }
   if (powerOff_) { ui_.setScreen(Screen::PowerOff); return; }
+  // The ending's cast and staff credits: nothing of the companion applies, so the bottom
+  // screen is the plain fill that matches the top, as before a save is loaded. The cast runs
+  // its own loop; the staff roll is a script that scrolls the names on its own layout
+  // (text map at 6C00 over a tall map at 7000), after a short dark scene.
+  {
+    const auto& L = ppu->bgLayer;
+    bool staffRoll = L[2].tilemapAdr == 0x6c00 && L[1].tilemapAdr == 0x7000 && L[1].tilemapWider && L[1].tilemapHigher;
+    if (patches_.creditsRolling()) { creditsPhase_ = 1; creditsWait_ = 0; }
+    else if (creditsPhase_ == 1) { if (staffRoll) creditsPhase_ = 2; else if (++creditsWait_ > 6000) creditsPhase_ = 0; }
+    else if (creditsPhase_ == 2 && !staffRoll) { creditsPhase_ = 3; creditsWait_ = 0; }
+    // after the roll, plain until the next scene is lit on the field's layout
+    else if (creditsPhase_ == 3 && ((!topFlat_ && !ppu->forcedBlank && ppu->brightness == 15 && L[0].tilemapWider) || ++creditsWait_ > 1800)) creditsPhase_ = 0;
+  }
+  if (creditsPhase_) {
+    std::vector<uint32_t> edge;
+    for (int y = 0; y < 224; y += 4) { edge.push_back(top_[y * topW_]); edge.push_back(top_[y * topW_ + topW_ - 1]); }
+    ui_.setAmbient(mostCommon(edge), false);
+    ui_.setScreen(Screen::Ambient);
+    return;
+  }
   // The whole party knocked out: the battle is lost and the game plays its "return" scene
   // (it revives everyone as it sends them back). Show our own screen for it, not the battle
   // or the companion.
@@ -1290,6 +1310,29 @@ void Engine::runFrame(bool shown) {
   int off = PPU_WIDE_MAX - wideExtra_;
   for (int y = 0; y < 224; y++)
     memcpy(&top_[y * topW_], &ppu->widePixels[y * PPU_WIDE_W + off], topW_ * sizeof(uint32_t));
+  // The game has blanked its whole 4:3 picture to one colour (a scene change it covers
+  // by clearing what it shows, as after the staff credits): background left in the
+  // widescreen margins is stale tiles there, so they take that colour too. Sprites stay,
+  // so characters can still walk in from the sides.
+  topFlat_ = false;
+  {
+    uint32_t c0 = top_[wideExtra_];
+    bool flat = true;
+    for (int y = 0; y < 224 && flat; y++) {
+      const uint32_t* row = &top_[y * topW_ + wideExtra_];
+      for (int x = 0; x < 256; x++) if (row[x] != c0) { flat = false; break; }
+    }
+    topFlat_ = flat;
+    if (flat && wideExtra_ > 0)
+      for (int y = 0; y < 224; y++) {
+        const uint8_t* src = &ppu->wideSource[y * PPU_WIDE_W + off];
+        uint32_t* row = &top_[y * topW_];
+        for (int x = 0; x < topW_; x++) {
+          if (x == wideExtra_) x += 256;
+          if (x < topW_ && !(src[x] & 0x80)) row[x] = c0;
+        }
+      }
+  }
   computeSmoothScroll();
   wide_.draw(top_.data(), topFixed_.data(), topW_, wideExtra_);
   // Fades to a colour (the white flash when the party is sent home, and the like): the
@@ -1417,6 +1460,7 @@ bool Engine::loadState(const std::string& path) {
   if (ok) {
     patches_.setInGame(game_.partyMember(0) != 0);
     patches_.forgetFrames();
+    creditsPhase_ = 0;
     preBattle_ = prePhase_ = 0; ui_.setPreBattle(0);
     // a snapshot starts mid-game: no naming flow, no opening in progress
     startFlow_ = namingSeq_ = newGame_ = kbSigValid_ = false;

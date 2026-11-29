@@ -35,6 +35,7 @@ enum : uint32_t {
   kSwirl = 0xC0AE34,               // screen effects on the field: the battle swirl (with the colour window), door fades
   kHaltLoop = 0xC1018C,            // the game waiting forever (after saving and choosing End: "power OFF")
   kBattleCode = 0xC2DCD8,          // runs every battle frame and only in battles (found by profiling battles against visions)
+  kCreditsLoop = 0xC4E4F9,         // the ending's cast and staff credits: runs every frame of both, nowhere else (profiled)
   kMenuLoop = 0xC11BBB,            // menu selection: per-frame input check, D = its locals (D+0x20 = selected item)
 };
 
@@ -44,6 +45,10 @@ bool Patches::swirling() const {
 
 uint32_t Patches::battleCodeAge() const {
   return snes_ && battleFrame_ ? snes_->frames - battleFrame_ : 0xffffffffu;
+}
+
+bool Patches::creditsRolling() const {
+  return snes_ && creditsFrame_ && snes_->frames - creditsFrame_ <= 2;
 }
 
 bool Patches::halted() const {
@@ -97,6 +102,7 @@ void Patches::onExec(void* mem, uint32_t pc) {
     return;
   }
   if (pc == kBattleCode) { gSelf->battleFrame_ = ((Snes*)mem)->frames; return; }
+  if (pc == kCreditsLoop) { gSelf->creditsFrame_ = ((Snes*)mem)->frames; return; }
   if (pc == kHaltLoop) { gSelf->haltFrame_ = ((Snes*)mem)->frames; return; }
   if (pc == kMenuLoop) {
     Snes* s = (Snes*)mem;
