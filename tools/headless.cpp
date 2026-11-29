@@ -122,17 +122,25 @@ int main(int argc, char** argv) {
       printf("  raw"); for (int y = 44; y < 62; y++) printf(" %d", p->winEdges[0][0][y]); printf("\n"); }
     else if (cmd == "win") { Ppu* p = snes->ppu; printf("win clip%d prevent%d", p->clipMode, p->preventMathMode); for (int i = 0; i < 6; i++) printf(" L%d:%d%d%d%d m%d mw%d sw%d", i, p->windowLayer[i].window1enabled, p->windowLayer[i].window1inversed, p->windowLayer[i].window2enabled, p->windowLayer[i].window2inversed, p->windowLayer[i].maskLogic, i < 5 ? p->layer[i].mainScreenWindowed : 0, i < 5 ? p->layer[i].subScreenWindowed : 0); printf("\n"); for (int y = 1; y < 225; y++) printf("  y%3d w1 %3d-%3d%c w2 %3d-%3d%c  e1 %d..%d e2 %d..%d\n", y, p->winEdges[0][0][y], p->winEdges[0][1][y], p->winEdges[0][2][y] ? ' ' : 'x', p->winEdges[1][0][y], p->winEdges[1][1][y], p->winEdges[1][2][y] ? ' ' : 'x', ppu_windowEdge(p, 0, true, y), ppu_windowEdge(p, 0, false, y), ppu_windowEdge(p, 1, true, y), ppu_windowEdge(p, 1, false, y)); }
     else if (cmd == "autoplay") {   // autoplay frames [label]: in battle, Paula picks `label` (Pray) from the bottom screen; the rest mash A
-      int n; std::string want = "Pray"; is >> n >> want; int lastScr = -1, held = 0, cool = 0;
+      int n; std::string want = "Pray"; is >> n >> want; int lastScr = -1, held = 0, cool = 0, trace = 0;
       for (int f = 0; f < n; f++) {
         const auto& bv = eng.ui().battleView();
         int sc = (int)eng.ui().screen();
         if (sc != lastScr) { printf("autoplay f%u screen %d blank %d bright %d foes %zu won %d\n", (unsigned)snes->frames, sc, snes->ppu->forcedBlank, snes->ppu->brightness, bv.foes.size(), bv.won); lastScr = sc; }
+        if (trace > 0 && trace-- % 3 == 0) { printf("  trace f%u menu %d active %d cur %d", (unsigned)snes->frames, bv.menu, bv.active, bv.cmd.cur); if (bv.cmd.cur >= 0 && bv.cmd.cur < (int)bv.cmd.items.size()) printf(" %s", bv.cmd.items[bv.cmd.cur].label.c_str()); printf("\n"); }
         if (held > 0) { if (--held == 0) eng.setButton(btn.at("A"), false); }
         else if (cool > 0) cool--;
         else if (bv.menu && bv.active == 2 && sc == (int)ebt::Screen::Battle) {
-          for (const auto& it : bv.cmd.items) if (it.label == want) { eng.ui().chooseMenu(it.slot); printf("autoplay f%u chose %s\n", (unsigned)snes->frames, want.c_str()); cool = 12; break; }
+          for (const auto& it : bv.cmd.items) if (it.label == want) { eng.ui().chooseMenu(it.slot); printf("autoplay f%u chose %s slot %d cur %d items:", (unsigned)snes->frames, want.c_str(), it.slot, bv.cmd.cur); for (const auto& q : bv.cmd.items) printf(" %s(%d@%d,%d)", q.label.c_str(), q.slot, q.x, q.y); printf("\n"); cool = 90; trace = 90; break; }
         }
-        else if (f % 10 == 0) { eng.setButton(btn.at("A"), true); held = 3; }
+        else if (f % 10 == 0) {   // A only where it answers something: another member's commands, or a target prompt
+          bool target = bv.allyTarget != 0;
+          for (const auto& fo : bv.foes) target = target || fo.target;
+          bool hasWant = false;
+          for (const auto& it : bv.cmd.items) hasWant = hasWant || it.label == want;
+          if ((bv.menu && (bv.active != 2 || !hasWant)) || target || sc != (int)ebt::Screen::Battle) { eng.setButton(btn.at("A"), true); held = 3; }
+          else if (f % 60 == 0 && !(bv.menu && bv.active == 2)) { eng.setButton(btn.at("A"), true); held = 1; }   // talk waiting for a press
+        }
         frame();
       }
       eng.setButton(btn.at("A"), false);

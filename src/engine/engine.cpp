@@ -674,7 +674,11 @@ bool Engine::updateBattle() {
   // instant the last enemy falls.
   bool gained = false;
   for (auto& kv : battleStart_) gained = gained || game_.character(kv.first).exp > kv.second.exp;
-  if (battleCounted_ && v.foes.empty() && standing && gained) battleWon_ = true;
+  // The final battle has no win of its own: each of Giygas's forms falls and the next comes
+  // (its talk in between would pass for the YOU WON! banner), and the end is the ending.
+  bool finalBattle = false;
+  for (int k : {0xDA, 0xDB, 0xDC, 0xDD, 0xE5}) finalBattle = finalBattle || battleKinds_.count(k);
+  if (battleCounted_ && v.foes.empty() && standing && gained && !finalBattle) battleWon_ = true;
   // Party members: their HP target moves the moment a blow or a heal lands.
   for (int s = 0; s < kMaxParty; s++) {
     int id = game_.partyMember(s);
@@ -751,7 +755,7 @@ bool Engine::updateBattle() {
     // A banner that comes up once every enemy is gone is the game's YOU WON!: the victory
     // screen shows with it (experience fills in as the game hands it out).
     // (Once two of its letters are up, so the victory screen comes with the game's banner.)
-    if (winStart && v.foes.empty() && battleCounted_ && standing) battleWon_ = true;
+    if (winStart && v.foes.empty() && battleCounted_ && standing && !finalBattle) battleWon_ = true;
     bannerPrev_ = banner;
     if (smashWait_ > 0) smashWait_--;
     if (mortalWait_ > 0) mortalWait_--;

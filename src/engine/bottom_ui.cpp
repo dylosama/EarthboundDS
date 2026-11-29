@@ -1882,6 +1882,10 @@ const Image& BottomUI::enemyLook(int id) {
   const Image& b = g_.battleSprite(id);   // as it looks in battle, when the ROM has one
   if (b.w) return b;
   int group = g_.enemyInfo(id).sprite;
+  // Neither picture (Giygas's later forms: the battle background is all of him): nothing,
+  // not sprite set 0 (that one is Ness).
+  static const Image kNone;
+  if (group <= 0) return kNone;
   auto it = enemyFrame_.find(group);
   if (it == enemyFrame_.end()) {
     int best = 4, most = -1;   // facing front first
