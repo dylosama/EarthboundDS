@@ -1,4 +1,5 @@
 #include "patches.h"
+#include "cheats.h"
 extern "C" {
 #include "snes.h"
 }
@@ -26,6 +27,25 @@ enum : uint32_t {
   // draws an entity only for screen x in -64..319; widen both ends by the margin.
   kEntityRightImm = 0xC0DB4A,   // operand of CMP #$0140 (320)
   kEntityLeftImm = 0xC0DB4F,    // operand of CMP #$FFC0 (-64)
+  // "Is this entity on screen?" (C0C711; the action-script routines at C0A4A8/C0A4B2 draw an
+  // entity only while it says yes). It takes the left of the sprite, screen x minus a per-size
+  // half width (table C42A1F), and says yes for 0..255 only, which would hide such sprites in
+  // the wide margins. At C0C72E A holds that left x and X the size index.
+  kOnScreenLeft = 0xC0C72E,
+  kOnScreenSizeTable = 0xC42A1F,
+  // "Is this entity near the view?" (C0C6B6, called from many action scripts: Onett's traffic,
+  // walkers and other movers remove themselves once it says no). x relative to the view's left
+  // must be in -64..319: CMP #$FFC0 / CMP #$0140. Widened like the draw range above.
+  kNearLeftImm = 0xC0C6F4,      // operand of CMP #$FFC0 (-64)
+  kNearRightImm = 0xC0C6F9,     // operand of CMP #$0140 (320)
+  // Map objects spawn (C0222B) only off screen and within 64 pixels of it: screen x must not be
+  // in 0..255 (unsigned CMP #$0100, two copies) and must be in -64..320 (LDA #$FFC0 / #$0140).
+  // So a car could appear in plain view in the margins. Widened to the wide picture: the
+  // on-screen test sees x + 8n against 256 + 16n, the ring grows by the margin.
+  kSpawnVisCmpA = 0xC02369,     // CMP #$0100 with A = object screen x
+  kSpawnVisCmpB = 0xC02382,     // the same, other path
+  kSpawnRingLeftImm = 0xC02396, // operand of LDA #$FFC0 (-64)
+  kSpawnRingRightImm = 0xC023AC,// operand of LDA #$0140 (320)
   // Game-state markers (found with tools/trace on the device):
   kFileSelectOpen = 0xC1F050,      // file-select menu opens; never runs in the attract demo
   kAttractSeqLo = 0xC4DC40,        // attract-demo scene sequencer; each scene loads a demo
@@ -85,10 +105,17 @@ void Patches::setWidescreen(int extraTiles) {
   int right = 320 + 8 * tiles_, left = (-64 - 8 * tiles_) & 0xffff;
   poke(kEntityRightImm, right & 0xff); poke(kEntityRightImm + 1, right >> 8);
   poke(kEntityLeftImm, left & 0xff); poke(kEntityLeftImm + 1, left >> 8);
+  poke(kNearRightImm, right & 0xff); poke(kNearRightImm + 1, right >> 8);
+  poke(kNearLeftImm, left & 0xff); poke(kNearLeftImm + 1, left >> 8);
+  poke(kSpawnRingRightImm, right & 0xff); poke(kSpawnRingRightImm + 1, right >> 8);
+  poke(kSpawnRingLeftImm, left & 0xff); poke(kSpawnRingLeftImm + 1, left >> 8);
+  int vis = 256 + 16 * tiles_;
+  for (uint32_t a : {kSpawnVisCmpA, kSpawnVisCmpB}) { poke(a + 1, vis & 0xff); poke(a + 2, vis >> 8); }
   snes_->cpu->execHook = &Patches::onExec;   // always on: also tracks game state
 }
 
 void Patches::onExec(void* mem, uint32_t pc) {
+  cheatsExec(mem, pc);   // the Cheats tab's options (cheats.cpp)
   if (pc == kKeyboardLoop) {
     Snes* s = (Snes*)mem;
     gSelf->kbDp_ = s->cpu->dp; gSelf->kbFrame_ = s->frames; gSelf->kbSeen_ = true;
@@ -115,6 +142,8 @@ void Patches::onExec(void* mem, uint32_t pc) {
   }
   if (pc == kFileSelectOpen) { gSelf->inGame_ = true; gSelf->fileSelects_++; return; }
   if (pc >= kAttractSeqLo && pc < kAttractSeqHi) { gSelf->inGame_ = false; return; }
+  // The checks widened below can also run from the FastROM mirror (bank 80).
+  if ((pc >> 16) == 0x80) { uint32_t c = pc | 0x400000; if (c == kSpawnVisCmpA || c == kSpawnVisCmpB || c == kOnScreenLeft) pc = c; }
   if ((pc >> 16) != 0xC0) return;
   int n = gSelf->tiles_;
   if (!n) return;
@@ -129,6 +158,21 @@ void Patches::onExec(void* mem, uint32_t pc) {
     case kSpawnRightCall:
       cpu->a += n;
       break;
+    case kSpawnVisCmpA:
+    case kSpawnVisCmpB:
+      cpu->a = (uint16_t)(cpu->a + n * 8);   // compared with 256 + 16n (poked)
+      break;
+    case kOnScreenLeft: {
+      // Widen the test to the wide picture: on screen while any of the sprite is in
+      // -8n .. 255+8n (its left edge up to the right margin's end, its right edge, two
+      // offsets on, past the left margin's start). Report such a sprite as inside 0..255.
+      const Snes* s = (const Snes*)mem;
+      uint32_t t = (kOnScreenSizeTable & 0x3fffff) + (cpu->x & 0xffff);
+      int off = (int16_t)(s->cart->rom[t % s->cart->romSize] | s->cart->rom[(t + 1) % s->cart->romSize] << 8);
+      int left = (int16_t)cpu->a, m = n * 8;
+      if (left >= -m - 2 * off && left <= 255 + m) cpu->a = (uint16_t)(left < 0 ? 0 : left > 255 ? 255 : left);
+      break;
+    }
     case kSpriteXHighCheck:
       // Keep pieces in the right-hand margin (x = 256 .. 255 + 8n). Reporting
       // $FF makes the game store them with the ninth x bit set; the widened

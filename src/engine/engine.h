@@ -134,6 +134,7 @@ class Engine {
   void battleText(const std::vector<uint8_t>& printed);
   int targetWant_ = -1, targetTries_ = 0, targetCool_ = 0, targetDir_ = 0, targetLast_ = -1;   // stepping the target cursor to a tapped enemy            // this battle was won (victory screen)
   std::map<int, CharInfo> battleStart_;   // the party as this battle began
+  int dropItem_ = 0;                       // this battle's item drop (RAM 0xAA10 as last seen)
   int equipQuiet_ = 0;          // frames after a bottom-screen equip with no menu screen
   int fadeMix_ = 0;             // how far the top screen has faded to a colour (0..256)
   int fadeFrames_ = 0;          // frames in a row the top screen has had no dark pixel
@@ -178,6 +179,9 @@ class Engine {
   bool kbSigValid_ = false;
   int lastCapX_ = -9999, lastCapY_ = -9999;
   uint64_t lastCapFrame_ = 0;
+  int capFade_ = 0;                  // the fade reading at the last map capture check
+  uint32_t palHash_ = 0;             // the map palette last checked for a day/night pair
+  int palFlag_ = 0;                  // its event flag (0: none)
   Snes* snes_ = nullptr;
   std::vector<uint8_t> rom_;
   std::vector<uint32_t> top_;

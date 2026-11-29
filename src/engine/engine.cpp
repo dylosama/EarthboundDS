@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "battlecmd_default.h"
+#include "cheats.h"
 #include <cctype>
 #include <map>
 #include <memory>
@@ -45,6 +46,9 @@ static Settings readSettings(const std::string& path) {
     else if (k == "modernControls") s.modernControls = v;
     else if (k == "haptics") s.haptics = v;
     else if (k == "tabsBottom") s.tabsBottom = v;
+    else if (k == "cheatJeff") s.cheatJeff = v;
+    else if (k == "cheatDrops") s.cheatDrops = v;
+    else if (k == "cheatWater") s.cheatWater = v;
   }
   return s;
 }
@@ -52,13 +56,17 @@ static Settings readSettings(const std::string& path) {
 static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
-    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom << "\n";
+    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom
+    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\n";
   writeFileAtomicLater(path, f.str());
 }
 
 void Engine::applySettings() {
   const Settings& s = ui_.settings();
   smoothScroll_ = s.smooth;
+  CheatFlags f;   // the Cheats tab
+  f.jeffFixes = s.cheatJeff; f.alwaysDrops = s.cheatDrops; f.waterWalk = s.cheatWater;
+  setCheats(f);
 }
 
 bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDir) {
@@ -111,6 +119,10 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   tracker_ = Tracker();
   tracker_.load(trkPath_);
   map_.load(mapPath_);
+  // Places with a day and a night look show the one the story is in now; a map from
+  // before they were kept apart is sorted by palette once.
+  map_.setFlagReader([this](int f) { return game_.eventFlag(f); });
+  if (map_.needsSplit()) map_.splitVariants(game_.paletteVariants());
   {   // the battle command window, as last seen (see updateBattle)
     // Seen windows first; a member never seen yet starts from the recorded layout.
     for (int k = 0; k < 5; k++)   // (recorded 24 columns wide)
@@ -499,7 +511,7 @@ bool Engine::updateBattle() {
     ppu->bg3CellMaskOn = false;
     if (++battleGone_ > 120) {   // a later battle is a new one
       battleCounted_ = false; battleFrames_ = 0; cmdRecorded_ = false;
-      lastCmd_ = MenuView(); lastList_ = MenuView(); listGrace_ = 0; listWasUp_ = noPP_ = psiInfoOk_ = false; lastActive_ = 0; battleWon_ = false; battleStart_.clear(); memberHp_.clear(); smashWait_ = mortalWait_ = 0;
+      lastCmd_ = MenuView(); lastList_ = MenuView(); listGrace_ = 0; listWasUp_ = noPP_ = psiInfoOk_ = false; lastActive_ = 0; battleWon_ = false; dropItem_ = 0; ui_.clearWinImage(); battleStart_.clear(); memberHp_.clear(); smashWait_ = mortalWait_ = 0;
       for (int& g : guestHp_) g = -1;
       for (int& i : prevId_) i = 0;
       for (int& i : stable_) i = 0;
@@ -735,12 +747,13 @@ bool Engine::updateBattle() {
         }
         winStart = winStart || run >= 2;   // YOU WON! as its first letters type
         banner = run >= 5;
-        if (banner) { bx = x; by = y; bn = run; }
+        if (run >= 2 && run > bn) { bx = x; by = y; bn = run; }
       }
     if (banner && !bannerPrev_ && !v.foes.empty()) smashWait_ = 90;
     // The banner's own picture (the game's blue SMAAAASH!! letters), for the bottom screen's
     // smash: its tiles decoded from VRAM in their palette, kept while it is up.
-    if (banner && (!v.foes.empty() || anyBanner)) {
+    bool winning = winStart && v.foes.empty() && battleCounted_;   // the game typing YOU WON!
+    if ((banner && (!v.foes.empty() || anyBanner)) || winning) {
       Image im;
       im.w = bn * 8; im.h = 16; im.px.assign(im.w * im.h, 0);
       uint16_t tadr = ppu->bgLayer[ppu->textLayer].tileAdr;
@@ -763,7 +776,8 @@ bool Engine::updateBattle() {
             }
           }
         }
-      ui_.setSmashImage(im);
+      if (winning) ui_.setWinImage(im);
+      if (banner && (!v.foes.empty() || anyBanner)) ui_.setSmashImage(im);
     }
     // A banner that comes up once every enemy is gone is the game's YOU WON!: the victory
     // screen shows with it (experience fills in as the game hands it out).
@@ -794,6 +808,9 @@ bool Engine::updateBattle() {
       }
     }
   }
+  if (int d = ram[0xAA10]) dropItem_ = d;   // the item the enemies leave: picked as the battle starts, cleared once given
+  v.drop = battleWon_ ? dropItem_ : 0;
+  v.share = (int)(ram[0xA974] | ram[0xA975] << 8 | ram[0xA976] << 16);   // per standing member once the enemies are gone
   v.won = battleWon_;
   v.start = battleStart_;
   ui_.setBattle(v);
@@ -1145,7 +1162,35 @@ void Engine::chooseBottomScreen() {
   // A game menu on the field: its choices as touch buttons. Held briefly while the game
   // swaps one window for the next, so the screen does not flicker back to the tabs.
   menuNow_ = readMenu();
-  if (menuNow_.active) { menuLinger_ = 20; ui_.setMenu(menuNow_); }
+  if (menuNow_.active) {
+    // The question the game just asked (its last paragraph, which starts with its bullet),
+    // and a price in it: the pop-up shows them with the wallet.
+    std::string t;
+    for (uint8_t ch : rawText_) t += ch >= 0x50 && ch <= 0xAF ? (char)(ch - 0x30) : ' ';
+    size_t at = t.rfind('@');
+    std::string p = at == std::string::npos ? t.substr(t.size() > 120 ? t.size() - 120 : 0) : t.substr(at + 1);
+    auto trim = [](std::string& s) {
+      std::string o; bool sp = false;
+      for (char ch : s) { if (ch == ' ') { sp = !o.empty(); continue; } if (sp) o += ' '; sp = false; o += ch; }
+      s = o;
+    };
+    trim(p);
+    for (int k = (int)menuNow_.items.size() - 1; k >= 0; k--) {   // the choices print after it
+      const std::string& l = menuNow_.items[k].label;
+      if (p.size() >= l.size() && p.compare(p.size() - l.size(), l.size(), l) == 0) { p.resize(p.size() - l.size()); trim(p); }
+    }
+    menuNow_.prompt = p;
+    size_t d = p.rfind('$');
+    if (d != std::string::npos) {
+      size_t e2 = d + 1;
+      while (e2 < p.size() && p[e2] == ' ') e2++;
+      int v = 0, nd = 0;
+      while (e2 < p.size() && (isdigit((unsigned char)p[e2]) || p[e2] == ',')) { if (p[e2] != ',') { v = v * 10 + (p[e2] - '0'); nd++; } e2++; }
+      if (nd) menuNow_.price = v;
+    }
+    for (const auto& it : menuNow_.items) menuNow_.shop = menuNow_.shop || it.label.find('$') != std::string::npos;
+    menuLinger_ = 20; ui_.setMenu(menuNow_);
+  }
   else if (menuLinger_ > 0) menuLinger_--;
   // Equip / bicycle from the bottom screen opens and closes the game's menus by itself:
   // those are not the player's, so no menu screen during it or just after (the menus
@@ -1182,7 +1227,13 @@ bool Engine::fieldVisible() const {
 void Engine::captureMap() {
   Ppu* ppu = snes_->ppu;
   if (ppu->forcedBlank || ppu->brightness < 15 || ppu->mode != 1) return;
-  if (fadeMix_ > 0) return;   // a palette fade to a colour (e.g. the white flash): not the real map
+  // A palette fade to a colour (e.g. the white flash) is not the real map. The fade
+  // detector also reads a little on a bright scene that has no near-black pixel at all
+  // (Onett's town by day: its darkest outline is just over its cut-off), and that
+  // reading holds still; a real fade climbs fast. Skip only a strong or a changing one.
+  int fadeWas = capFade_;
+  capFade_ = fadeMix_;
+  if (fadeMix_ > 40 || std::abs(fadeMix_ - fadeWas) > 4) return;
   if (!ppu->bgLayer[0].tilemapWider || !ppu->bgLayer[1].tilemapWider) return;
   if (!ppu->layer[0].mainScreenEnabled) return;
   int h = ppu->bgLayer[0].hScroll & 0x3ff, v = ppu->bgLayer[0].vScroll & 0x3ff;
@@ -1200,7 +1251,27 @@ void Engine::captureMap() {
   int cols = (256 + wideExtra_ - 1 - xs) / k + 1, rows = (223 - ys) / k + 1;
   mapBuf_.resize((size_t)cols * rows);
   ppu_renderMapLayers(ppu, mapBuf_.data(), xs, ys, k, cols, rows);
-  map_.capture(mapBuf_.data(), cols, rows, (camX + xs) / k, (camY + ys) / k);
+  // The map palette on screen: one of the game's day/night (event flag) pairs? Then this
+  // picture belongs to the flag's state now. (Its colours sit in palette slots 2..7.)
+  {
+    uint32_t hsh = 2166136261u;
+    for (int i = 0x20; i < 0x80; i++) hsh = (hsh ^ ppu->cgram[i]) * 16777619u;
+    if (hsh != palHash_) {
+      palHash_ = hsh;
+      palFlag_ = 0;
+      // A palette can be one flag's own and another's stand-in (Ness's house by day is
+      // both): its own flag first, which is the one that switches it here.
+      for (int pass = 0; pass < 2 && !palFlag_; pass++)
+        for (const auto& pv : game_.paletteVariants()) {
+          const auto& set = pass == 0 ? pv.base : pv.alt;
+          int same = 0;   // (water and the like cycle a few colours: most must match)
+          for (int s = 0; s < 6; s++)
+            for (int c = 1; c < 16; c++) same += ppu->cgram[0x20 + s * 16 + c] == set[s * 15 + c - 1];
+          if (same >= 80) { palFlag_ = pv.flag; break; }
+        }
+    }
+  }
+  map_.capture(mapBuf_.data(), cols, rows, (camX + xs) / k, (camY + ys) / k, palFlag_, palFlag_ && game_.eventFlag(palFlag_));
   // Indoors (and in caves) the game draws a black void around the rooms; outdoor
   // scenery never uses pure black. A real share of void means: floor-plan map.
   size_t black = 0;
@@ -1278,16 +1349,29 @@ void Engine::computeSmoothScroll() {
   if (!shiftX4_ && !shiftY4_) return;
   // Sprites belonging to the party (entity slots 24-29) move with the camera, so they
   // already sit where they should; only world-fixed things need the offset.
+  // Party members are drawn centred on their position, in pieces stacked above it, and the
+  // game writes one character's pieces next to each other. A piece of something else (a
+  // column of a car, a person behind) can sit on the same line for a moment; marking it
+  // would leave that slice a fraction of a pixel behind the rest of its sprite. So each
+  // member takes one run of neighbouring pieces: the one whose lowest piece is nearest its
+  // feet, the longer run on a tie.
   bool partySprite[128] = {};
-  for (int s = 0; s < 128; s++) {
-    int cx = ppu->sprCx[s], cy = ppu->sprCy[s];
-    if (cx == -1000) continue;
-    for (int slot = 24; slot < 30; slot++) {
-      if (w(e, 2 + 2 * slot) == 0xffff) continue;
-      int sx = (int16_t)w(e, 0xB6 + 2 * slot), sy = (int16_t)w(e, 0xF2 + 2 * slot);
-      // party members are drawn centred on their position, in pieces stacked above it
-      if (cx >= sx - 1 && cx <= sx + 1 && cy >= sy - 34 && cy <= sy + 2) { partySprite[s] = true; break; }
+  for (int slot = 24; slot < 30; slot++) {
+    if (w(e, 2 + 2 * slot) == 0xffff) continue;
+    int sx = (int16_t)w(e, 0xB6 + 2 * slot), sy = (int16_t)w(e, 0xF2 + 2 * slot);
+    auto on = [&](int s) {
+      int cx = ppu->sprCx[s], cy = ppu->sprCy[s];
+      return cx != -1000 && cx >= sx - 1 && cx <= sx + 1 && cy >= sy - 34 && cy <= sy + 2;
+    };
+    int best = -1, bestLen = 0, bestGap = 1 << 30;
+    for (int s = 0; s < 128; s++) {
+      if (!on(s) || (s > 0 && on(s - 1))) continue;   // the start of a run
+      int len = 0, low = -1000;
+      while (s + len < 128 && on(s + len)) { low = std::max(low, (int)ppu->sprCy[s + len]); len++; }
+      int gap = std::abs(low - (sy - 1));
+      if (gap < bestGap || (gap == bestGap && len > bestLen)) { best = s; bestLen = len; bestGap = gap; }
     }
+    for (int k = 0; best >= 0 && k < bestLen; k++) partySprite[best + k] = true;
   }
   int off = PPU_WIDE_MAX - wideExtra_;
   for (int y = 0; y < 224; y++) {
@@ -1515,6 +1599,7 @@ int Engine::importSave(const uint8_t* d, size_t n) {
   std::remove(mapPath_.c_str());
   tracker_ = Tracker();
   map_ = WorldMap();
+  map_.setFlagReader([this](int f) { return game_.eventFlag(f); });
   for (int& lv : hapLevel_) lv = 0;
   // Back to the title, as a reset does, with the new save in the cartridge.
   snes_reset(snes_, true);

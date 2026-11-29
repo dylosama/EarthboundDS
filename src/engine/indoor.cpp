@@ -62,6 +62,11 @@ bool IndoorPlan::flood(const WorldMap& map, int sx, int sy, Room& out) const {
       if (!inWin(nx, ny)) return false;   // spills over a huge area: outdoors
       uint8_t& m = mark[(size_t)(ny - oy) * W + (nx - ox)];
       if (m || map.at(nx, ny) < 0) continue;
+      // EarthBound packs the rooms of different buildings edge to edge (the burger shop
+      // right under Ness's living room): never spill into a sector of another tileset or
+      // palette, which is another building.
+      if (g_ && (nx * WorldMap::kScale / 256 != x * WorldMap::kScale / 256 || ny * WorldMap::kScale / 128 != y * WorldMap::kScale / 128) &&
+          g_->sectorStyle(nx * WorldMap::kScale, ny * WorldMap::kScale) != g_->sectorStyle(x * WorldMap::kScale, y * WorldMap::kScale)) continue;
       m = 1;
       q.push_back({nx, ny});
     }
@@ -84,6 +89,7 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
   unknown_.clear();
   plan_.clear();
   indoor_ = false;
+  g_ = &g;
   Room first;
   if (!flood(map, px / WorldMap::kScale, py / WorldMap::kScale, first)) return false;
   rooms_.push_back(first);
@@ -113,7 +119,9 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
         Room b;
         if (flood(map, tx, ty, b)) {
           // an explored room (it may be a room of this building we already hold)
-        } else if (!seenNear(map, tx, ty, 3)) {
+        } else if (!seenNear(map, tx, ty, 3) && g.sectorStyle(d.dx, d.dy) == g.sectorStyle(d.sx, d.sy)) {
+          // (a door into a sector of another tileset or palette leads out of the building,
+          // usually to the outdoors: not a room of it)
           b = Room();   // never seen: a stand-in of a standard size around where the door leads
           b.unknown = true;
           b.minX = tx - kUnknownW / 2; b.maxX = b.minX + kUnknownW - 1;
@@ -230,6 +238,10 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
     }
   }
   return true;
+}
+
+bool IndoorPlan::contains(int wx, int wy) const {
+  return indoor_ && roomAt(wx / WorldMap::kScale, wy / WorldMap::kScale) >= 0;
 }
 
 int32_t IndoorPlan::at(int qx, int qy) const {

@@ -11,6 +11,7 @@
 #include <map>
 #include <zlib.h>
 #include "engine.h"
+#include "cheats.h"
 #include "icons.h"
 extern "C" {
 #include "snes.h"
@@ -34,6 +35,16 @@ static std::vector<uint8_t> readFile(const std::string& p) {
 static std::vector<uint8_t> pcBits;   // pcprof: code addresses run while on
 static void (*pcPrev)(void*, uint32_t) = nullptr;
 static void pcHook(void* m, uint32_t pc) { pcBits[pc >> 3 & 0x1fffff] |= 1 << (pc & 7); if (pcPrev) pcPrev(m, pc); }
+// watch lo hi [n]: print the code that writes work RAM in [lo,hi) (cheats research)
+static uint32_t watchLo = 0, watchHi = 0; static int watchLeft = 0;
+static void watchHook(Snes* s, uint32_t adr, uint8_t val) {
+  uint32_t a = adr;
+  if ((a & 0xFE0000) == 0x7E0000) a &= 0x1FFFF; else if ((a & 0xFFFF) < 0x2000 && !(a & 0x400000)) a &= 0x1FFF; else return;
+  if (a >= watchLo && a < watchHi && watchLeft > 0) { watchLeft--; printf("watch f%u [%05x]=%02x pc=%02x%04x\n", s->frames, a, val, s->cpu->k, s->cpu->pc); }
+}
+// fakewater: as if the leader stood in deep water (surface flags C) at the walking step routines
+static void (*waterPrev)(void*, uint32_t) = nullptr;
+static void waterHook(void* m, uint32_t pc) { if (pc == 0xC02DAA || pc == 0xC03032) ((Snes*)m)->cpu->x |= 0x0C; if (waterPrev) waterPrev(m, pc); }
 static gzFile recF = nullptr;
 static void recordFrame() {
   if (!recF) return;
@@ -76,6 +87,7 @@ static const std::map<std::string, int> btn = {{"B",0},{"Y",1},{"SELECT",2},{"ST
 
 int main(int argc, char** argv) {
   if (argc < 3) { fprintf(stderr, "usage: headless rom script [outdir]\n"); return 1; }
+  if (getenv("LINEBUF")) setvbuf(stdout, nullptr, _IOLBF, 0);   // keep output when the run aborts at exit
   if (argc > 3) outdir = argv[3];
   auto rom = readFile(argv[1]);
   if (!eng.loadRom(rom.data(), rom.size(), outdir)) return 1;
@@ -146,6 +158,13 @@ int main(int argc, char** argv) {
         frame();
       }
       eng.setButton(btn.at("A"), false);
+    }
+    else if (cmd == "lum") {   // lum: both screens' average brightness, the game's brightness, our screen and swirl phase
+      auto avg = [](const uint32_t* p, size_t n) { long s = 0; for (size_t i = 0; i < n; i += 7) s += ((p[i] >> 16 & 255) + (p[i] >> 8 & 255) + (p[i] & 255)) / 3; return s / (long)((n + 6) / 7); };
+      const auto& bv = eng.ui().battleView();
+      printf("lum f%u top %ld bottom %ld bright %d blank %d screen %d pre %d won %d menu %d\n", (unsigned)snes->frames,
+             avg(eng.topPixels(), (size_t)eng.topW() * eng.topH()), avg(eng.bottomPixels(), (size_t)eng.bottomW() * eng.bottomH()),
+             snes->ppu->brightness, snes->ppu->forcedBlank, (int)eng.ui().screen(), eng.ui().preBattle(), bv.won, bv.menu);
     }
     else if (cmd == "bstate") { const auto& bv = eng.ui().battleView(); printf("bstate f%u screen %d won %d foes %zu\n", (unsigned)snes->frames, (int)eng.ui().screen(), bv.won, bv.foes.size()); }
     else if (cmd == "pcprof") {   // pcprof on | pcprof off file: the set of code addresses run in between
@@ -306,6 +325,24 @@ int main(int argc, char** argv) {
     else if (cmd == "enemies") { for (int i = 0; i < ebt::kNumEnemies; i++) if (eng.game().enemyIsReal(i)) printf("enemy %d %s\n", i, eng.game().enemyName(i).c_str()); }
     else if (cmd == "menu") { auto m = eng.menuDebug(); printf("menu active=%d hook=%d dp=%04x cur=%d n=%zu:", m.active, eng.menuDebugActive(), eng.menuDebugDp(), m.cur, m.items.size()); for (auto& it : m.items) printf(" [%d %s @%d,%d id%d]", it.slot, it.label.c_str(), it.x, it.y, it.itemId); printf("\n"); }
     else if (cmd == "sprites1") { const Ppu* p = snes->ppu; printf("spr h%d v%d sx%d sy%d:", p->snapH, p->snapV, eng.topShiftX4(), eng.topShiftY4()); for (int i = 0; i < 128; i++) if (p->sprCx[i] != -1000) printf(" %d:%d,%d", i, p->sprCx[i], p->sprCy[i]); printf("\n"); }
+    else if (cmd == "ents") {   // ents: active entity slots: table $0A62 value, world x,y, screen x,y; camera
+      const uint8_t* r = snes->ram; auto w = [&](int a) { return (int)(r[a] | r[a + 1] << 8); };
+      printf("ents f%u cam %d,%d:", (unsigned)snes->frames, w(0x31), w(0x33));
+      for (int s = 0; s < 30; s++) if (w(0x0A62 + 2 * s) != 0xffff) printf(" [%d %04x w%d,%d s%d,%d]", s, w(0x0A62 + 2 * s), w(0x0B8E + 2 * s), w(0x0BCA + 2 * s), (int16_t)w(0x0B16 + 2 * s), (int16_t)w(0x0B52 + 2 * s));
+      printf("\n");
+    }
+    else if (cmd == "watchw") {   // watchw addr: print the code (and its callers) writing that work-RAM byte
+      static uint32_t watchAdr; is >> std::hex >> watchAdr; watchAdr &= 0x1ffff;
+      snes->writeHook = [](Snes* s, uint32_t adr, uint8_t val) {
+        uint32_t a = adr & 0xffffff;
+        bool wram = (a >> 16) == 0x7e || (a >> 16) == 0x7f || ((a & 0xffff) < 0x2000 && ((a >> 16) < 0x40 || ((a >> 16) >= 0x80 && (a >> 16) < 0xc0)));
+        uint32_t r = (a >> 16) == 0x7f ? 0x10000 + (a & 0xffff) : (a & 0xffff);
+        if (!wram || r != watchAdr) return;
+        printf("write %05x=%02x f%u pc %02x%04x stack", r, val, (unsigned)s->frames, s->cpu->k, s->cpu->pc);
+        for (int i = 1; i <= 9; i++) printf(" %02x", s->ram[(s->cpu->sp + i) & 0x1ffff]);
+        printf("\n");
+      };
+    }
     else if (cmd == "fixedspr") { const Ppu* p = snes->ppu; int off = PPU_WIDE_MAX - eng.widescreen(); printf("fixed:"); for (int i = 0; i < 128; i++) { if (p->sprCx[i] == -1000) continue; int x = p->sprCx[i] + eng.widescreen(), y = p->sprCy[i]; if (x < 0 || x >= eng.topW() || y < 0 || y >= 224) continue; bool fx = false; for (int dy = -2; dy <= 2 && !fx; dy++) for (int dx = -2; dx <= 2 && !fx; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < 224 && xx >= 0 && xx < eng.topW() && (p->wideSource[yy * PPU_WIDE_W + off + xx] == (0x80 | i)) && eng.topFixed()[yy * eng.topW() + xx]) fx = true; } printf(" %d:%d,%d%s", i, p->sprCx[i], p->sprCy[i], fx ? "F" : ""); } printf("\n"); }
     else if (cmd == "maxparty") {   // worst case for layouts: four members, max numbers, longest item names
       uint8_t* r = snes->ram;
@@ -351,10 +388,115 @@ int main(int argc, char** argv) {
       std::ofstream el(n + ".enemies"); for (int i = 1; i < ebt::kNumEnemies; i++) if (eng.game().enemyIsReal(i)) el << i << "|" << eng.game().enemyName(i) << "\n";
     }
     else if (cmd == "banner") printf("banner %d\n", eng.bannerSeen() ? 1 : 0);
+    else if (cmd == "sayraw") { std::string rest; std::getline(is, rest); while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1); for (char ch : rest) eng.rawText_.push_back((uint8_t)(ch + 0x30)); }   // say text: as if the game had printed it
+    else if (cmd == "watch") { unsigned lo, hi; int n = 200; is >> std::hex >> lo >> hi >> std::dec >> n; watchLo = lo; watchHi = hi; watchLeft = n; snes->writeHook = lo < hi ? watchHook : nullptr; }
+    else if (cmd == "runtext") {   // runtext hex...: run game text codes (via the "talk to" nothing script, as battlesweep)
+      std::vector<uint8_t> code; std::string t; while (is >> t) code.push_back((uint8_t)strtoul(t.c_str(), nullptr, 16));
+      for (size_t i = 0; i < code.size(); i++) snes->cart->rom[0x07c58f + i] = code[i];
+      eng.setButton(btn.at("START"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("START"), false); for (int i = 0; i < 30; i++) frame();
+      eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false); for (int i = 0; i < 2; i++) frame();
+    }
+    else if (cmd == "fakewater") { int v; is >> v; if (v && snes->cpu->execHook != waterHook) { waterPrev = snes->cpu->execHook; snes->cpu->execHook = waterHook; } else if (!v && snes->cpu->execHook == waterHook) snes->cpu->execHook = waterPrev; }
+    else if (cmd == "cheat") { std::string n; int v; is >> n >> v; ebt::CheatFlags f = ebt::gCheats; if (n == "jeff") f.jeffFixes = v; else if (n == "drops") f.alwaysDrops = v; else if (n == "water") f.waterWalk = v; ebt::setCheats(f); }
     else if (cmd == "rawtext") { for (uint8_t ch : eng.rawText_) { if (ch >= 0x50 && ch < 0xB0) putchar(ch - 0x30); else printf("<%02x>", ch); } printf("\n"); eng.rawText_.clear(); }
     else if (cmd == "trk") { for (int i = 1; i < ebt::kNumEnemies; i++) if (eng.tracker().enemiesSeen[i]) printf("beaten %d %s\n", i, eng.game().enemyName(i).c_str()); for (auto& f : eng.tracker().fought) printf("fought %d x%d\n", f.first, f.second); for (auto& d : eng.tracker().done) printf("done %s\n", d.c_str()); printf("kinds beaten %d of %d\n", eng.tracker().enemiesSeenCount(eng.game()), eng.game().realEnemyCount()); }
     else if (cmd == "seen") { int a, b; is >> a >> b; for (int i = a; i <= b && i < 256; i++) eng.tracker().enemiesSeen.set(i); }   // mark enemies met
     else if (cmd == "doors") { int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1; for (auto& d : eng.game().doorLinks()) if (d.sx >= x0 && d.sx <= x1 && d.sy >= y0 && d.sy <= y1) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }
+    else if (cmd == "flush") fflush(stdout);
+    else if (cmd == "savemap") eng.flush(true, false);   // write the companion's files (map too) into the output folder
+    else if (cmd == "cgdump") { std::string n; is >> n; FILE* f = fopen(n.c_str(), "wb"); if (f) { fwrite(snes->ppu->cgram, 2, 256, f); fclose(f); } }
+    else if (cmd == "cgram0") {   // cgram0: colour 0 of every palette (the map palette keeps its event flag and alternate there)
+      printf("cgram0 pos %d,%d:", eng.game().posX(), eng.game().posY());
+      for (int p = 0; p < 16; p++) printf(" %04x", snes->ppu->cgram[p * 16]);
+      printf(" flag422 %d\n", (int)eng.game().eventFlag(422));
+      for (const auto& pv : eng.game().paletteVariants()) {   // which day/night palette is on screen
+        int sb = 0, sa = 0;
+        for (int s = 0; s < 6; s++) for (int c = 1; c < 16; c++) { uint16_t v = snes->ppu->cgram[0x20 + s * 16 + c]; sb += v == pv.base[s * 15 + c - 1]; sa += v == pv.alt[s * 15 + c - 1]; }
+        if (sb >= 40 || sa >= 40) printf("  variant flag %d (base when set %d) base %d/90 alt %d/90, flag now %d\n", pv.flag, (int)pv.baseWhenSet, sb, sa, (int)eng.game().eventFlag(pv.flag));
+      }
+    }
+    else if (cmd == "capwalk") {   // capwalk DIR frames: walk, and every 16 frames say whether the map records here and why not
+      std::string dir; int n; is >> dir >> n;
+      eng.setButton(btn.at(dir), true);
+      for (int f = 0; f < n; f++) {
+        frame();
+        if (f % 16) continue;
+        const Ppu* p = snes->ppu;
+        int h = p->bgLayer[0].hScroll & 0x3ff, v = p->bgLayer[0].vScroll & 0x3ff;
+        int px = eng.game().posX() - 128, py = eng.game().posY() - 112;
+        int camX = h + 1024 * (int)std::lround((px - h) / 1024.0), camY = v + 1024 * (int)std::lround((py - v) / 1024.0);
+        int mx = eng.game().posX() / 4, my = eng.game().posY() / 4;
+        printf("cap f%d pos %d,%d seen %d kind %d fb %d bright %d mode %d wide %d%d main %d cam-d %d,%d\n", f, eng.game().posX(), eng.game().posY(),
+               eng.worldMap().at(mx, my) >= 0, eng.worldMap().kindAt(mx, my), p->forcedBlank, p->brightness, p->mode,
+               p->bgLayer[0].tilemapWider, p->bgLayer[1].tilemapWider, p->layer[0].mainScreenEnabled, camX - px, camY - py);
+      }
+      eng.setButton(btn.at(dir), false);
+    }
+    else if (cmd == "goto") { int x, y; is >> x >> y; snes->ram[0x9877] = x; snes->ram[0x9878] = x >> 8; snes->ram[0x987B] = y; snes->ram[0x987C] = y >> 8; }
+    else if (cmd == "doorvia") {   // doorvia sx sy DIR tx ty name: walk through the door at sx,sy, sent where the door at tx,ty leads; shots of both screens on the Map tab
+      int sx, sy, tx, ty; std::string dir, name; is >> sx >> sy >> dir >> tx >> ty >> name;
+      uint8_t* rom = snes->cart->rom; int romSize = snes->cart->romSize;
+      size_t se = 0, te = 0;
+      for (int k = 0; k < 1280; k++) {
+        const uint8_t* a = rom + 0x100000 + 4 * k;
+        uint32_t p = a[0] | a[1] << 8 | a[2] << 16;
+        if (p < 0xC00000 || (int)(p - 0xC00000) + 2 >= romSize) continue;
+        size_t o = p - 0xC00000; int n = rom[o] | rom[o + 1] << 8; o += 2;
+        for (int i = 0; i < n && i < 64; i++, o += 5) {
+          if (rom[o + 2] != 2) continue;
+          int x = (k % 32) * 256 + rom[o + 1] * 8, y = (k / 32) * 256 + rom[o] * 8;
+          if (x == sx && y == sy) se = o;
+          if (x == tx && y == ty) te = o;
+        }
+      }
+      if (!se || !te) { printf("doorvia: no door\n"); continue; }
+      uint8_t k0 = rom[se + 3], k1 = rom[se + 4];
+      rom[se + 3] = rom[te + 3]; rom[se + 4] = rom[te + 4];
+      eng.saveState("via_base.st");
+      { int x = sx + (dir == "LEFT" ? 12 : dir == "RIGHT" ? -12 : 0), y = sy + (dir == "UP" ? 12 : dir == "DOWN" ? -12 : 0); snes->ram[0x9877] = x; snes->ram[0x9878] = x >> 8; snes->ram[0x987B] = y; snes->ram[0x987C] = y >> 8; }
+      eng.setButton(btn.at(dir), true);
+      for (int f = 0; f < 200; f++) { if (f == 24) eng.setButton(btn.at(dir), false); frame(); }
+      eng.setButton(btn.at(dir), false);
+      eng.ui().setTab(2);
+      for (int f = 0; f < 60; f++) frame();
+      const auto& p = eng.ui().indoorPlan();
+      printf("via %s from %d,%d: pos %d,%d indoor %d rooms %d key %d,%d\n   %s\n", name.c_str(), tx, ty, eng.game().posX(), eng.game().posY(), p.indoor(), p.rooms(), p.keyX(), p.keyY(), p.describe().c_str());
+      writePng("vb_" + name, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1);
+      shot("vt_" + name);
+      rom[se + 3] = k0; rom[se + 4] = k1;
+      eng.loadState("via_base.st");
+      fflush(stdout);
+    }
+    else if (cmd == "doortour") {   // doortour x0 y0 x1 y1 [frames]: walk into each door starting in the box; shots of both screens on the Map tab
+      int x0, y0, x1, y1, nf = 150; is >> x0 >> y0 >> x1 >> y1 >> nf;
+      eng.saveState("tour_base.st");
+      int n = 0;
+      for (auto& d : eng.game().doorLinks()) {
+        if (d.sx < x0 || d.sx > x1 || d.sy < y0 || d.sy > y1) continue;
+        const char* dirs[4] = {"UP", "DOWN", "LEFT", "RIGHT"};
+        const int ox[4] = {0, 0, 12, -12}, oy[4] = {12, -12, 0, 0};
+        int took = -1;
+        for (int k = 0; k < 4 && took < 0; k++) {
+          eng.loadState("tour_base.st"); frame();
+          snes->ram[0x9877] = d.sx + ox[k]; snes->ram[0x9878] = (d.sx + ox[k]) >> 8; snes->ram[0x987B] = d.sy + oy[k]; snes->ram[0x987C] = (d.sy + oy[k]) >> 8;
+          eng.setButton(btn.at(dirs[k]), true);
+          for (int f = 0; f < nf; f++) {
+            if (f == 30) eng.setButton(btn.at(dirs[k]), false);
+            frame();
+            if (took < 0 && std::abs(eng.game().posX() - d.dx) < 40 && std::abs(eng.game().posY() - d.dy) < 40) took = k;
+          }
+          eng.setButton(btn.at(dirs[k]), false);
+        }
+        eng.ui().setTab(2);
+        for (int f = 0; f < 60; f++) frame();
+        const auto& p = eng.ui().indoorPlan();
+        printf("tour %d door %d,%d -> %d,%d took %d pos %d,%d indoor %d rooms %d key %d,%d\n   %s\n", n, d.sx, d.sy, d.dx, d.dy, took, eng.game().posX(), eng.game().posY(), p.indoor(), p.rooms(), p.keyX(), p.keyY(), p.describe().c_str());
+        char nm[48]; snprintf(nm, sizeof nm, "tb%02d", n); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1);
+        snprintf(nm, sizeof nm, "tt%02d", n); shot(nm);
+        fflush(stdout); n++;
+      }
+      eng.loadState("tour_base.st");
+    }
     else if (cmd == "indoor") { const auto& p = eng.ui().indoorPlan(); printf("indoor %d rooms %d unknown %zu key %d,%d pos %d,%d\n", p.indoor(), p.rooms(), p.unknown().size(), p.keyX(), p.keyY(), eng.game().posX(), eng.game().posY()); printf("  %s\n", p.describe().c_str()); }
     else if (cmd == "doorsweep") {   // doorsweep radius frames: walk into every door near the player; report bottom-screen battle/swirl with no battle
       int r = 600, nf = 180; is >> r >> nf;
@@ -509,12 +651,66 @@ int main(int argc, char** argv) {
         eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false); for (int i = 0; i < 2; i++) frame();
         std::map<int, int> run, total, flashes; std::map<int, std::vector<uint32_t>> first;
         int battleF = 0, dropRun = 0, drops = 0, held = -1, holdLeft = 0, endF = -1, ws = 0;
+        // INTROLOG: the battle intro only. When it starts, when the command menu first shows, when it is gone.
+        static const bool introLog = getenv("INTROLOG") != nullptr;
+        int inStart = -1, inMenu = -1, inOut = -1, inEnd = -1, inMax = 0; bool inCover = false, inFx = false;
+        // WINLOG: the game's battle totals when YOU WON! comes up, and what each member really got by the end
+        static const bool winLog = getenv("WINLOG") != nullptr;
+        bool wlWon = false, wlArmed = false; std::map<int, ebt::CharInfo> wlStart;
+        if (winLog) for (int id = 1; id <= 4; id++) wlStart[id] = eng.game().character(id);
         bool seenBattle = false;
         for (int f = 0; f < nf; f++) {
           if (holdLeft > 0 && --holdLeft == 0) { eng.setButton(held, false); }
           if (holdLeft == 0 && f % 7 == 0) { rng = rng * 1103515245 + 12345; held = btn.at(keys[(rng >> 16) % 10]); eng.setButton(held, true); holdLeft = 3; }
           frame();
           bool inB = eng.ui().screen() == ebt::Screen::Battle;
+          if (getenv("INTROSHOT") && inB && eng.ui().introFrames() == 60) { char nm[48]; snprintf(nm, sizeof nm, "intro_g%d", g); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 2); }
+          if (winLog) {
+            const auto& bv = eng.ui().battleView();
+            const uint8_t* r = snes->ram;
+            if (inB && !bv.won && !eng.ui().preBattle() && !wlArmed) {   // this battle is under way
+              wlArmed = true;
+              char nm[48]; snprintf(nm, sizeof nm, "pre_g%d.bin", g); FILE* fo = fopen(nm, "wb"); if (fo) { fwrite(snes->ram, 1, 0x20000, fo); fclose(fo); }
+            }
+            if (wlArmed && bv.won && !wlWon) {
+              char nm[48]; snprintf(nm, sizeof nm, "won_g%d.bin", g); FILE* fo = fopen(nm, "wb"); if (fo) { fwrite(snes->ram, 1, 0x20000, fo); fclose(fo); }
+              printf("win group %d f%d total exp %u money %u after:", g, f, r[0xa974] | r[0xa975] << 8 | r[0xa976] << 16, r[0xa978] | r[0xa979] << 8);
+              for (int k = 0xa97a; k < 0xa984; k++) printf(" %02x", r[k]);
+              printf("\n");
+            }
+            { static unsigned lastTot = 0; unsigned tot = snes->ram[0xA974] | snes->ram[0xA975] << 8 | snes->ram[0xA976] << 16; if (tot != lastTot) { printf("total group %d f%d %u -> %u won %d\n", g, f, lastTot, tot, (int)bv.won); lastTot = tot; } }
+            wlWon = wlWon || (wlArmed && bv.won);
+            { static int wonAt = -1; if (!wlWon) wonAt = -1; else if (wonAt < 0) wonAt = f; else if (f == wonAt + 150) { char nm[48]; snprintf(nm, sizeof nm, "vic_g%d", g); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 2); } }
+            if (wlWon && !inB) {
+              printf("got group %d (total now %u, alive members):", g, (unsigned)(snes->ram[0xA974] | snes->ram[0xA975] << 8 | snes->ram[0xA976] << 16));
+              for (int id = 1; id <= 4; id++) {
+                ebt::CharInfo now = eng.game().character(id), was = wlStart[id];
+                printf(" [%d +%ld exp hp%d", id, (long)now.exp - (long)was.exp, now.hp);
+                for (int k = 0; k < ebt::kInvSlots; k++) if (now.items[k] != was.items[k]) printf(" item%d:%d->%d", k, was.items[k], now.items[k]);
+                printf("]");
+              }
+              printf("\n"); fflush(stdout); wlWon = false; break;
+            }
+          }
+          if (introLog) {
+            int ph = eng.ui().introPhase();
+            const auto& bv = eng.ui().battleView();
+            bool menu = inB && !eng.ui().preBattle() && (bv.menu || bv.list.active);
+            if (ph && inStart < 0) inStart = f;
+            if (ph) inMax = std::max(inMax, eng.ui().introFrames());
+            if (menu && inMenu < 0) inMenu = f;
+            if (ph == 2 && inOut < 0) inOut = f;
+            if (inStart >= 0 && !ph && inEnd < 0) inEnd = f;
+            if (ph && inMenu >= 0 && f - inMenu > 30) inCover = true;   // still over the battle screen well after the menu
+            if (ph == 2 && inMenu < 0 && !bv.won) inFx = true;            // handed off before any menu (the enemy struck first)
+            if ((inEnd >= 0 && inMenu >= 0 && f > std::max(inEnd, inMenu) + 10) || (bv.won && f > 0)) {
+              printf("intro group %d start %d menu %d handoff %d end %d longest %d%s%s%s%s\n", g, inStart, inMenu, inOut, inEnd, inMax,
+                     inStart < 0 ? " NO-INTRO" : "", inCover ? " COVERS-MENU" : "", inMax >= 600 ? " HIT-LIMIT" : "", inFx ? " (enemy first)" : "");
+              fflush(stdout);
+              break;
+            }
+            if (f == nf - 1) { printf("intro group %d start %d menu %d handoff %d end %d longest %d NO-MENU-SEEN%s%s\n", g, inStart, inMenu, inOut, inEnd, inMax, inCover ? " COVERS-MENU" : "", inMax >= 600 ? " HIT-LIMIT" : ""); fflush(stdout); }
+          }
           if (getenv("SCRLOG")) {   // each change of the bottom screen, with the game's picture state
             static int last = -1; int sc = (int)eng.ui().screen();
             if (sc != last) printf("g%d f%d screen %d blank %d bright %d mode %d bcage %u\n", g, f, sc, snes->ppu->forcedBlank, snes->ppu->brightness, snes->ppu->mode, eng.patches().battleCodeAge());

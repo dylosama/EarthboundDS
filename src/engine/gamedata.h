@@ -92,6 +92,15 @@ class GameData {
   // Every door / staircase link in the game: (sx, sy) where it is, (dx, dy) where it leads (world pixels).
   struct DoorLink { int sx, sy, dx, dy; };
   std::vector<DoorLink> doorLinks() const { std::vector<DoorLink> v; for (auto& d : doors_) v.push_back({d.sx, d.sy, d.dx, d.dy}); return v; }
+  // The map sector (256x128 world pixels) a point is in: its tileset and palette as one
+  // byte (tileset << 3 | palette), -1 off the map. Buildings packed side by side indoors
+  // use different ones, so this tells two touching rooms of different buildings apart.
+  int sectorStyle(int wx, int wy) const;
+  // Map palettes that the game swaps for another while an event flag says so (Onett's
+  // first night): the flag, and both palettes' colours (map palette slots 2..7, colour 0
+  // of each holds the game's own settings and is left out).
+  struct PaletteVariant { int flag; bool baseWhenSet; std::vector<uint16_t> base, alt; };
+  const std::vector<PaletteVariant>& paletteVariants() const { return palVariants_; }
 
   // live RAM
   int partyCount() const;
@@ -109,6 +118,7 @@ class GameData {
   const uint8_t* rom_ = nullptr;
   size_t romSize_ = 0;
   const uint8_t* ram_ = nullptr;
+  std::vector<PaletteVariant> palVariants_;
   std::vector<std::string> itemNames_, enemyNames_;
   int realItems_ = 0, realEnemies_ = 0;
   std::vector<int> enemyKind_;

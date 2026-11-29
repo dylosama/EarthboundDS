@@ -203,6 +203,22 @@ void BottomUI::drawKeyboard(Canvas& c, uint64_t frame) {
 }
 
 void BottomUI::draw(Canvas& c, uint64_t frame) {
+  // Leaving a battle the game fades back in from black: the screen after it comes up with it.
+  if (screen_ == Screen::Battle) afterBattle_ = topBright_ < 15 || battle_.won;
+  else if (topBright_ >= 15) afterBattle_ = false;
+  if (screen_ == Screen::Menu && popupMenu()) {   // a short choice: over the tabs, which stay in view
+    screen_ = Screen::Companion;
+    drawScreen(c, frame);
+    screen_ = Screen::Menu;
+    hits_.clear();   // the tabs under it do not take taps
+    drawChoicePopup(c, frame);
+    return;
+  }
+  drawScreen(c, frame);
+  if (afterBattle_ && screen_ != Screen::Battle && topBright_ < 15) c.blendAll(0, 256 - topBright_ * 256 / 15);
+}
+
+void BottomUI::drawScreen(Canvas& c, uint64_t frame) {
   hits_.clear();
   now_ = frame;
   if (screen_ != Screen::Defeated) defeatT_ = 0;
@@ -214,7 +230,7 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   if (screen_ == Screen::Battle) {
     drawBattle(c, frame);
     drawBattleIntro(c, frame);
-    if (topBright_ < 15 && !battle_.won) c.blendAll(0, 256 - topBright_ * 256 / 15);   // fading in or out with the game
+    if (topBright_ < 15) c.blendAll(0, 256 - topBright_ * 256 / 15);   // fading in or out with the game (the victory screen too)
     return;
   }
   if (screen_ == Screen::Menu) { drawMenuScreen(c, frame); return; }
@@ -225,7 +241,7 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   for (int y = 0; y < c.h(); y += 12)
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, col::bg2);
 
-  static const char* names[TabCount] = {"Party", "Goods", "Map", "Adventure", "Stats", "Settings"};
+  static const char* names[TabCount] = {"Party", "Goods", "Map", "Adventure", "Stats", "Cheats", "Settings"};
   for (int i = 0; i < TabCount; i++) {
     int x0 = i * c.w() / TabCount, x1 = (i + 1) * c.w() / TabCount;   // spread over the full width
     int x = x0 + 1, w = x1 - x0 - 2;
@@ -246,6 +262,7 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   else if (tab_ == TabMap) drawMap(c, frame);
   else if (tab_ == TabAdventure) drawAdventure(c);
   else if (tab_ == TabStats) drawStats(c);
+  else if (tab_ == TabCheats) drawCheats(c);
   else drawSettings(c);
   c.resetClip();
   drawToast(c, frame);
@@ -588,9 +605,28 @@ void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
   c.clear(0x0e0b1c);
   for (int y = 0; y < c.h(); y += 12)
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
-  std::string title = "YOU WON!";
+  // the game's own YOU WON! (its blue letters, as it types them), else the same words in its blue
   int bob = (int)((frame / 20) % 2);
-  outlined(c, (c.w() - c.textWidth(title, 3)) / 2, 8 - bob, title, kCursor, 3);
+  if (winImg_.w && winImg_.h) {
+    const int s = 2, x0 = (c.w() - std::max(winW_, 72) * s) / 2, y0 = 4 - bob;   // centred on the whole banner as it types
+    for (int dy = -2; dy <= 2; dy++)   // a dark edge, as the game's black backing
+      for (int dx = -2; dx <= 2; dx++)
+        if (dx || dy)
+          for (int j = 0; j < winImg_.h; j++)
+            for (int i = 0; i < winImg_.w; i++)
+              if (winImg_.px[(size_t)j * winImg_.w + i]) c.fill(x0 + dx + i * s, y0 + dy + j * s, s, s, 0x101010);
+    c.blit(winImg_, x0, y0, s);
+  } else {
+    std::string title = "YOU WON!";
+    outlined(c, (c.w() - c.textWidth(title, 3)) / 2, 8 - bob, title, 0x7050f8, 3);
+  }
+  // what the enemies left behind
+  if (b.drop > 0 && g_.itemIsReal(b.drop)) {
+    std::string what = "Got " + g_.itemName(b.drop);
+    int w = 18 + c.textWidth(what), x = (c.w() - w) / 2;
+    c.blit(itemIcon(g_, b.drop), x, 34);
+    outlined(c, x + 18, 34, what, 0x9ef09e);
+  }
 
   int members[4], m = 0;
   for (int s = 0; s < kMaxParty && m < 4; s++) {
@@ -638,6 +674,7 @@ void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
     // experience
     int tx = x + 14 + sp.w * sps + 12, ty = sy;
     long gained = (long)now.exp - (long)was.exp;
+    if (gained <= 0 && b.share > 0 && now.status[0] != 1) gained = b.share;   // the game's share, before it lands
     // (the victory screen comes up with the game's YOU WON!, a moment before it hands out exp)
     if (gained > 0) outlined(c, tx, ty, fmt("+%ld exp", gained), 0x8ec8ff, s);
     else outlined(c, tx, ty, "Counting exp...", 0xa0a0b8, s);
@@ -691,7 +728,7 @@ void BottomUI::drawBattleIntro(Canvas& c, uint64_t frame) {
   }
   if (introT_ < 0) return;
   const int kSlam = 14, kOut = 24;   // VS lands at kSlam + 3; the hand-off takes kOut frames
-  if (introOut_ < 0 && introT_ >= kSlam + 12 && (b.menu || b.list.active || !fx_.empty() || introT_ > 600))
+  if (introOut_ < 0 && (b.menu || b.list.active || (introT_ >= kSlam + 12 && !fx_.empty()) || introT_ > 600))
     introOut_ = 0;
   if (introOut_ >= kOut || b.foes.empty()) { introT_ = -1; return; }
   const int t = introT_;
@@ -761,12 +798,23 @@ void BottomUI::drawBattleIntro(Canvas& c, uint64_t frame) {
   const int vsX0 = W / 2, vsY0 = Hc * 2 / 5;
 
   // the rest of each side stands behind, and fades with the backdrop
-  for (int i = m - 1, k = 0; i >= 0; i--) {
-    if (members[i] == active) continue;
-    const Image& sp = g_.sprite(heroSprite(members[i]), 2, (int)((frame / 14 + i) & 1));
-    int x = heroX0 - 46 - k * 30 + offL + shake, fy = feetY - 26 - k * 8;
-    ic.blit(sp, x - sp.w, fy - sp.h * 2, 2);
-    k++;
+  {
+    // the other members, then guests who come along (Pokey, Buzz Buzz...), furthest back first
+    std::vector<int> back;   // sprite ids, nearest first
+    for (int i = 0; i < m; i++) if (members[i] != active) back.push_back(heroSprite(members[i]));
+    for (int s = 0; s < kMaxParty; s++) {
+      int id = g_.partyMember(s);
+      if (id >= 5 && id <= 17 && guestSprite(id)) back.push_back(guestSprite(id));
+    }
+    if (g_.eventFlag(18) && !t_.done.count("on_h_stone")) back.push_back(guestSprite(18));
+    int nb = std::min((int)back.size(), 5);
+    for (int k = nb - 1; k >= 0; k--) {
+      if (!back[k]) continue;
+      const Image& sp = g_.sprite(back[k], 2, (int)((frame / 14 + k) & 1));
+      int step = nb > 1 ? std::min(26, (heroX0 - 46 - 20) / (nb - 1)) : 26;   // closer together when many, all on screen
+      int x = heroX0 - 46 - k * step + offL + shake, fy = feetY - 26 - k * 7;
+      ic.blit(sp, x - sp.w, fy - sp.h * 2, 2);
+    }
   }
   for (int i = std::min(n, 4) - 1; i >= 1; i--) {
     const auto& f = b.foes[i];
@@ -780,11 +828,16 @@ void BottomUI::drawBattleIntro(Canvas& c, uint64_t frame) {
     outlined(ic, nx - ic.textWidth(ci.name, 2) / 2, feetY + 10, ci.name, 0xf7f7f7, 2);
     std::string lv = fmt("Lv %d", ci.level);
     outlined(ic, nx - ic.textWidth(lv) / 2, feetY + 40, lv, 0xd8d8d8);
+    // the game letters its copies (Black Antoid A, B...): one name for them all
+    auto base = [](std::string s) {
+      if (s.size() > 2 && s[s.size() - 2] == ' ' && s.back() >= 'A' && s.back() <= 'Z') s.resize(s.size() - 2);
+      return s;
+    };
     std::string en = b.foes[0].name;
     if (n > 1) {
       bool same = true;
-      for (const auto& f : b.foes) same = same && f.name == en;
-      en += same ? fmt(" x%d", n) : fmt(" and %d more", n - 1);
+      for (const auto& f : b.foes) same = same && base(f.name) == base(en);
+      en = same ? base(en) + fmt(" x%d", n) : en + fmt(" and %d more", n - 1);
     }
     int ecx = W * 3 / 4 + offR + shake, room = W / 2 - 16;
     if (ic.textWidth(en, 2) - 2 <= room) outlined(ic, ecx - ic.textWidth(en, 2) / 2, feetY + 10, en, 0xf7f7f7, 2);
@@ -852,7 +905,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   // The battle on its way: our spiral turns while the game's swirl runs, then holds, dimmed
   // like the field behind the game's, and fades out with the top screen.
   if (preBattle_ == 1) { drawSwirl(c, 0); return; }
-  if (preBattle_ == 2) { swirlT_--; drawSwirl(c, 0); c.blendAll(0, 120); return; }
+  if (preBattle_ == 2) { swirlT_--; drawSwirl(c, 0); c.blendAll(0, 150); return; }
   if (b.won) { drawVictory(c, frame); return; }
   c.clear(0x0e0b1c);
   for (int y = 0; y < c.h(); y += 12)
@@ -1211,6 +1264,11 @@ void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w
       c.text(x + bw - costW, y + (bh - 13) / 2, cs, pressed ? 0x101018 : short_ ? 0xff6a5a : enabled ? 0xb8b0d8 : 0x4a4468);
       if (short_ && !pressed) tc = cur ? 0xd8a080 : 0x8a6a78;
     }
+    // shops: a line costing more than the wallet holds is dimmed
+    if (m.shop && !pressed) {
+      size_t d = it.label.find('$');
+      if (d != std::string::npos && (uint32_t)atoi(it.label.c_str() + d + 1) > g_.money()) tc = cur ? 0xd8a080 : 0x8a6a78;
+    }
     int lw = c.textWidth(it.label, sc);
     int lx = it.itemId ? tx : m.goods ? x + 12 + 16 * (bh >= 40 ? 2 : 1) : x + (bw - costW - lw) / 2;
     c.setClip(x, y, x + bw - (tight ? 2 : 4) - costW, y + bh);
@@ -1268,6 +1326,12 @@ void BottomUI::drawMenuScreen(Canvas& c, uint64_t frame) {
     drawMenuItems(c, menu_, 4, 4, c.w() - 8, cardY - 10, frame, true);
     int id = menu_.cur >= 0 ? menu_.items[menu_.cur].itemId : 0;
     drawItemCard(c, 4, cardY, c.w() - 8, cardH, id);
+    if (menu_.shop) {   // the wallet, as the game shows it beside a shop: on the card's top edge
+      std::string wl = fmt("Wallet $%u", g_.money());
+      int ww = c.textWidth(wl) + 14;
+      c.panel(c.w() - 10 - ww, cardY - 8, ww, 18, kWin, kWinBorder);
+      c.text(c.w() - 10 - ww + 7, cardY - 5, wl, 0x6ad46a);
+    }
   } else {
     // a few choices (Yes / No and the like) sit in the middle of the screen
     std::set<int> ys;
@@ -1277,6 +1341,90 @@ void BottomUI::drawMenuScreen(Canvas& c, uint64_t frame) {
     drawMenuItems(c, menu_, 4, (c.h() - h) / 2, c.w() - 8, h, frame, true);
   }
 }
+bool BottomUI::popupMenu() const {
+  return !menu_.goods && !menu_.shop && !menu_.items.empty() && menu_.items.size() <= 4 && screen_ == Screen::Menu;
+}
+
+// A short choice as a pop-up in the style of a phone's alert: the tabs stay in view behind,
+// dimmed; the game's question, the wallet when money is involved, and the choices as a row
+// (two) or a stack. A tap picks, as on the menu screen; the Thor's buttons still work.
+void BottomUI::drawChoicePopup(Canvas& c, uint64_t frame) {
+  (void)frame;
+  if (pressedTimer_ > 0) pressedTimer_--;
+  c.blendAll(0x000000, 120);
+  const MenuView& m = menu_;
+  const int W = c.w(), Hc = c.h();
+  const int cw = std::min(W - 40, 320), pad = 16;
+  const uint32_t card = 0x302b3c, line = 0x4c4658, txt = 0xf2f2f7, sub = 0xaaa6b8;
+  bool money = m.price >= 0 || m.prompt.find('$') != std::string::npos;
+  uint32_t wallet = g_.money();
+  bool shortOf = m.price >= 0 && (uint32_t)m.price > wallet;
+  // measure: the question (up to 4 lines), the wallet line, the buttons
+  const std::string& q = m.prompt;
+  int qh = q.empty() ? 0 : std::min(4, c.textWrap(0, 0, cw - 2 * pad, q, 0, false, 14)) * 14;   // (it counts lines)
+  int mh = money ? 22 + (shortOf ? 14 : 0) : 0;
+  bool row = m.items.size() == 2;
+  const int bh = 44;
+  int n = (int)m.items.size();
+  int buttonsH = row ? bh : n * bh;
+  int head = (qh || mh) ? pad + qh + (qh && mh ? 8 : 0) + mh + 10 : 0;
+  int ch = head + buttonsH;
+  int cx = (W - cw) / 2, cy = (Hc - ch) / 2;
+  const int r = 12;   // the card's rounded corners
+  auto inset = [&](int yy) {   // how far row yy of the card starts in from its side
+    int dy = yy < r ? r - yy : yy >= ch - r ? yy - (ch - r - 1) : 0;
+    return dy ? r - (int)std::lround(std::sqrt((double)(r * r - dy * dy))) : 0;
+  };
+  for (int y = -1; y <= ch; y++) {   // a hairline edge, then the card
+    int in = inset(std::max(0, std::min(ch - 1, y)));
+    c.fill(cx + in - 1, cy + y, cw - 2 * in + 2, 1, line);
+  }
+  for (int y = 0; y < ch; y++) c.fill(cx + inset(y), cy + y, cw - 2 * inset(y), 1, card);
+  int y = cy + pad;
+  if (qh) {
+    c.setClip(cx + pad, cy, cx + cw - pad, y + qh);
+    c.textWrap(cx + pad, y, cw - 2 * pad, q, txt, true, 14);
+    c.resetClip();
+    y += qh + (mh ? 8 : 0);
+  }
+  if (money) {
+    int x = c.text(cx + pad, y + 4, "Wallet  ", sub);
+    c.text(x, y + 4, fmt("$%u", wallet), shortOf ? 0xff6a5a : 0x6ad46a);
+    if (m.price >= 0) {
+      std::string pr = fmt("Costs $%d", m.price);
+      c.text(cx + cw - pad - c.textWidth(pr), y + 4, pr, sub);
+    }
+    if (shortOf) c.text(cx + pad, y + 18, fmt("You need $%u more", (uint32_t)m.price - wallet), 0xff6a5a);
+  }
+  y = cy + head;
+  // the choices, divided by hairlines; the game's cursor bold on a lighter band
+  if (head) c.fill(cx, y - 1, cw, 1, line);
+  for (int i = 0; i < n; i++) {
+    const auto& it = m.items[i];
+    int bx = row ? cx + i * cw / 2 : cx, bw = row ? cw / 2 : cw, by = row ? y : y + i * bh;
+    int bhh = row ? bh : bh - 1;
+    bool cur = i == m.cur, pressed = pressedTimer_ > 0 && pressedKey_ == 4000 + it.slot;
+    if (cur || pressed)
+      for (int yy = 0; yy < bhh; yy++) {
+        int in = inset(by + yy - cy);
+        int l = bx + ((!row || i == 0) ? in : 0), rr = bx + bw - ((!row || i == n - 1) ? in : 0);
+        if (row && i == 0) rr -= 1;
+        c.fill(l, by + yy, rr - l, 1, pressed ? 0x4a4458 : 0x37323f);
+      }
+    if (row && i) c.fill(bx, by, 1, bh, line);
+    else if (!row && i) c.fill(cx, by - 1, cw, 1, line);
+    const std::string& lab = it.label;
+    int s = c.textWidth(lab, 2) <= bw - 16 ? 2 : 1;
+    int lw = c.textWidth(lab, s);
+    uint32_t col = cur ? 0x5aa8ff : 0x8ab8f0;
+    if (shortOf && (lab == "Yes" || lab == "Buy")) col = cur ? 0xff8a7a : 0xc88a80;   // the game will say it is not enough
+    int tx = bx + (bw - lw) / 2, ty = by + (bhh - 13 * s) / 2;
+    c.text(tx, ty, lab, col, s);
+    if (cur) c.text(tx + 1, ty, lab, col, s);   // bold
+    hit(bx, by, bw, bhh, HMenuItem, it.slot);
+  }
+}
+
 // After "End" on the phone: the original wants the console switched off. Offer the reset.
 void BottomUI::drawPowerOff(Canvas& c) {
   c.clear(0x0e0b1c);
@@ -1761,22 +1909,23 @@ void BottomUI::drawControls(Canvas& c) {
 }
 
 // ---- map --------------------------------------------------------------------
-// Whose place a building is, by where its entrance leads (world pixels, see IndoorPlan).
+// Whose place a building is: a point inside it (where a door from outside leads, world
+// pixels). Each was checked by walking in; a building not listed is just "Indoors".
 struct KnownBuilding { int x, y; const char* name; };
 static const KnownBuilding kBuildings[] = {
     {7784, 336, "Ness's house"},
     {7360, 872, "Pokey's house"},
     {7560, 1232, "Lier's house"},
-    {6968, 1480, "The shack"},
-    {7904, 1512, "Police station"},
-    {7648, 488, "Arcade"},
-    {8032, 616, "Library"},
+    {7904, 1512, "Drugstore"},
+    {7648, 488, "Burger shop"},
+    {7968, 712, "Arcade"},
+    {7360, 1384, "Bakery"},
     {8160, 1512, "Hotel"},
-    {7624, 1104, "Hospital"},
+    {7200, 392, "Police station"},
 };
-static std::string buildingName(int kx, int ky) {
+static std::string buildingName(const IndoorPlan& p) {
   for (const auto& b : kBuildings)
-    if (b.name && std::abs(b.x - kx) <= 32 && std::abs(b.y - ky) <= 32) return b.name;
+    if (p.contains(b.x, b.y)) return b.name;
   return "Indoors";
 }
 
@@ -1794,6 +1943,7 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     return;
   }
   double z = kZoom[mapZoom_];
+  wmap_->newPass();   // day or night may have changed since the last drawing
   // Indoors: only this building, its rooms stitched at their doors (see IndoorPlan).
   int ppx = g_.posX(), ppy = g_.posY();
   if (frame - indoorAt_ >= 30 || std::abs(ppx - indoorPX_) > 64 || std::abs(ppy - indoorPY_) > 64) {
@@ -1919,7 +2069,7 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   c.blit(sp, px - sp.w / 2, py - sp.h);
   c.resetClip();
   if (inside) {   // whose place this is
-    std::string name = buildingName(indoor_.keyX(), indoor_.keyY());
+    std::string name = buildingName(indoor_);
     int bw = c.textWidth(name) + 20;
     c.panel(6, top + 6, bw, 22, col::panel, col::accent);
     c.text(16, top + 11, name, col::accent);
@@ -2359,6 +2509,35 @@ void BottomUI::drawSettings(Canvas& c) {
   }
 }
 
+// Cheats: game changes some players like, each off until switched on. They take effect at
+// once (the next night, battle or step) and are kept with the other options.
+void BottomUI::drawCheats(Canvas& c) {
+  int top = kContentY;
+  c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
+  c.text(12, top + 6, "Cheats", col::accent);
+  c.textWrap(12, top + 22, c.w() - 24, "Changes to the game's rules, for a smoother run. Off unless you switch them on; your save is not changed.", col::dim);
+  struct Opt { bool* v; const char* name; const char* desc; } opts[] = {
+      {&settings_.cheatJeff, "Jeff always repairs", "Each night Jeff fixes a broken item he is clever enough for (normally a 1 in 4 chance)."},
+      {&settings_.cheatDrops, "Enemies always drop", "Every win brings the enemy's item, the rarest gear included (normally as little as 1 in 128)."},
+      {&settings_.cheatWater, "Wade at full speed", "Walk through water as fast as on land."},
+  };
+  int y = top + 52;
+  for (int i = 0; i < 3; i++) {
+    const Opt& o = opts[i];
+    int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
+    int h = 22 + lines * 13;
+    c.panel(6, y, c.w() - 12, h, col::bg2, *o.v ? col::ok : col::dim);
+    c.text(14, y + 3, o.name, *o.v ? col::ok : col::text);
+    c.textWrap(14, y + 18, c.w() - 110, o.desc, col::dim);
+    int sx = c.w() - 70, sy = y + (h - 22) / 2;
+    c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
+    c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
+    c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
+    hit(6, y, c.w() - 12, h, HCheat, i);
+    y += h + 6;
+  }
+}
+
 int* BottomUI::scrollVar() {
   if (tab_ == TabAdventure) return &advScroll_;
   if (tab_ == TabStats && statsPage_ > 0 && statsPage_ < 3) return &listScroll_[statsPage_ - 1];
@@ -2427,6 +2606,11 @@ void BottomUI::tap(int x, int y) {
         bool* v[9] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus, &settings_.haptics, &settings_.tabsBottom};
         if (h.arg >= 0 && h.arg < 9) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
         if (h.arg == 7 && settings_.haptics) haptic(HapClick);   // just turned on: a taste of it
+        break;
+      }
+      case HCheat: {
+        bool* v[3] = {&settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater};
+        if (h.arg >= 0 && h.arg < 3) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
         break;
       }
       case HStateSave: stateReq_ = h.arg; break;

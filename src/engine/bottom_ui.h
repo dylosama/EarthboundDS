@@ -15,7 +15,7 @@
 
 namespace ebt {
 
-enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabSettings, TabCount };
+enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabCheats, TabSettings, TabCount };
 
 // Player options (Settings tab), saved next to the game save.
 struct Settings {
@@ -28,6 +28,10 @@ struct Settings {
   bool modernControls = true;  // Start = menu, A = talk/check/confirm, B = back, hold B to run
   bool haptics = true;         // vibration on taps and big game moments
   bool tabsBottom = false;     // the companion's tabs along the lower edge instead of the top
+  // Cheats tab (all off by default; see cheats.h)
+  bool cheatJeff = false;      // Jeff repairs a broken item every night
+  bool cheatDrops = false;     // enemies always leave their item
+  bool cheatWater = false;     // full walking speed in water
 };
 // Vibrations the app plays (the strongest asked for in a frame wins). Matches MainActivity.playHaptic.
 enum Haptic { HapNone, HapTick, HapClick, HapWin, HapHit, HapEncounter, HapSmash, HapMortal, HapLevelUp, HapDefeat };
@@ -54,6 +58,9 @@ struct MenuView {
   int cur = -1;                   // index into items of the game's cursor
   bool goods = false;             // the items are things (Goods, Equip, shop lists)
   int ppHave = -1;                // PSI lists: the PP of whoever is choosing (-1 = not known)
+  std::string prompt;             // what the game asked just before (its last paragraph of text)
+  int price = -1;                 // a price in that question ($35), -1 = none
+  bool shop = false;              // a shop list: its lines carry prices
 };
 
 // Equipment change the player asked for on the Goods tab (Equip view).
@@ -94,6 +101,8 @@ struct BattleView {
   uint32_t tint = 0x6a8a5a;       // main colour of the battle background: the enemy box's checker
   bool won = false;               // every enemy is gone and the party stands: the victory screen
   std::map<int, CharInfo> start;  // each member as the battle began (to show what it brought)
+  int drop = 0;                   // the item this battle's enemies leave (the game picks it as the battle starts)
+  int share = 0;                  // each standing member's exp from this battle (the game sets it before YOU WON!)
   std::map<int, BattlerStatus> status;   // party members (character id) and guests (-100 - id)
 };
 
@@ -110,6 +119,7 @@ class BottomUI {
  public:
   BottomUI(GameData& g, Tracker& t, Guide& gd) : g_(g), t_(t), guide_(gd) {}
   void draw(Canvas& c, uint64_t frame);
+  void drawScreen(Canvas& c, uint64_t frame);
   void touch(int x, int y, int action);
   void action(UiAction a);
   void setTab(int t) { tab_ = t; }
@@ -142,6 +152,9 @@ class BottomUI {
   enum FxKind { FxDamage, FxHeal, FxSmash, FxMiss, FxDodge, FxMortal, FxDefeated };
   bool fxLog = false;   // tests: print each effect as it is added
   void setSmashImage(const Image& im) { smashImg_ = im; }
+  // The game's YOU WON! letters as it types them; width = the widest seen (to keep it centred).
+  void setWinImage(const Image& im) { winImg_ = im; winW_ = std::max(winW_, im.w); }
+  void clearWinImage() { winImg_ = Image(); winW_ = 0; }
   const Image& smashImage() const { return smashImg_; }   // the game's SMAAAASH!! as it shows it
   void battleFx(FxKind k, int target, int amount = 0) {
     if (fxLog) printf("fx kind%d target%d amount%d\n", (int)k, target, amount);
@@ -197,7 +210,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -238,6 +251,7 @@ class BottomUI {
   int swirlT_ = 0;              // swirl animation clock
   int preBattle_ = 0;
   int topBright_ = 15;
+  bool afterBattle_ = false;   // a battle just ended: the next screen fades in with the game
   int foeTap_ = -1;
   int haptic_ = 0;
   bool importReq_ = false;
@@ -250,12 +264,16 @@ class BottomUI {
   void fitName(Canvas& c, int x, int maxW, const std::string& s, uint32_t col, std::initializer_list<Area> avoid);
  public:
   int nameCuts() const { return nameCuts_; }   // tests: names that had to be cut short
+  int introPhase() const { return introT_ < 0 ? 0 : introOut_ < 0 ? 1 : 2; }   // tests: 0 none, 1 holding, 2 handing off
+  int introFrames() const { return introT_; }
+  int preBattle() const { return preBattle_; }
   std::string lastNameFit;                     // tests: how the last name was laid out
  private:
   int nameCuts_ = 0;
   struct Fx { int kind, target, amount, age; };
   std::vector<Fx> fx_;
-  Image smashImg_;
+  Image smashImg_, winImg_;
+  int winW_ = 0;
   std::map<int, std::array<int, 4>> fxBox_;   // where each target's box is drawn (x, y, w, h)
   void drawFx(Canvas& c);
   int drawStatus(Canvas& c, int x, int y, int maxW, const BattlerStatus& s, bool words);
@@ -270,6 +288,8 @@ class BottomUI {
   EquipRequest equipReq_;
   void drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memberId, int y0);
   void drawMenuScreen(Canvas& c, uint64_t frame);
+  bool popupMenu() const;                         // a short choice (Yes/No...): a pop-up over the tabs
+  void drawChoicePopup(Canvas& c, uint64_t frame);
   void drawPowerOff(Canvas& c);
   void drawVictory(Canvas& c, uint64_t frame);
   void drawDefeated(Canvas& c, uint64_t frame);
@@ -286,6 +306,7 @@ class BottomUI {
   std::map<int, int> enemyFrame_;   // sprite group -> its fullest frame (dir * 2 + step)
   const Image& enemyLook(int id);
   void drawSettings(Canvas& c);
+  void drawCheats(Canvas& c);
   Screen screen_ = Screen::Ambient;
   uint32_t ambient_ = 0;
   uint32_t kbBgA_ = 0x6870d8, kbBgB_ = 0x78d090;   // checker sampled from the top screen

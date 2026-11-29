@@ -28,6 +28,8 @@ class IndoorPlan {
   // Where a world map pixel appears on the plan (its room's offset added); false if it
   // is not in one of this building's explored rooms.
   bool toPlan(int mx, int my, int& qx, int& qy) const;
+  // Whether a world point (pixels) is in one of this building's explored rooms.
+  bool contains(int wx, int wy) const;
   // Unexplored rooms, in plan map pixels (for their "?" labels).
   struct Box { int x, y, w, h; };
   const std::vector<Box>& unknown() const { return unknown_; }
@@ -52,6 +54,7 @@ class IndoorPlan {
   struct Edge { int door, from, to; };   // door index, room indices
   bool flood(const WorldMap& map, int mx, int my, Room& out) const;   // false: too big (outdoors)
   int roomAt(int mx, int my) const;      // index of the room holding (mx, my), -1 if none
+  const GameData* g_ = nullptr;   // for the map sectors (see flood)
   bool indoor_ = false;
   std::vector<Room> rooms_;
   std::vector<Box> unknown_;

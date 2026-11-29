@@ -4,11 +4,18 @@
 // player has actually seen are filled in, so it never spoils what lies ahead.
 // EarthBound keeps building interiors in the same world coordinates as the
 // outdoors, so they are mapped the same way.
+//
+// Some places look different depending on the story: the game swaps a map palette for
+// another while an event flag says so (Onett is dark on the first night). Such places
+// keep one picture per state of that flag, and the map shows the one that matches the
+// game now, so the night version never shows by day or the other way round.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
+#include "gamedata.h"
 
 namespace ebt {
 
@@ -17,11 +24,20 @@ class WorldMap {
   static constexpr int kScale = 4;          // world pixels per map pixel
   static constexpr int kChunk = 128;        // map pixels per chunk side
   // Map-layer colours (0x00RRGGBB) already sampled at map resolution: cols x rows
-  // map pixels whose top-left is map pixel (mx0, my0).
-  void capture(const uint32_t* px, int cols, int rows, int mx0, int my0);
-  // Map pixel colour at map coordinates, or -1 if never seen.
+  // map pixels whose top-left is map pixel (mx0, my0). flag: the event flag the
+  // palette on screen depends on (0: none) and its state now.
+  void capture(const uint32_t* px, int cols, int rows, int mx0, int my0, int flag = 0, bool flagSet = false);
+  // Map pixel colour at map coordinates, or -1 if never seen (in the game's state now).
   int32_t at(int mx, int my) const;
   bool empty() const { return chunks_.empty(); }
+  // How the map reads the game's event flags (to pick a place's picture).
+  void setFlagReader(std::function<bool(int)> f) { flag_ = std::move(f); lastKey_ = 0xffffffff; }
+  // Call once per drawing pass: event flags may have changed since the last one.
+  void newPass() const { lastKey_ = 0xffffffff; }
+  // Maps saved before places kept one picture per flag state: sort their pixels by
+  // which of the two palettes they come from. Only for maps that need it.
+  void splitVariants(const std::vector<GameData::PaletteVariant>& vs);
+  bool needsSplit() const { return needsSplit_; }
   // Whether an area was seen as an indoor scene (rooms in a black void) or the outdoors:
   // 1 = indoors, 2 = outdoors, 3 = both, 0 = not known.
   void markKind(int mx0, int my0, int cols, int rows, bool indoor);
@@ -31,12 +47,16 @@ class WorldMap {
   bool load(const std::string& path);
 
  private:
-  struct Chunk { std::vector<uint16_t> px; };   // RGB565, 0 = unseen
+  struct Chunk {
+    std::vector<uint16_t> px[2];   // RGB565, 0 = unseen. [0] only, unless flag: [state of flag]
+    uint16_t flag = 0;
+  };
   std::map<uint32_t, Chunk> chunks_;
   std::map<uint32_t, uint8_t> kind_;   // per chunk, see kindAt
-  bool dirty_ = false;
+  std::function<bool(int)> flag_;
+  bool dirty_ = false, needsSplit_ = false;
   mutable uint32_t lastKey_ = 0xffffffff;          // one-chunk lookup cache for drawing
-  mutable const Chunk* lastChunk_ = nullptr;
+  mutable const uint16_t* lastPx_ = nullptr;
 };
 
 }  // namespace ebt

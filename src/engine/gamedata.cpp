@@ -81,7 +81,34 @@ bool GameData::attach(const uint8_t* rom, size_t romSize, const uint8_t* ram) {
       doors_.push_back(door);
     }
   }
+  // Map palettes (0xC0 bytes each, bank DA): colour 0 of the first two slots holds an event
+  // flag and the palette the game shows instead while that flag says so.
+  palVariants_.clear();
+  {
+    const size_t lo = 0x1A0000, hi = 0x1B0000, step = 0xC0, phase = 0x1A7FA7 % step;
+    auto colours = [&](size_t a) {
+      std::vector<uint16_t> v;
+      for (int s = 0; s < 6; s++) for (int c = 1; c < 16; c++) v.push_back(rd16(rom_ + a + s * 32 + c * 2));
+      return v;
+    };
+    for (size_t a = lo + (phase + step - lo % step) % step; a + step <= hi && hi <= romSize_; a += step) {
+      int f = rd16(rom_ + a), p = rd16(rom_ + a + 32);
+      size_t t = lo | (size_t)p;
+      if (!f || (f & 0x7fff) >= 0x400 || p < 0x8000 || t == a || t + step > hi || (t > a ? t - a : a - t) % step) continue;
+      PaletteVariant pv;
+      pv.flag = f & 0x7fff;
+      pv.baseWhenSet = !(f & 0x8000);
+      pv.base = colours(a);
+      pv.alt = colours(t);
+      palVariants_.push_back(std::move(pv));
+    }
+  }
   return true;
+}
+
+int GameData::sectorStyle(int wx, int wy) const {
+  if (!rom_ || wx < 0 || wy < 0 || wx >= 8192 || wy >= 10240) return -1;
+  return rom_[0x17A800 + (wy / 128) * 32 + wx / 256];
 }
 
 static const size_t kTextDict = 0x08CDED;         // 768 four-byte pointers to dictionary words
