@@ -61,6 +61,16 @@ void Engine::applySettings() {
 
 bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDir) {
   if (size & 0x200) { data += 0x200; size -= 0x200; }  // copier header
+  // Only the game every patch here was written for: EarthBound (USA), unmodified. Any other
+  // ROM (Mother 2, a PAL copy, a hack, another game) would load, then have the wrong code
+  // patched under it.
+  {
+    uint32_t crc = 0xffffffffu;
+    static uint32_t table[256];
+    if (!table[1]) for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1; table[i] = c; }
+    for (size_t i = 0; i < size; i++) crc = table[(crc ^ data[i]) & 0xff] ^ (crc >> 8);
+    if (size != 0x300000 || (crc ^ 0xffffffffu) != 0xdc9bb451u) return false;
+  }
   setPath_ = saveDir + "/settings.txt";
   ui_.setSettings(readSettings(setPath_));
   applySettings();

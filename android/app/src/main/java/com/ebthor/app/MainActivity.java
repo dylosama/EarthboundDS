@@ -193,7 +193,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         if (saves == null) saves = getFilesDir();
         if (!Native.start(romFile.getAbsolutePath(), saves.getAbsolutePath())) {
             romFile.delete();
-            showPicker("That file is not a supported EarthBound (USA) ROM.");
+            showPicker("That file is not the EarthBound (USA) ROM this app needs.\nIt must be the original, unmodified game: not Mother 2, a European copy or a ROM hack.");
             return;
         }
         running = true;
