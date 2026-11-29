@@ -165,15 +165,46 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
+            picking = true;
             startActivityForResult(i, PICK_ROM);
         });
         l.addView(t);
         l.addView(pick, new LinearLayout.LayoutParams(-2, -2));
         setContentView(l);
         pick.requestFocus();
+        showPickerBottom();
+    }
+
+    // Until there is a game, the lower panel would still show the launcher under the picker:
+    // cover it with a plain panel pointing up at the picker.
+    private android.app.Presentation pickerBottom;
+    private boolean picking;   // the file chooser is up: our panel stays below it
+    private void showPickerBottom() {
+        if (pickerBottom != null || displays == null) return;
+        for (Display d : displays.getDisplays()) {
+            if (d.getDisplayId() == getDisplay().getDisplayId() || (d.getFlags() & Display.FLAG_PRIVATE) != 0) continue;
+            try {
+                android.app.Presentation p = new android.app.Presentation(this, d);
+                TextView t = new TextView(p.getContext());
+                t.setText("Choose your EarthBound (USA) ROM\non the top screen.");
+                t.setTextSize(18);
+                t.setTextColor(0xffd8d8f0);
+                t.setGravity(Gravity.CENTER);
+                t.setBackgroundColor(0xff181830);
+                p.setContentView(t);
+                p.setCancelable(false);   // Back must not close it and bare the launcher
+                p.show();
+                pickerBottom = p;
+            } catch (WindowManager.InvalidDisplayException e) { /* no lower panel after all */ }
+            return;
+        }
+    }
+    private void hidePickerBottom() {
+        if (pickerBottom != null) { pickerBottom.dismiss(); pickerBottom = null; }
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == PICK_ROM) picking = false;
         if (req != PICK_ROM || res != RESULT_OK || data == null) return;
         Uri uri = data.getData();
         try (InputStream in = getContentResolver().openInputStream(uri);
@@ -197,6 +228,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             return;
         }
         running = true;
+        hidePickerBottom();
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xff000000);
@@ -301,6 +333,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     @Override protected void onStart() {
         super.onStart();
         shown = true;
+        if (!running && romFile != null && romFile.length() == 0) showPickerBottom();
         if (running) {
             android.view.Choreographer.getInstance().removeFrameCallback(vsyncTick);
             android.view.Choreographer.getInstance().postFrameCallback(vsyncTick);
@@ -308,6 +341,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     }
     @Override protected void onStop() {
         shown = false;
+        if (!running && !picking) hidePickerBottom();
         if (running) {
             android.view.Choreographer.getInstance().removeFrameCallback(vsyncTick);
             if (presentation != null) { presentation.dismiss(); presentation = null; }
@@ -335,6 +369,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     }
     @Override protected void onDestroy() {
         if (presentation != null) presentation.dismiss();
+        hidePickerBottom();
         if (running) displays.unregisterDisplayListener(this);
         boolean quitting = isFinishing();
         if (running && quitting) Native.setPaused(true);   // writes the save and stops the sound
