@@ -387,6 +387,33 @@ static void outlined(Canvas& c, int x, int y, const std::string& s, uint32_t col
   c.text(x, y, s, col, scale);
 }
 
+// The name at the top of a battle box: large if it fits, else small, else over two lines,
+// keeping every lit pixel (and its outline) off the HP meter and the other labels; a letter
+// that hangs below the line, like the g in Runaway Dog, counts. A name that fits no way is
+// cut off short of what it would touch.
+void BottomUI::fitName(Canvas& c, int x, int maxW, const std::string& s, uint32_t col, std::initializer_list<Area> avoid) {
+  auto clear = [&](int y, const std::string& t, int sc) {
+    if (c.textWidth(t, sc) - sc > maxW) return false;
+    for (const Area& a : avoid) if (c.textTouches(x, y, t, sc, a.x0, a.y0, a.x1, a.y1)) return false;
+    return true;
+  };
+  for (int y : {16, 14})
+    if (clear(y, s, 2)) { outlined(c, x, y, s, col, 2); lastNameFit = "large"; return; }
+  if (clear(20, s, 1)) { outlined(c, x, 20, s, col); lastNameFit = "small"; return; }
+  size_t cut = s.rfind(' ', s.size() / 2 + 4);
+  if (cut == std::string::npos) cut = s.size() / 2;
+  std::string a = s.substr(0, cut), b = s.substr(cut + (cut < s.size() && s[cut] == ' '));
+  for (int y : {14, 13, 12})
+    if (clear(y, a, 1) && clear(y + 13, b, 1)) { outlined(c, x, y, a, col); outlined(c, x, y + 13, b, col); lastNameFit = "two lines"; return; }
+  int right = x + maxW;   // last resort: one small line, cut before the first thing it would touch
+  for (const Area& ar : avoid) if (c.textTouches(x, 20, s, 1, ar.x0, ar.y0, ar.x1, ar.y1)) right = std::min(right, ar.x0 - 1);
+  c.setClip(x - 1, 0, right, c.h());
+  outlined(c, x, 20, s, col);
+  c.resetClip();
+  nameCuts_++;
+  lastNameFit = "cut";
+}
+
 
 // ---- Battle conditions: small pixel icons ----
 // 9x9 pictures: '#' the icon's colour, 'w' white, 'k' dark, '.' clear; drawn with a dark edge.
@@ -698,7 +725,6 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     CharInfo ci = g_.character(active);
     bool down = ci.status[0] == 1;
     bool low = ci.maxHp > 0 && ci.hp * 5 <= ci.maxHp;
-    outlined(c, lx + 14, 16, ci.name, 0xf7f7f7, 2);
     std::string lv = fmt("Lv %d", ci.level);
     outlined(c, lx + pw - 14 - c.textWidth(lv), 22, lv, 0xf7f7f7);
     // HP and PP meters with the totals beside them (Jeff has no PP: HP alone); the member
@@ -707,6 +733,8 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     bool hasPp = ci.maxPp > 0;
     int mx = std::min(lx + kBattleMeterX, lx + pw - 10 - roller(c, 0, 0, 0, 0, false) - 3 - c.textWidth(fmt("/%d", std::max(ci.maxHp, ci.maxPp))));   // after the sprite column and label
     int hpY = hasPp ? 40 : 52;
+    fitName(c, lx + 14, pw - 28, ci.name, 0xf7f7f7,
+            {{lx + pw - 16 - c.textWidth(lv), 20, lx + pw - 9, 38}, {mx - 22, hpY - 2, lx + pw - 9, 4 + H}});
     outlined(c, mx - 20, hpY + 6, "HP", 0xf7f7f7);
     int rw = roller(c, mx, hpY, rolled(active * 2, ci.hpRoll), low ? 0xd02828 : 0x101010, true);
     outlined(c, mx + rw + 3, hpY + 12, fmt("/%d", ci.maxHp), 0xf7f7f7);
@@ -739,19 +767,12 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     const int feet = battleFeet(H), top = 42, nameW = pw - 28;
     c.blitFit(enemyLook(f.id), rx + kBattleSpriteX, top, kBattleSpriteW, feet - top, f.known ? 0 : 0x141020);   // a silhouette until defeated once
     uint32_t nc = f.target ? kCursor : 0xf7f7f7;
-    if (c.textWidth(f.name, 2) <= nameW) outlined(c, rx + 14, 16, f.name, nc, 2);
-    else if (c.textWidth(f.name) <= nameW) outlined(c, rx + 14, 20, f.name, nc);
-    else {   // a long name over two lines
-      size_t cut = f.name.rfind(' ', f.name.size() / 2 + 4);
-      if (cut == std::string::npos) cut = f.name.size() / 2;
-      outlined(c, rx + 14, 14, f.name.substr(0, cut), nc);
-      outlined(c, rx + 14, 27, f.name.substr(cut + (f.name[cut] == ' ')), nc);
-    }
     // its HP on the same meter as the party's ("?" until defeated once)
     int dg = std::max(3, (int)std::to_string(std::max(f.maxHp, f.hp)).size());
     int rw = roller(c, 0, 0, 0, 0, false, dg);
     std::string tot = f.known ? fmt("/%d", f.maxHp) : std::string("/???");
     int colX = std::min(rx + kBattleMeterX, rx + pw - 10 - rw - 3 - c.textWidth(tot));
+    fitName(c, rx + 14, nameW, f.name, nc, {{colX - 22, 38, rx + pw - 9, 4 + H}});
     outlined(c, colX - 20, 46, "HP", 0xf7f7f7);
     roller(c, colX, 40, f.hp, 0x101010, true, dg, false, !f.known);
     outlined(c, colX + rw + 3, 52, tot, 0xf7f7f7);
@@ -2173,7 +2194,9 @@ void BottomUI::tap(int x, int y) {
     if (x < h.x || y < h.y || x >= h.x + h.w || y >= h.y + h.h) continue;
     int story = guide_.currentChapter(t_);
     int cur = advChapter_ < 0 ? story : std::min(advChapter_, story);
-    haptic(h.kind == HTab ? HapClick : HapTick);
+    // tabs and the battle screen's buttons a firm click (the light tick is hard to feel
+    // in the middle of a fight), the companion's other buttons a tick
+    haptic(h.kind == HTab || screen_ == Screen::Battle ? HapClick : HapTick);
     switch (h.kind) {
       case HTab: tab_ = h.arg; break;
       case HMember: if (selMember_ != h.arg) { goodsSel_ = -1; equipSlotSel_ = -1; } selMember_ = h.arg; break;

@@ -71,6 +71,26 @@ int Canvas::text(int x, int y, const std::string& s, uint32_t c, int scale) {
   return x;
 }
 
+bool Canvas::textTouches(int x, int y, const std::string& s, int scale, int x0, int y0, int x1, int y1) const {
+  if (!font_) return false;
+  for (unsigned char ch : s) {
+    int gi = glyphIndex(ch);
+    const uint8_t* g = font_->glyph[gi];
+    int gw = font_->width[gi];
+    for (int gy = 0; gy < 16; gy++) {
+      unsigned row = (g[gy] << 8) | g[gy + 16];
+      for (int gx = 0; gx < gw && gx < 16; gx++) {
+        if (row & (0x8000 >> gx)) continue;  // font is stored inverted
+        int px0 = x + gx * scale - 1, py0 = y + gy * scale - 1;   // the lit square and its outline
+        int px1 = px0 + scale + 1, py1 = py0 + scale + 1;
+        if (px1 >= x0 && px0 <= x1 && py1 >= y0 && py0 <= y1) return true;
+      }
+    }
+    x += (gw + 1) * scale;
+  }
+  return false;
+}
+
 int Canvas::textWrap(int x, int y, int maxW, const std::string& s, uint32_t c, bool draw, int lineH) {
   int lines = 0;
   size_t i = 0;

@@ -1,4 +1,7 @@
 #include "gl_present.h"
+#include <android/data_space.h>
+#include <dlfcn.h>
+#include <cstring>
 #include <android/log.h>
 
 #define GLOG(...) __android_log_print(ANDROID_LOG_INFO, "ebthor", __VA_ARGS__)
@@ -59,6 +62,18 @@ GLuint compile(GLenum type, const char* src) {
 
 }  // namespace
 
+// Both Thor panels run in the Display P3 colour mode. A picture with no colour space set
+// was shown unconverted while the display hardware combined the screen, but converted as
+// sRGB on frames the GPU combined instead (which comes and goes with the game's motion):
+// those frames came out lighter and greener, a flicker. Naming the colour space the
+// picture is already shown in makes every frame the same, with the colours unchanged.
+void tagColourSpace(ANativeWindow* win) {
+  // Android 9 and later (looked up when running, so the app still starts on Android 8)
+  using SetDataSpace = int32_t (*)(ANativeWindow*, int32_t);
+  static auto set = (SetDataSpace)dlsym(RTLD_DEFAULT, "ANativeWindow_setBuffersDataSpace");
+  if (set && win) set(win, ADATASPACE_DISPLAY_P3);
+}
+
 bool GlPresenter::init() {
   dpy_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   if (dpy_ == EGL_NO_DISPLAY || !eglInitialize(dpy_, nullptr, nullptr)) return false;
@@ -117,12 +132,20 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
   if (surf_[which] == EGL_NO_SURFACE) {
     // A whole-number multiple of the frame; the compositor fits it to the panel.
     ANativeWindow_setBuffersGeometry(win, w * scale, h * scale, visual_);
-    surf_[which] = eglCreateWindowSurface(dpy_, cfg_, win, nullptr);
+    // Display P3 as is (see tagColourSpace) when EGL offers it; EGL sets the window's
+    // colour space from this, and would otherwise reset it to none.
+    const char* ext = eglQueryString(dpy_, EGL_EXTENSIONS);
+    bool p3 = ext && strstr(ext, "EGL_EXT_gl_colorspace_display_p3_passthrough");
+    const EGLint p3Attrs[] = {0x309D /* EGL_GL_COLORSPACE_KHR */, 0x3490 /* ..._DISPLAY_P3_PASSTHROUGH_EXT */, EGL_NONE};
+    surf_[which] = eglCreateWindowSurface(dpy_, cfg_, win, p3 ? p3Attrs : nullptr);
+    if (surf_[which] == EGL_NO_SURFACE && p3) surf_[which] = eglCreateWindowSurface(dpy_, cfg_, win, nullptr);
+    GLOG("gl: screen %d surface, Display P3 %s", which, p3 ? "through EGL" : "set on the window");
     if (surf_[which] == EGL_NO_SURFACE) {
       GLOG("gl: no surface for screen %d (0x%x), using CPU copy", which, eglGetError());
       badWin_[which] = win;
       return false;
     }
+    tagColourSpace(win);   // after the surface: creating it sets the colour space itself
     surfWin_[which] = win;
   }
   if (!eglMakeCurrent(dpy_, surf_[which], surf_[which], ctx_)) { dropSurface(which); badWin_[which] = win; return false; }

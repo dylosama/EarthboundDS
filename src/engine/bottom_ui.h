@@ -1,6 +1,7 @@
 // Bottom-screen companion UI (Party / Adventure / Stats tabs).
 #pragma once
 #include <array>
+#include <initializer_list>
 #include <map>
 #include <set>
 #include <string>
@@ -238,6 +239,14 @@ class BottomUI {
   std::string importMsg_;
   void drawImport(Canvas& c, int x, int y, int w, uint32_t textCol);
   int setPages() const { return debugTools_ ? 4 : 3; }
+  // A battle box's name, as large as fits without touching the boxes in avoid (x0, y0, x1, y1).
+  struct Area { int x0, y0, x1, y1; };
+  void fitName(Canvas& c, int x, int maxW, const std::string& s, uint32_t col, std::initializer_list<Area> avoid);
+ public:
+  int nameCuts() const { return nameCuts_; }   // tests: names that had to be cut short
+  std::string lastNameFit;                     // tests: how the last name was laid out
+ private:
+  int nameCuts_ = 0;
   struct Fx { int kind, target, amount, age; };
   std::vector<Fx> fx_;
   Image smashImg_;

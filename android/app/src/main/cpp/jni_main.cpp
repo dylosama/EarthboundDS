@@ -54,6 +54,7 @@ void present(int which, ANativeWindow* win, const uint32_t* src, int w, int h, i
   static ANativeWindow* configured[2] = {nullptr, nullptr};
   if (configured[which] != win || ANativeWindow_getWidth(win) != bw || ANativeWindow_getHeight(win) != bh) {
     ANativeWindow_setBuffersGeometry(win, bw, bh, WINDOW_FORMAT_RGBX_8888);
+    tagColourSpace(win);
     configured[which] = win;
   }
   ANativeWindow_Buffer buf;

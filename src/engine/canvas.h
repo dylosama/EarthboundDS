@@ -52,6 +52,9 @@ class Canvas {
   void bar(int x, int y, int w, int h, int val, int max, uint32_t fg, uint32_t bg);
   int text(int x, int y, const std::string& s, uint32_t c, int scale = 1); // returns end x
   int textWidth(const std::string& s, int scale = 1) const;
+  // Whether text drawn at (x, y) with the 1-pixel dark outline would put any pixel inside
+  // the box x0..x1, y0..y1 (ends included): letters are checked by the pixels they light.
+  bool textTouches(int x, int y, const std::string& s, int scale, int x0, int y0, int x1, int y1) const;
   // word-wraps into maxW; returns number of lines drawn (draws nothing if !draw)
   int textWrap(int x, int y, int maxW, const std::string& s, uint32_t c, bool draw = true, int lineH = 13);
   void blit(const Image& im, int x, int y, int scale = 1, bool dim = false);

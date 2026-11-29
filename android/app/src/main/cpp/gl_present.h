@@ -8,6 +8,9 @@
 #include <android/native_window.h>
 #include <cstdint>
 
+// Marks a window's pictures as Display P3, the panels' own colour mode (see gl_present.cpp).
+void tagColourSpace(ANativeWindow* win);
+
 class GlPresenter {
  public:
   // false: GL is unavailable for this window, use the CPU path for it instead.

@@ -281,6 +281,28 @@ int main(int argc, char** argv) {
         }
       }
     }
+    else if (cmd == "foenames") {   // foenames [shotdir]: from a battle, each real enemy alone in the enemy box, known and not; how its name fits
+      std::string dir; is >> dir;
+      ebt::Canvas cv(eng.bottomW(), eng.bottomH());
+      ebt::BattleView base = eng.ui().battleView();
+      int cuts0 = eng.ui().nameCuts();
+      for (int i = 0; i < ebt::kNumEnemies; i++) {
+        if (!eng.game().enemyIsReal(i)) continue;
+        for (int known = 0; known < 2; known++) {
+          ebt::BattleView v = base;
+          v.foes.clear();
+          ebt::BattleView::Foe f;
+          f.name = eng.game().enemyName(i); f.id = i; f.maxHp = f.hp = eng.game().enemyInfo(i).hp; f.known = known; f.slot = 1;
+          v.foes.push_back(f);
+          v.won = false;
+          eng.ui().setBattle(v);
+          eng.ui().draw(cv, snes->frames);
+          printf("foename %d known%d %s | %s\n", i, known, eng.ui().lastNameFit.c_str(), f.name.c_str());
+          if (!dir.empty() && known) writePng(dir + "/foe" + std::to_string(i), cv.data(), cv.w(), cv.h(), 2);
+        }
+      }
+      printf("foenames cut short: %d\n", eng.ui().nameCuts() - cuts0);
+    }
     else if (cmd == "enemies") { for (int i = 0; i < ebt::kNumEnemies; i++) if (eng.game().enemyIsReal(i)) printf("enemy %d %s\n", i, eng.game().enemyName(i).c_str()); }
     else if (cmd == "menu") { auto m = eng.menuDebug(); printf("menu active=%d hook=%d dp=%04x cur=%d n=%zu:", m.active, eng.menuDebugActive(), eng.menuDebugDp(), m.cur, m.items.size()); for (auto& it : m.items) printf(" [%d %s @%d,%d id%d]", it.slot, it.label.c_str(), it.x, it.y, it.itemId); printf("\n"); }
     else if (cmd == "sprites1") { const Ppu* p = snes->ppu; printf("spr h%d v%d sx%d sy%d:", p->snapH, p->snapV, eng.topShiftX4(), eng.topShiftY4()); for (int i = 0; i < 128; i++) if (p->sprCx[i] != -1000) printf(" %d:%d,%d", i, p->sprCx[i], p->sprCy[i]); printf("\n"); }

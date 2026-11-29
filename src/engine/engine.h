@@ -136,6 +136,7 @@ class Engine {
   std::map<int, CharInfo> battleStart_;   // the party as this battle began
   int equipQuiet_ = 0;          // frames after a bottom-screen equip with no menu screen
   int fadeMix_ = 0;             // how far the top screen has faded to a colour (0..256)
+  int fadeFrames_ = 0;          // frames in a row the top screen has had no dark pixel
   uint32_t flatColor_ = 0;
   int flatMix_ = 0;             // how far the bottom screen is mixed towards it (0..256)
   bool listChosen_ = false;     // the command cursor is on Goods/PSI

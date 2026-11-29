@@ -1362,16 +1362,29 @@ void Engine::runFrame(bool shown) {
   // Fades to a colour (the white flash when the party is sent home, and the like): the
   // whole picture lifts, so even its darkest pixel is bright, while a normal scene always
   // has near-black outlines somewhere. Follow that in the margins and on the bottom screen.
+  // Every pixel is checked (stopping at the first dark one, usually within a few rows): a
+  // sparse grid could miss all the outlines on a bright map like Onett's grass, and as the
+  // camera scrolled it did on some frames but not others, flickering the lower screen green.
+  // A real fade also builds up over many frames, so one frame alone never counts.
   {
-    int minLum = 255; long r = 0, g = 0, b = 0, total = 0;
-    for (int y = 4; y < 224; y += 11)
-      for (int x = wideExtra_ + 3; x < wideExtra_ + 256; x += 9) {
-        uint32_t p = top_[y * topW_ + x];
-        int pr = p >> 16 & 255, pg = p >> 8 & 255, pb = p & 255;
-        minLum = std::min(minLum, (pr + pg + pb) / 3);
-        r += pr; g += pg; b += pb; total++;
+    int minLum = 255;
+    for (int y = 0; y < 224 && minLum > 36; y++) {
+      const uint32_t* row = &top_[y * topW_ + wideExtra_];
+      for (int x = 0; x < 256; x++) {
+        uint32_t p = row[x];
+        int l = ((p >> 16 & 255) + (p >> 8 & 255) + (p & 255)) / 3;
+        if (l < minLum) { minLum = l; if (l <= 36) break; }
       }
-    fadeMix_ = std::max(0, std::min(256, (minLum - 36) * 256 / (200 - 36)));
+    }
+    fadeFrames_ = minLum > 36 ? fadeFrames_ + 1 : 0;
+    fadeMix_ = fadeFrames_ >= 2 ? std::max(0, std::min(256, (minLum - 36) * 256 / (200 - 36))) : 0;
+    long r = 0, g = 0, b = 0, total = 0;
+    if (fadeMix_ > 0)   // the colour it fades to: the picture's average
+      for (int y = 4; y < 224; y += 11)
+        for (int x = wideExtra_ + 3; x < wideExtra_ + 256; x += 9) {
+          uint32_t p = top_[y * topW_ + x];
+          r += p >> 16 & 255; g += p >> 8 & 255; b += p & 255; total++;
+        }
     // Only during play: the boot intro's TV static and white flash, the title and the file
     // select are bright everywhere too, and would tint the black 4:3 margins (green).
     if (!patches_.inGame() || startFlow_) fadeMix_ = 0;
