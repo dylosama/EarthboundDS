@@ -109,8 +109,9 @@ class Engine {
   int preBattle_ = 0;           // frames left of the pre-battle swirl (no battle yet)
   int swirlX_ = 0, swirlY_ = 0; // where the party was when the swirl last ran
   int prePhase_ = 0, swirlRun_ = 0;   // the pre-battle phase (1 swirl, 2 fading out) and the swirl's length so far
-  uint16_t cmdTiles_[8 * 24] = {};
-  uint16_t cmdRecs_[5][8 * 24] = {};   // each member's command window as last seen (0: anyone else)
+  static constexpr int kCmdW = 32;   // command window record: BG3 rows 0-7, all 32 columns (a 7-command window reaches column 28)
+  uint16_t cmdTiles_[8 * kCmdW] = {};
+  uint16_t cmdRecs_[5][8 * kCmdW] = {};   // each member's command window as last seen (0: anyone else)
   std::vector<int> cmdLabels_;  // cells of cmdTiles_ holding the window's own text tiles
   bool bg3Battle_ = false;      // hide battle windows on the top screen (applyBg3Mask)
   bool bg3List_ = false;        // ... including the Goods/PSI list rows

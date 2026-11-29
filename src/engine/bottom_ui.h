@@ -232,7 +232,7 @@ class BottomUI {
   void drawVictory(Canvas& c, uint64_t frame);
   void drawDefeated(Canvas& c, uint64_t frame);
   int defeatT_ = 0;             // frames the Defeated screen has been up (fade in)
-  void drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w, int h, uint64_t frame, bool enabled);
+  void drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w, int h, uint64_t frame, bool enabled, bool tight = false);
   void drawPad(Canvas& c, int y);
   void drawItemCard(Canvas& c, int x, int y, int w, int h, int itemId);
   Settings settings_;

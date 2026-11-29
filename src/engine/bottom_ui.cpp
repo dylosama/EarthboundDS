@@ -845,7 +845,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     int ly = 4 + H + 6;
     c.fill(0, ly - 2, c.w(), c.h() - ly + 2, 0x0e0b1c);
     drawMenuItems(c, b.list, 4, ly, c.w() - 8, c.h() - ly - 4, frame, true);
-  } else if (!b.cmd.items.empty()) drawMenuItems(c, b.cmd, 4, cy, c.w() - 8, cmdH, frame, b.menu);
+  } else if (!b.cmd.items.empty()) drawMenuItems(c, b.cmd, 4, cy, c.w() - 8, cmdH, frame, b.menu, true);
   else {
     std::string t = "Waiting for the battle...";
     c.text((c.w() - c.textWidth(t)) / 2, cy + cmdH / 2 - 6, t, col::dim);
@@ -945,7 +945,7 @@ static const char* itemKind(const ItemInfo& it);
 // window). A tapped choice goes to the engine, which moves the game's cursor there
 // and confirms, so the game does everything as usual (sounds, prompts, checks).
 
-void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w, int h, uint64_t frame, bool enabled) {
+void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w, int h, uint64_t frame, bool enabled, bool tight) {
   (void)frame;
   std::vector<int> xs, ys;
   for (auto& it : m.items) {
@@ -961,7 +961,9 @@ void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w
   // One text size for the whole menu: large only when every label fits large.
   bool menuBig = bh >= 34;
   for (const auto& it : m.items) {
-    int room = bw - 16 - (it.itemId ? 2 + 16 * (bh >= 40 ? 2 : 1) : 0);
+    // (tight: the battle commands, centred labels that may run close to the edges, so a
+    // seven-command window's four columns keep the large text)
+    int room = bw - (tight && !it.itemId ? 6 : 16) - (it.itemId ? 2 + 16 * (bh >= 40 ? 2 : 1) : 0);
     if (c.textWidth(it.label, 2) > room) menuBig = false;
   }
   for (int i = 0; i < (int)m.items.size(); i++) {
@@ -992,7 +994,7 @@ void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w
     }
     int lw = c.textWidth(it.label, sc);
     int lx = it.itemId ? tx : m.goods ? x + 12 + 16 * (bh >= 40 ? 2 : 1) : x + (bw - costW - lw) / 2;
-    c.setClip(x, y, x + bw - 4 - costW, y + bh);
+    c.setClip(x, y, x + bw - (tight ? 2 : 4) - costW, y + bh);
     c.text(lx, y + (bh - 13 * sc) / 2, it.label, tc, sc);
     c.resetClip();
     if (enabled) hit(x, y, bw, bh, HMenuItem, it.slot);
@@ -1256,7 +1258,7 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
     std::string t = nx < 0 ? std::string("(top level)") : fmt("(%d to next level)", nx);
     c.text(ex + 8, y0 + 4, t, 0x6aa8ff);
   }
-  c.text(10, y0 + 18, fmt("HP %d/%d    PP %d/%d", ci.hp, ci.maxHp, ci.pp, ci.maxPp), col::text);
+  c.text(10, y0 + 18, ci.maxPp > 0 ? fmt("HP %d/%d    PP %d/%d", ci.hp, ci.maxHp, ci.pp, ci.maxPp) : fmt("HP %d/%d", ci.hp, ci.maxHp), col::text);   // Jeff has no PP
   c.fill(8, y0 + 34, c.w() - 16, 1, col::dim);
   static const char* sn[7] = {"Offense", "Defense", "Speed", "Guts", "Vitality", "IQ", "Luck"};
   int sv[7] = {ci.offense, ci.defense, ci.speed, ci.guts, ci.vitality, ci.iq, ci.luck};

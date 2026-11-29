@@ -101,11 +101,12 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   map_.load(mapPath_);
   {   // the battle command window, as last seen (see updateBattle)
     // Seen windows first; a member never seen yet starts from the recorded layout.
-    std::memcpy(cmdRecs_, kDefaultCmdRecs, sizeof cmdRecs_);
+    for (int k = 0; k < 5; k++)   // (recorded 24 columns wide)
+      for (int y = 0; y < 8; y++) for (int x = 0; x < 24; x++) cmdRecs_[k][y * kCmdW + x] = kDefaultCmdRecs[k][y * 24 + x];
     auto c = readFile(saveDir_ + "/battlecmd.bin");
-    auto used = [](const uint16_t* r) { return std::any_of(r, r + 8 * 24, [](uint16_t t) { return t != 0; }); };
+    auto used = [](const uint16_t* r) { return std::any_of(r, r + 8 * kCmdW, [](uint16_t t) { return t != 0; }); };
     if (c.size() == sizeof cmdRecs_)
-      for (int k = 0; k < 5; k++) { const uint16_t* r = (const uint16_t*)c.data() + k * 8 * 24; if (used(r)) std::memcpy(cmdRecs_[k], r, sizeof cmdRecs_[k]); }
+      for (int k = 0; k < 5; k++) { const uint16_t* r = (const uint16_t*)c.data() + k * 8 * kCmdW; if (used(r)) std::memcpy(cmdRecs_[k], r, sizeof cmdRecs_[k]); }
     for (int k = 4; k >= 0; k--) if (used(cmdRecs_[k])) { std::memcpy(cmdTiles_, cmdRecs_[k], sizeof cmdTiles_); cmdEver_ = true; }
     findCmdLabels();
   }
@@ -636,14 +637,14 @@ bool Engine::updateBattle() {
   if (cmd) {
     const int slot = lastActive_ >= 1 && lastActive_ <= 4 ? lastActive_ : 0;   // each member has a window of their own
     uint16_t* was = cmdRecs_[slot];
-    for (int y = 0; y < 8; y++) for (int x = 0; x < 24; x++) cmdTiles_[y * 24 + x] = tile(x, y);
+    for (int y = 0; y < 8; y++) for (int x = 0; x < kCmdW; x++) cmdTiles_[y * kCmdW + x] = tile(x, y);
     cmdRecorded_ = cmdEver_ = true;
     findCmdLabels();
     // Kept for the next run too: the first menu of the first battle after starting the app
     // is drawn a frame before it takes input, and without a record it showed for that frame.
     bool changed = false;   // (the cursor moving or blinking is no change)
     auto isCursor = [](uint16_t t) { t &= 0x3ff; return t == 0x041 || t == 0x051 || t == 0x28d || t == 0x29d; };
-    for (int i = 0; i < 8 * 24 && !changed; i++) changed = was[i] != cmdTiles_[i] && !isCursor(was[i]) && !isCursor(cmdTiles_[i]);
+    for (int i = 0; i < 8 * kCmdW && !changed; i++) changed = was[i] != cmdTiles_[i] && !isCursor(was[i]) && !isCursor(cmdTiles_[i]);
     if (changed) {
       std::memcpy(was, cmdTiles_, sizeof cmdTiles_);
       if (!saveDir_.empty()) writeFileAtomicLater(saveDir_ + "/battlecmd.bin", std::string((const char*)cmdRecs_, sizeof cmdRecs_));
@@ -807,7 +808,7 @@ void Engine::applyBg3Mask() {
     return;
   }
   uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
-  auto tile = [&](int i) { return ppu->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff]; };
+  auto tile = [&](int i) { return ppu->vram[(map + i)  & 0x7fff]; };
   std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
   std::memset(ppu->bg3CellSwap, 0, sizeof ppu->bg3CellSwap);
   for (int y = bg3List_ ? 0 : 14; y < 28; y++)   // the HP/PP boxes (the active one rises a little)
@@ -852,20 +853,20 @@ void Engine::applyBg3Mask() {
   // each turn. Its tiles are kept from the last battle too, for a battle's first menu.
   if (!cmdEver_) return;
   int recN = 0, same = 0;
-  for (int i = 0; i < 8 * 24; i++)
+  for (int i = 0; i < 8 * kCmdW; i++)
     if (cmdTiles_[i]) { recN++; same += tile(i) == cmdTiles_[i]; }
   bool whole = recN > 0 && same * 10 >= recN * 9;
   // Another member's window (the turn passed on): switch to their record.
   for (int k = 0; k < 5 && !whole; k++) {
     int n = 0, s = 0;
-    for (int i = 0; i < 8 * 24; i++) if (cmdRecs_[k][i]) { n++; s += tile(i) == cmdRecs_[k][i]; }
+    for (int i = 0; i < 8 * kCmdW; i++) if (cmdRecs_[k][i]) { n++; s += tile(i) == cmdRecs_[k][i]; }
     if (n > 0 && s * 10 >= n * 9) { std::memcpy(cmdTiles_, cmdRecs_[k], sizeof cmdTiles_); findCmdLabels(); whole = true; }
   }
   if (!whole && (!cmdRecorded_ || !choosing_)) return;
   // The command window (or part of it, as the game puts it back when the target prompt
   // closes): its left border, or at least two of its own label tiles, still in place.
   bool present = true;
-  for (int y = 2; y <= 5 && present; y++) present = tile(y * 24 + 1) == cmdTiles_[y * 24 + 1];
+  for (int y = 2; y <= 5 && present; y++) present = tile(y * kCmdW + 1) == cmdTiles_[y * kCmdW + 1];
   int labels = 0;
   for (int i : cmdLabels_) labels += tile(i) == cmdTiles_[i];
   if (!present && labels < 2) return;
@@ -873,8 +874,8 @@ void Engine::applyBg3Mask() {
   // changes once the menu is left, so it counts too). Only those joined, cell to cell, to its
   // own label text are hidden: a window drawn over it (the target prompt) can share blank and
   // border tiles at the same spots, and must not get holes.
-  std::vector<char> match(8 * 24, 0), keep(8 * 24, 0);
-  for (int i = 0; i < 8 * 24; i++) {
+  std::vector<char> match(8 * kCmdW, 0), keep(8 * kCmdW, 0);
+  for (int i = 0; i < 8 * kCmdW; i++) {
     int rec = cmdTiles_[i] & 0x3ff;
     bool cursor = rec == 0x041 || rec == 0x051 || rec == 0x28d || rec == 0x29d;
     match[i] = cursor || tile(i) == cmdTiles_[i];
@@ -884,17 +885,17 @@ void Engine::applyBg3Mask() {
   std::vector<int> q;
   for (int l : cmdLabels_) if (tile(l) == cmdTiles_[l] && !keep[l]) { keep[l] = 1; q.push_back(l); }
   for (size_t k = 0; k < q.size(); k++) {
-    int i = q[k], x = i % 24, y = i / 24;
-    const int nb[4] = {x > 0 ? i - 1 : -1, x < 23 ? i + 1 : -1, y > 0 ? i - 24 : -1, y < 7 ? i + 24 : -1};
+    int i = q[k], x = i % kCmdW, y = i / kCmdW;
+    const int nb[4] = {x > 0 ? i - 1 : -1, x < kCmdW - 1 ? i + 1 : -1, y > 0 ? i - kCmdW : -1, y < 7 ? i + kCmdW : -1};
     for (int j : nb) if (j >= 0 && match[j] && !keep[j]) { keep[j] = 1; q.push_back(j); }
   }
-  for (int i = 0; i < 8 * 24; i++) if (keep[i]) ppu->bg3CellMask[(i / 24) * 32 + i % 24] = 1;
+  for (int i = 0; i < 8 * kCmdW; i++) if (keep[i]) ppu->bg3CellMask[i] = 1;
   // A window drawn over it (the target prompt) starts with the game's corner for one
   // overlapping another window: the outside of the curve filled black like the window under
   // it. With that window hidden, it gets the plain rounded corner.
-  for (int i = 0; i < 8 * 24; i++) {
+  for (int i = 0; i < 8 * kCmdW; i++) {
     uint16_t t = tile(i);
-    if (!keep[i] && (t & 0x3ff) == 0x013) ppu->bg3CellSwap[(i / 24) * 32 + i % 24] = (uint16_t)((t & ~0x3ff) | 0x010);
+    if (!keep[i] && (t & 0x3ff) == 0x013) ppu->bg3CellSwap[i] = (uint16_t)((t & ~0x3ff) | 0x010);
   }
 }
 
@@ -1479,7 +1480,7 @@ std::pair<int, int> Engine::cmdLabelsShown() const {
   uint16_t map = p->bgLayer[p->textLayer].tilemapAdr;
   int n = 0;
   for (int i : cmdLabels_)
-    n += p->vram[(map + (i / 24) * 32 + i % 24) & 0x7fff] == cmdTiles_[i] ? (p->bg3CellMaskOn && p->bg3CellMask[(i / 24) * 32 + i % 24] ? 1000 : 1) : 0;   // shown + 1000 * hidden
+    n += p->vram[(map + i)  & 0x7fff] == cmdTiles_[i] ? (p->bg3CellMaskOn && p->bg3CellMask[i] ? 1000 : 1) : 0;   // shown + 1000 * hidden
   return {n, (int)cmdLabels_.size()};
 }
 }  // namespace ebt
@@ -1512,7 +1513,7 @@ void Engine::findCmdLabels() {
   std::map<int, int> uses;
   for (uint16_t t : cmdTiles_) uses[t & 0x3ff]++;
   cmdLabels_.clear();
-  for (int i = 0; i < 8 * 24; i++) {
+  for (int i = 0; i < 8 * kCmdW; i++) {
     int t = cmdTiles_[i] & 0x3ff;
     bool cursor = t == 0x041 || t == 0x051 || t == 0x28d || t == 0x29d;
     if (t && !cursor && uses[t] == 1) cmdLabels_.push_back(i);
