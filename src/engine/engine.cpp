@@ -461,6 +461,25 @@ bool Engine::updateBattle() {
   // Battle backgrounds repeat seamlessly side to side (the game scrolls them round), so let
   // them fill the widescreen margins; text windows stay out.
   if (battle) ppu->wideWrap = battleBg_;
+  // The screen gone dark mid-battle, its code paused a moment (the final battle blanks the
+  // screen and swaps backgrounds as the foe changes shape): still the same battle. Not after
+  // a win or with the party down: those leave the battle as the game does.
+  // (After a battle ends the screen also goes dark, but with the field's maps going back in.)
+  bool battleMaps = !ppu->bgLayer[0].tilemapWider &&
+      ((ppu->mode == 1 && ppu->bgLayer[0].tilemapAdr == 0x5800 && ppu->bgLayer[1].tilemapAdr == 0x5c00) ||
+       (ppu->mode == 0 && ppu->bgLayer[1].tilemapAdr == 0x5800 && ppu->bgLayer[2].tilemapAdr == 0x5c00));
+  bool dark = (ppu->forcedBlank || ppu->brightness == 0) && battleMaps;
+  bool partyDown = true;
+  for (int s = 0; s < kMaxParty && partyDown; s++) {
+    int id = game_.partyMember(s);
+    if (id >= 1 && id <= 4 && game_.character(id).status[0] != 1) partyDown = false;
+  }
+  if (!battle && dark && battleGone_ == 0 && !battleWon_ && !partyDown && patches_.battleCodeAge() <= 120) {
+    battleMenu_ = false;
+    bg3Battle_ = false;
+    ppu->bg3CellMaskOn = false;
+    return true;
+  }
   if (!battle) {
     battleMenu_ = false;
     bg3Battle_ = false;

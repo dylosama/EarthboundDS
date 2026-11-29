@@ -45,6 +45,16 @@ static void recordFrame() {
   gzwrite(recF, audio, sizeof audio);
 }
 static void frame() {
+  static const bool god = getenv("GOD") != nullptr;   // tests: the party's HP kept full
+  if (god) {
+    uint8_t* r = snes->ram;
+    auto w16 = [&](uint32_t a, int v) { r[a] = (uint8_t)v; r[a + 1] = (uint8_t)(v >> 8); };
+    for (int s = 0; s < 8; s++) {
+      uint32_t b = 0x9FAC + s * 0x4E;
+      if (r[b + 0x0C] && r[b + 0x0E] == 0) { w16(b + 0x11, 900); w16(b + 0x13, 900); for (int k = 0; k < 7; k++) r[b + 0x1D + k] = 0; }
+    }
+    for (int id = 0; id < 4; id++) { uint32_t c = 0x99CE + 95 * id; w16(c + 69, 900); w16(c + 71, 900); for (int k = 0; k < 7; k++) r[c + 14 + k] = 0; }
+  }
   eng.runFrame();
   eng.audio(audio, 800);
   recordFrame();
@@ -111,6 +121,22 @@ int main(int argc, char** argv) {
     else if (cmd == "winm") { Ppu* p = snes->ppu; for (int y = 41; y < 190; y += 12) printf("  y%3d e1 %d..%d\n", y, ppu_windowEdge(p, 0, true, y), ppu_windowEdge(p, 0, false, y));
       printf("  raw"); for (int y = 44; y < 62; y++) printf(" %d", p->winEdges[0][0][y]); printf("\n"); }
     else if (cmd == "win") { Ppu* p = snes->ppu; printf("win clip%d prevent%d", p->clipMode, p->preventMathMode); for (int i = 0; i < 6; i++) printf(" L%d:%d%d%d%d m%d mw%d sw%d", i, p->windowLayer[i].window1enabled, p->windowLayer[i].window1inversed, p->windowLayer[i].window2enabled, p->windowLayer[i].window2inversed, p->windowLayer[i].maskLogic, i < 5 ? p->layer[i].mainScreenWindowed : 0, i < 5 ? p->layer[i].subScreenWindowed : 0); printf("\n"); for (int y = 1; y < 225; y++) printf("  y%3d w1 %3d-%3d%c w2 %3d-%3d%c  e1 %d..%d e2 %d..%d\n", y, p->winEdges[0][0][y], p->winEdges[0][1][y], p->winEdges[0][2][y] ? ' ' : 'x', p->winEdges[1][0][y], p->winEdges[1][1][y], p->winEdges[1][2][y] ? ' ' : 'x', ppu_windowEdge(p, 0, true, y), ppu_windowEdge(p, 0, false, y), ppu_windowEdge(p, 1, true, y), ppu_windowEdge(p, 1, false, y)); }
+    else if (cmd == "autoplay") {   // autoplay frames [label]: in battle, Paula picks `label` (Pray) from the bottom screen; the rest mash A
+      int n; std::string want = "Pray"; is >> n >> want; int lastScr = -1, held = 0, cool = 0;
+      for (int f = 0; f < n; f++) {
+        const auto& bv = eng.ui().battleView();
+        int sc = (int)eng.ui().screen();
+        if (sc != lastScr) { printf("autoplay f%u screen %d blank %d bright %d foes %zu won %d\n", (unsigned)snes->frames, sc, snes->ppu->forcedBlank, snes->ppu->brightness, bv.foes.size(), bv.won); lastScr = sc; }
+        if (held > 0) { if (--held == 0) eng.setButton(btn.at("A"), false); }
+        else if (cool > 0) cool--;
+        else if (bv.menu && bv.active == 2 && sc == (int)ebt::Screen::Battle) {
+          for (const auto& it : bv.cmd.items) if (it.label == want) { eng.ui().chooseMenu(it.slot); printf("autoplay f%u chose %s\n", (unsigned)snes->frames, want.c_str()); cool = 12; break; }
+        }
+        else if (f % 10 == 0) { eng.setButton(btn.at("A"), true); held = 3; }
+        frame();
+      }
+      eng.setButton(btn.at("A"), false);
+    }
     else if (cmd == "bstate") { const auto& bv = eng.ui().battleView(); printf("bstate f%u screen %d won %d foes %zu\n", (unsigned)snes->frames, (int)eng.ui().screen(), bv.won, bv.foes.size()); }
     else if (cmd == "pcprof") {   // pcprof on | pcprof off file: the set of code addresses run in between
       std::string w, n; is >> w >> n;
@@ -446,6 +472,11 @@ int main(int argc, char** argv) {
           if (holdLeft == 0 && f % 7 == 0) { rng = rng * 1103515245 + 12345; held = btn.at(keys[(rng >> 16) % 10]); eng.setButton(held, true); holdLeft = 3; }
           frame();
           bool inB = eng.ui().screen() == ebt::Screen::Battle;
+          if (getenv("SCRLOG")) {   // each change of the bottom screen, with the game's picture state
+            static int last = -1; int sc = (int)eng.ui().screen();
+            if (sc != last) printf("g%d f%d screen %d blank %d bright %d mode %d bcage %u\n", g, f, sc, snes->ppu->forcedBlank, snes->ppu->brightness, snes->ppu->mode, eng.patches().battleCodeAge());
+            last = sc;
+          }
           {   // the battle message box: no jumps or blinks while it shows one page
             static ebt::WideBox::Geom pg; static bool pa = false; static int gap = 0, lastG = -1;
             if (lastG != g || f == 0) { pa = false; gap = 0; lastG = g; }
@@ -518,6 +549,7 @@ int main(int argc, char** argv) {
         for (int f = 0; f < nf; f++) {
           if (f % 12 == 8) eng.setButton(btn.at("A"), true); if (f % 12 == 11) eng.setButton(btn.at("A"), false);
           frame();
+          if (getenv("TXSHOT")) { int a0 = atoi(getenv("TXSHOT")); if (f >= a0 - 12 && f <= a0 + 12) { char nm[64]; snprintf(nm, sizeof nm, "tx%d_%03d", id, f); shot(nm); snprintf(nm, sizeof nm, "txb%d_%03d", id, f); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1); const auto g = eng.wideBox().geom(); printf("  f%d wide %d L%d T%d C%d R%d used %d pages %d\n", f, eng.wideBox().active(), g.left, g.top, g.cols, g.rows, g.used, g.pages); } }
           if (eng.ui().screen() == ebt::Screen::Battle || eng.patches().swirling()) {   // a battle (or a spiral): wait for foes; a spiral with none is a bug
             int k = 0; bool foes = false;
             for (; k < 300 && !foes; k++) { frame(); foes = !eng.ui().battleView().foes.empty(); }
