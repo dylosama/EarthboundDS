@@ -206,12 +206,14 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   hits_.clear();
   now_ = frame;
   if (screen_ != Screen::Defeated) defeatT_ = 0;
+  if (screen_ != Screen::Battle) { introArmed_ = true; introT_ = -1; }   // the next battle opens with the intro
   c.setFont(&g_.font());
   c.resetClip();
   if (screen_ == Screen::Ambient) { drawAmbient(c); return; }
   if (screen_ == Screen::Keyboard) { drawKeyboard(c, frame); return; }
   if (screen_ == Screen::Battle) {
     drawBattle(c, frame);
+    drawBattleIntro(c, frame);
     if (topBright_ < 15 && !battle_.won) c.blendAll(0, 256 - topBright_ * 256 / 15);   // fading in or out with the game
     return;
   }
@@ -669,6 +671,181 @@ void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
 // enemy in a column on the left standing on the same line, the meters to its right.
 static const int kBattleSpriteX = 12, kBattleSpriteW = 60, kBattleMeterX = 94;
 static int battleFeet(int H) { return 4 + H - 14; }
+
+// ---- Battle intro: "fighter A vs fighter B" ----
+// As a battle opens, the two sides slide in from the edges over a split, slanted backdrop
+// and a big VS slams down between them (a white flash, a short shake). It holds while the
+// game shows its opening text; the moment the player can act (the command menu, or the
+// enemy strikes first) the backdrop dissolves into the battle screen while the leader, the
+// enemy and the VS fly and shrink into their own places there, so the last frame of the
+// intro is the battle screen itself. A tap during the hold starts that hand-off at once.
+void BottomUI::drawBattleIntro(Canvas& c, uint64_t frame) {
+  const BattleView& b = battle_;
+  if (preBattle_) { introArmed_ = true; introT_ = -1; return; }
+  if (b.won) { introArmed_ = false; introT_ = -1; return; }
+  if (introArmed_) {   // a new battle: from the start, unless it is already waiting on the player
+    introArmed_ = false;
+    introOut_ = -1;
+    introT_ = (b.menu || b.list.active || b.foes.empty()) ? -1 : 0;
+    if (introT_ == 0) fx_.clear();
+  }
+  if (introT_ < 0) return;
+  const int kSlam = 14, kOut = 24;   // VS lands at kSlam + 3; the hand-off takes kOut frames
+  if (introOut_ < 0 && introT_ >= kSlam + 12 && (b.menu || b.list.active || !fx_.empty() || introT_ > 600))
+    introOut_ = 0;
+  if (introOut_ >= kOut || b.foes.empty()) { introT_ = -1; return; }
+  const int t = introT_;
+  if (topBright_ >= 15 || introOut_ >= 0) introT_++;   // starts once the game has faded the battle in
+  double p = 0;
+  if (introOut_ >= 0) {
+    p = (introOut_ + 1) / (double)kOut;
+    p = p * p * (3 - 2 * p);   // ease in and out
+    introOut_++;
+  }
+  const int W = c.w(), Hc = c.h();
+  if (introC_.w() != W || introC_.h() != Hc) introC_ = Canvas(W, Hc);
+  Canvas& ic = introC_;
+  ic.setFont(&g_.font());
+  ic.resetClip();
+
+  // the battle screen's own layout (as drawBattle), where everything lands
+  int members[4], m = 0;
+  for (int s = 0; s < kMaxParty && m < 4; s++) {
+    int id = g_.partyMember(s);
+    if (id >= 1 && id <= 4) members[m++] = id;
+  }
+  const int active = b.active ? b.active : (m ? members[0] : 1);
+  const int n = (int)b.foes.size();
+  const int gap = 30, pw = (W - 8 - gap) / 2, lx = 4, rx = W - 4 - pw;
+  const int rowH = n <= 4 ? 26 : 20;
+  const int H = std::min(184, std::max(118, n <= 1 ? 100 : 20 + n * rowH));
+  const int bw = gap - 2, bx = lx + pw + 1, by = 4 + H / 2 - 10;
+
+  // the two sides slide in; the VS lands with a flash and a shake
+  double e = 1 - std::pow(1 - std::min(1.0, t / 16.0), 3);
+  int offL = (int)((1 - e) * -W * 0.7), offR = (int)((1 - e) * W * 0.7);
+  int land = t - (kSlam + 3);
+  int shake = land >= 0 && land < 12 ? ((t & 1) ? 1 : -1) * (12 - land) / 3 : 0;
+
+  // backdrop: party blue on the left, the battle's own colour on the right, a slanted seam
+  ic.clear(0x0a0816);
+  const uint32_t l1 = 0x1c2766, l2 = 0x2a3a94, r1 = shade(b.tint, 0.38), r2 = shade(b.tint, 0.62);
+  for (int y = 0; y < Hc; y++) {
+    int seam = W / 2 + 28 - y * 56 / Hc;
+    int le = seam - 2 + offL, rs = seam + 2 + offR;
+    bool band = ((y + t / 2) / 8) & 1;
+    if (le > 0) ic.fill(0, y, le, 1, band ? l1 : shade(l1, 0.9));
+    if (rs < W) ic.fill(rs, y, W - rs, 1, band ? r1 : shade(r1, 0.9));
+    unsigned hsh = (unsigned)(y * 2654435761u) >> 24;   // speed lines: inward on both sides
+    if (hsh % 9 == 0) {
+      int len = 24 + hsh % 48, sp = 5 + hsh % 6;
+      int xl = (int)((hsh * 7 + t * sp) % (unsigned)(W / 2 + 80)) - 80;
+      ic.setClip(0, y, std::max(0, le), y + 1);
+      ic.fill(xl, y, len, 1, l2);
+      ic.setClip(std::min(W, std::max(0, rs)), y, W, y + 1);
+      ic.fill(W - xl - len, y, len, 1, r2);
+      ic.resetClip();
+    }
+    if (land >= 0) ic.fill(seam - 2 + shake, y, 4, 1, ((t / 6) & 1) ? 0xf8e8a0 : kCursor);
+  }
+
+  // where the leader and the enemy stand now: large in the intro, their battle-box places at the end
+  auto lerp = [&](double a, double z) { return (int)std::lround(a + (z - a) * p); };
+  const int feetY = Hc * 2 / 3 + 4;
+  const int heroX0 = W / 4;
+  const int heroScale = (int)std::lround(5 - 3 * p);
+  int ex0 = W * 3 / 4 - 78, ey0 = feetY - 150, ew0 = 156, eh0 = 150;
+  int ex1, ey1, ew1, eh1;
+  if (n == 1) { ex1 = rx + kBattleSpriteX; ey1 = 42; ew1 = kBattleSpriteW; eh1 = battleFeet(H) - 42; }
+  else { ex1 = rx + 12; ey1 = 11; ew1 = 22; eh1 = rowH - 2; }
+  const int vsX0 = W / 2, vsY0 = Hc * 2 / 5;
+
+  // the rest of each side stands behind, and fades with the backdrop
+  for (int i = m - 1, k = 0; i >= 0; i--) {
+    if (members[i] == active) continue;
+    const Image& sp = g_.sprite(heroSprite(members[i]), 2, (int)((frame / 14 + i) & 1));
+    int x = heroX0 - 46 - k * 30 + offL + shake, fy = feetY - 26 - k * 8;
+    ic.blit(sp, x - sp.w, fy - sp.h * 2, 2);
+    k++;
+  }
+  for (int i = std::min(n, 4) - 1; i >= 1; i--) {
+    const auto& f = b.foes[i];
+    ic.blitFit(enemyLook(f.id), W * 3 / 4 + 40 + (i - 1) * 26 + offR + shake, feetY - 106 - (i - 1) * 8, 70, 80, f.known ? 0 : 0x141020);
+  }
+
+  // names under each side
+  {
+    CharInfo ci = g_.character(active);
+    int nx = heroX0 + offL + shake;
+    outlined(ic, nx - ic.textWidth(ci.name, 2) / 2, feetY + 10, ci.name, 0xf7f7f7, 2);
+    std::string lv = fmt("Lv %d", ci.level);
+    outlined(ic, nx - ic.textWidth(lv) / 2, feetY + 40, lv, 0xd8d8d8);
+    std::string en = b.foes[0].name;
+    if (n > 1) {
+      bool same = true;
+      for (const auto& f : b.foes) same = same && f.name == en;
+      en += same ? fmt(" x%d", n) : fmt(" and %d more", n - 1);
+    }
+    int ecx = W * 3 / 4 + offR + shake, room = W / 2 - 16;
+    if (ic.textWidth(en, 2) - 2 <= room) outlined(ic, ecx - ic.textWidth(en, 2) / 2, feetY + 10, en, 0xf7f7f7, 2);
+    else {
+      int w1 = std::min(room, ic.textWidth(en));
+      ic.setClip(ecx - room / 2 - 1, 0, ecx + room / 2 + 1, Hc);
+      outlined(ic, ecx - w1 / 2, feetY + 16, en, 0xf7f7f7);
+      ic.resetClip();
+    }
+  }
+  if (land >= 0 && land < 8) ic.blendAll(0xffffff, (8 - land) * 26);   // the VS lands
+
+  // the backdrop over the battle screen: whole while the intro holds, dissolving in the hand-off
+  c.mix(ic, (int)std::lround(256 * (1 - p)));
+
+  // the leader, the enemy and the VS: on top, flying to their places as the backdrop goes
+  Canvas& d = c;
+  {
+    CharInfo ci = g_.character(active);
+    bool down = ci.status[0] == 1;
+    const Image& sp = g_.sprite(heroSprite(active), 2, down ? 0 : (int)((frame / 12) & 1));
+    // its top left: centred large in the intro, exactly where drawBattle puts it at the end
+    int x0 = heroX0 + offL + shake - sp.w * 5 / 2, x1 = lx + kBattleSpriteX + (kBattleSpriteW - sp.w * 2) / 2;
+    int y0 = feetY - sp.h * 5, y1 = battleFeet(H) - sp.h * 2;
+    d.blit(sp, lerp(x0, x1), lerp(y0, y1), heroScale, down);
+  }
+  {
+    const auto& f = b.foes[0];
+    int x = lerp(ex0 + offR + shake, ex1), y = lerp(ey0, ey1), w = lerp(ew0, ew1), h = lerp(eh0, eh1);
+    const Image& im = enemyLook(f.id);
+    if (p < 0.5 && im.w && im.h && im.w * 2 <= w && im.h * 2 <= h) {   // large: as big as fits, in whole steps
+      int s = std::max(2, std::min(w / im.w, h / im.h));
+      s = std::min(s, 4);
+      int ox = x + (w - im.w * s) / 2, oy = y + h - im.h * s;
+      for (int j = 0; j < im.h * s; j++)
+        for (int i = 0; i < im.w * s; i++) {
+          uint32_t px = im.px[(size_t)(j / s) * im.w + i / s];
+          if (px) d.fill(ox + i, oy + j, 1, 1, f.known ? (px & 0xffffff) : 0x141020);
+        }
+    } else d.blitFit(im, x, y, w, h, f.known ? 0 : 0x141020);
+  }
+  if (t >= kSlam) {
+    int k = t - kSlam;
+    int s0 = k == 0 ? 11 : k == 1 ? 9 : k == 2 ? 7 : 6;
+    int s = std::max(1, (int)std::lround(s0 - (s0 - 1) * p));
+    int bob = land >= 12 && p == 0 ? (int)((t / 16) % 2) : 0;
+    // top left: centred while big, the badge's own text position at the end
+    int x0 = vsX0 + shake - (d.textWidth("VS", s0) - s0) / 2, y0 = vsY0 + bob - 8 * s0;
+    int x = lerp(x0, bx + (bw - d.textWidth("VS")) / 2), y = lerp(y0, by + 3);
+    if (s >= 3) {   // a thick dark edge and a red drop shadow while it is big
+      for (int dy = -2; dy <= 2; dy++)
+        for (int dx = -2; dx <= 2; dx++)
+          if (dx || dy) d.text(x + dx + s, y + dy + s, "VS", 0x801818, s);
+      for (int dy = -2; dy <= 2; dy++)
+        for (int dx = -2; dx <= 2; dx++)
+          if (dx || dy) d.text(x + dx, y + dy, "VS", 0x101010, s);
+      uint32_t col = land >= 12 && (t / 10) % 6 == 0 ? 0xffffff : kCursor;
+      d.text(x, y, "VS", p > 0.6 ? 0xf06262 : col, s);
+    } else d.text(x, y, "VS", 0xf06262, s);
+  }
+}
 
 void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   const BattleView& b = battle_;
@@ -2189,6 +2366,7 @@ int* BottomUI::scrollVar() {
 }
 
 void BottomUI::tap(int x, int y) {
+  if (screen_ == Screen::Battle && introT_ >= 0 && introOut_ < 0) { introOut_ = 0; return; }   // a tap skips to the battle
   for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
     const Hit& h = *it;
     if (x < h.x || y < h.y || x >= h.x + h.w || y >= h.y + h.h) continue;

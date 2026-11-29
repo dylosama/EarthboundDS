@@ -227,6 +227,12 @@ class BottomUI {
   void drawAmbient(Canvas& c);
   void drawKeyboard(Canvas& c, uint64_t frame);
   void drawBattle(Canvas& c, uint64_t frame);
+  // Fighting-game style opening as a battle begins: the leader against the enemy with a big
+  // VS, held while the game shows its opening text, then flown into the battle screen.
+  void drawBattleIntro(Canvas& c, uint64_t frame);
+  bool introArmed_ = true;      // the next battle screen opens with the intro
+  int introT_ = -1, introOut_ = -1;   // intro frames shown (-1 none); frames into its hand-off
+  Canvas introC_{1, 1};
   BattleView battle_;
   int swirl_ = 0;               // battle transition frames left
   int swirlT_ = 0;              // swirl animation clock

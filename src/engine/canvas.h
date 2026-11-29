@@ -39,6 +39,17 @@ class Canvas {
       p = r << 16 | g << 8 | b;
     }
   }
+  void mix(const Canvas& o, int a256) {   // blend another canvas of the same size over this one
+    if (o.w_ != w_ || o.h_ != h_) return;
+    if (a256 >= 256) { px_ = o.px_; return; }
+    for (size_t i = 0; i < px_.size(); i++) {
+      uint32_t p = px_[i], q = o.px_[i];
+      uint32_t r = ((p >> 16 & 255) * (256 - a256) + (q >> 16 & 255) * a256) >> 8;
+      uint32_t g = ((p >> 8 & 255) * (256 - a256) + (q >> 8 & 255) * a256) >> 8;
+      uint32_t b = ((p & 255) * (256 - a256) + (q & 255) * a256) >> 8;
+      px_[i] = r << 16 | g << 8 | b;
+    }
+  }
   void rotateRowsUp(int n) {   // the top n rows move to the bottom, the rest up by n
     if (n <= 0 || n >= h_) return;
     std::vector<uint32_t> top(px_.begin(), px_.begin() + n * w_);
