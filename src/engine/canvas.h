@@ -50,6 +50,11 @@ class Canvas {
       px_[i] = r << 16 | g << 8 | b;
     }
   }
+  // rows y0..y1-1 out to a buffer and back (the Map tab holds its last picture through a door)
+  void copyRows(int y0, int y1, std::vector<uint32_t>& out) const { out.assign(px_.begin() + y0 * w_, px_.begin() + y1 * w_); }
+  void pasteRows(int y0, const std::vector<uint32_t>& in) {
+    if (y0 * w_ + (int)in.size() <= (int)px_.size()) std::copy(in.begin(), in.end(), px_.begin() + y0 * w_);
+  }
   void rotateRowsUp(int n) {   // the top n rows move to the bottom, the rest up by n
     if (n <= 0 || n >= h_) return;
     std::vector<uint32_t> top(px_.begin(), px_.begin() + n * w_);

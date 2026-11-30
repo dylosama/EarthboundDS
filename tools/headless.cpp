@@ -454,6 +454,29 @@ int main(int argc, char** argv) {
       int px = eng.game().posX(), py = eng.game().posY();
       printf("areashot %s want %d,%d pos %d,%d zone %02x area '%s'\n", name.c_str(), x, y, px, py, eng.game().sectorMusic(px, py) & 0xff, ebt::areaName(eng.game(), px, py).c_str());
     }
+    else if (cmd == "tpwatch") {   // tpwatch x y n name: the game's own teleport (with its fade) to x,y on the Map tab; each change of what the map draws, with a shot
+      int x, y, n; std::string name; is >> x >> y >> n >> name;
+      uint8_t* rom = snes->cart->rom;
+      const uint8_t dest[4] = {(uint8_t)(x / 8), (uint8_t)(x / 8 >> 8), (uint8_t)(y / 8), (uint8_t)(y / 8 >> 8)};
+      for (int i = 0; i < 4; i++) rom[0x15EBAB + i] = dest[i];
+      const uint8_t code[4] = {0x1f, 0x21, 0x00, 0x02};
+      for (int i = 0; i < 4; i++) rom[0x07c58f + i] = code[i];
+      eng.setButton(btn.at("START"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("START"), false); for (int i = 0; i < 30; i++) frame();
+      eng.ui().setTab(2);
+      eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false);
+      int last = -2, shots = 0;
+      for (int f = 0; f < n; f++) {
+        frame();
+        int k = eng.ui().mapKind();
+        if (k != last) {
+          printf("tpwatch %s f%d kind %d pos %d,%d bright %d\n", name.c_str(), f, k, eng.game().posX(), eng.game().posY(), snes->ppu->brightness);
+          if (shots < 8) writePng(name + "_" + std::to_string(shots++), eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1);
+          last = k;
+        }
+      }
+      writePng(name + "_end", eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1);
+      fflush(stdout);
+    }
     else if (cmd == "mapdump") {   // mapdump name: the explored world map (map pixels), music-zone borders in red
       std::string name; is >> name;
       const int W = 2048, H = 2560;

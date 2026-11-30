@@ -224,7 +224,7 @@ class BottomUI {
   const WorldMap* wmap_ = nullptr;
   IndoorPlan indoor_;           // the building the player is in (Map tab)
   int sceneX_ = -100000, sceneY_ = -100000, mapKind_ = -1;   // where that reading was taken
-  bool indoorScene_ = false, indoorSceneWas_ = false;   // the game is drawing an indoor (void-surrounded) area
+  bool indoorScene_ = false, indoorSceneWas_ = false, indoorSceneWas2_ = false;   // the game is drawing an indoor (void-surrounded) area
   uint64_t mapJumpAt_ = 0;      // the player last moved far at once (a door): the map settles first
   uint64_t indoorAt_ = 0;
   int indoorPX_ = -9999, indoorPY_ = -9999;
@@ -233,6 +233,8 @@ class BottomUI {
   double mapCX_ = 0, mapCY_ = 0; // view centre in world pixels when not following
   std::string mapSel_;           // mission whose flag was tapped
   bool mapPop_ = false;          // its card is up over the map
+  std::vector<uint32_t> mapFrozen_;   // the map's last picture, shown while a door settles
+  void drawMapFooter(Canvas& c);
   std::vector<std::string> pinIds_;
   std::vector<std::pair<int, int>> pinPos_;
   std::map<std::string, std::vector<std::vector<std::pair<int, int>>>> destCache_;   // routes per mission

@@ -2104,7 +2104,7 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   // rebuild at once on either, then often while it settles, so the plan is right from the
   // first frame (never the raw region where the game packs every building's rooms).
   bool jumped = std::abs(ppx - indoorPX_) > 64 || std::abs(ppy - indoorPY_) > 64;
-  if (jumped) mapJumpAt_ = frame;
+  if (jumped) { mapJumpAt_ = frame; mapFollow_ = true; mapPop_ = false; }   // through a door: back on the player
   bool settling = frame - mapJumpAt_ < 45;
   if (jumped || indoorScene_ != indoorSceneWas_ || frame - indoorAt_ >= (settling ? 3u : 30u)) {
     if (indoorScene_) indoor_.build(*wmap_, g_, ppx, ppy); else indoor_ = IndoorPlan();
@@ -2118,6 +2118,14 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   bool stale = std::abs(ppx - sceneX_) > 96 || std::abs(ppy - sceneY_) > 96;
   bool hold = (indoorScene_ && !inside) || (stale && frame - mapJumpAt_ < 300);
   mapKind_ = hold ? 0 : inside ? 1 : 2;
+  if (indoorScene_ != indoorSceneWas2_) { mapFollow_ = true; indoorSceneWas2_ = indoorScene_; }
+  // While it settles, the last picture stays up (where the player just was) rather than a
+  // blank: the new map replaces it in one step once it is ready.
+  if (hold && (int)mapFrozen_.size() == (bottom - top) * w) {
+    c.pasteRows(top, mapFrozen_);
+    drawMapFooter(c);
+    return;
+  }
   // A world position as drawn: indoors, moved with its room on the floor plan.
   const int S = WorldMap::kScale;
   auto onMap = [&](int wx, int wy, int& ox, int& oy) {
@@ -2246,6 +2254,13 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     c.panel(6, top + 6, bw, 22, col::panel, col::accent);
     c.text(16, top + 11, name, col::accent);
   }
+  c.copyRows(top, bottom, mapFrozen_);
+  drawMapFooter(c);
+}
+
+void BottomUI::drawMapFooter(Canvas& c) {
+  const int top = kContentY, foot = 30, bottom = c.h() - foot;
+  const int w = c.w(), h = bottom - top;
   // footer: the selected mission's line, or the first-time tip with its OK; zoom, recentre
   c.panel(0, bottom, w, foot, col::panel, col::border);
   const Objective* selObj = nullptr;
