@@ -473,6 +473,14 @@ int main(int argc, char** argv) {
       double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n;
       printf("plantime %d,%d rooms %d %.2f ms\n", x, y, plan.rooms(), ms);
     }
+    else if (cmd == "resumeshot") {   // resumeshot name: the title's bottom screen with "Continue where you left off"
+      std::string n; is >> n;
+      auto& ui = eng.ui(); auto was = ui.screen();
+      ui.setAmbient(0x000000, true); ui.setScreen(ebt::Screen::Ambient); ui.setResume(true);
+      ebt::Canvas cv(eng.bottomW(), eng.bottomH()); ui.draw(cv, 1000);
+      writePng(n, cv.data(), cv.w(), cv.h(), 2);
+      ui.setResume(false); ui.setScreen(was);
+    }
     else if (cmd == "doorb") {   // doorb x y DIR from to: walk DIR through a door from x,y; for each frame k from..to, press B at k: does a game menu open?
       int x, y, a, z; std::string dir; is >> x >> y >> dir >> a >> z;
       eng.saveState("doorb_base.st");

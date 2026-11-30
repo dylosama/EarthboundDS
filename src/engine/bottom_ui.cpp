@@ -91,12 +91,16 @@ void BottomUI::drawAmbient(Canvas& c) {
   int lum = (int)((ambient_ >> 16) & 0xff) * 3 + (int)((ambient_ >> 8) & 0xff) * 6 + (int)(ambient_ & 0xff);
   uint32_t fg = lum < 1280 ? 0x9a98b0 : 0x3a3850;
   if (resume_) {   // the app was closed mid-game: offer to pick up right there
-    int w = 300, h = 74, x = (c.w() - w) / 2, y = 128;
-    c.panel(x, y, w, h, kWin, kCursor);
-    std::string t = "Continue where you left off";
-    c.text(x + (w - c.textWidth(t)) / 2, y + 14, t, kCursor);
-    std::string s = "Back to the moment you closed the game";
-    c.text(x + (w - c.textWidth(s)) / 2, y + 40, s, kWinText);
+    // in the pop-ups' style (see drawToast): accent edge and bar, heading top left, a tap
+    // hint top right, the text under it
+    const uint32_t acc = 0xf8cf4a;
+    int w = c.w() - 16, x = 8, h = 26 + 13 + 6, y = 132;
+    c.panel(x, y, w, h, 0x15122a, acc);
+    c.fill(x + 3, y + 3, 4, h - 6, acc);
+    c.text(x + 12, y + 4, "Continue where you left off", acc);
+    std::string tap = "Tap to resume";
+    c.text(x + w - 10 - c.textWidth(tap), y + 4, tap, col::dim);
+    c.text(x + 12, y + 20, "Back to the moment you closed the game.", col::text);
     hit(x, y, w, h, HStateLoad, kResumeSlot);
   }
   if (!resume_) drawImport(c, (c.w() - 300) / 2, 222, 300, fg);   // a save from another playthrough
