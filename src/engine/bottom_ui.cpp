@@ -253,7 +253,7 @@ void BottomUI::drawScreen(Canvas& c, uint64_t frame) {
   for (int y = 0; y < c.h(); y += 12)
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, col::bg2);
 
-  static const char* names[TabCount] = {"Party", "Goods", "Map", "Adventure", "Stats", "Cheats", "Settings"};
+  static const char* names[TabCount] = {"Party", "Goods", "Map", "Adventure", "Stats", "Settings"};
   for (int i = 0; i < TabCount; i++) {
     int x0 = i * c.w() / TabCount, x1 = (i + 1) * c.w() / TabCount;   // spread over the full width
     int x = x0 + 1, w = x1 - x0 - 2;
@@ -274,7 +274,6 @@ void BottomUI::drawScreen(Canvas& c, uint64_t frame) {
   else if (tab_ == TabMap) drawMap(c, frame);
   else if (tab_ == TabAdventure) drawAdventure(c);
   else if (tab_ == TabStats) drawStats(c);
-  else if (tab_ == TabCheats) drawCheats(c);
   else drawSettings(c);
   c.resetClip();
   drawToast(c, frame);
@@ -2802,7 +2801,7 @@ void BottomUI::drawStats(Canvas& c) {
 }
 
 void BottomUI::drawSettings(Canvas& c) {
-  static const char* pages[4] = {"Options", "Controls", "Save file", "Testing"};
+  static const char* pages[5] = {"Options", "Controls", "Cheats", "Save file", "Testing"};
   int np = setPages();
   if (settingsPage_ >= np) settingsPage_ = 0;
   for (int i = 0; i < np; i++) {
@@ -2814,7 +2813,8 @@ void BottomUI::drawSettings(Canvas& c) {
   }
   int top = kContentY + 24;
   if (settingsPage_ == 1) { drawControls(c); return; }
-  if (settingsPage_ == 2) {   // bring in a save from another playthrough
+  if (settingsPage_ == 2) { drawCheats(c, top); return; }
+  if (settingsPage_ == 3) {   // bring in a save from another playthrough
     c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
     c.text(12, top + 8, "Import a save file", col::accent);
     int lines = c.textWrap(12, top + 26, c.w() - 24,
@@ -2825,7 +2825,7 @@ void BottomUI::drawSettings(Canvas& c) {
     drawImport(c, 40, top + 26 + lines * 13 + 14, c.w() - 80, col::text);
     return;
   }
-  if (settingsPage_ == 3) {   // development builds only
+  if (settingsPage_ == 4) {   // development builds only
     c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
     c.text(12, top + 8, "Test save states", col::accent);
     c.textWrap(12, top + 26, c.w() - 24, "Snapshots of the whole game for testing. Load one from here, or from the title screen to skip the opening. They do not replace your real save.", col::dim);
@@ -2876,7 +2876,7 @@ void BottomUI::drawToolbox(Canvas& c, const std::vector<int>& items, int top) {
   std::string sub = jeff ? fmt("Jeff's IQ is %d. Each night he fixes the first one he can.", iq)
                          : std::string("Jeff hasn't joined yet. They wait here until he sleeps.");
   c.text(10, top + 19, sub, col::dim);
-  if (!settings_.cheatToolbox) c.text(10, top + 33, "The toolbox is off (Cheats): new broken items go to Goods.", col::hpLow);
+  if (!settings_.cheatToolbox) c.text(10, top + 33, "The toolbox is off (Settings > Cheats): broken items go to Goods.", col::hpLow);
   int ly = top + (settings_.cheatToolbox ? 36 : 50);
   if (items.empty()) {
     std::string m = "Empty. Broken items you find will land here.";
@@ -2907,18 +2907,16 @@ void BottomUI::drawToolbox(Canvas& c, const std::vector<int>& items, int top) {
 
 // Cheats: game changes some players like, each off until switched on. They take effect at
 // once (the next night, battle or step) and are kept with the other options.
-void BottomUI::drawCheats(Canvas& c) {
-  int top = kContentY;
+void BottomUI::drawCheats(Canvas& c, int top) {
   c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
-  c.text(12, top + 6, "Cheats", col::accent);
-  c.textWrap(12, top + 22, c.w() - 24, "Changes to the game's rules, for a smoother run. Off unless you switch them on; your save is not changed.", col::dim);
+  c.textWrap(12, top + 6, c.w() - 24, "Changes to the game's rules, for a smoother run. Off unless you switch them on; your save is not changed.", col::dim);
   struct Opt { bool* v; const char* name; const char* desc; } opts[] = {
       {&settings_.cheatJeff, "Jeff always repairs", "Each night Jeff fixes a broken item he is clever enough for (normally a 1 in 4 chance)."},
       {&settings_.cheatDrops, "Enemies always drop", "Every win brings the enemy's item, the rarest gear included (normally as little as 1 in 128)."},
       {&settings_.cheatWater, "Wade at full speed", "Walk through water as fast as on land."},
       {&settings_.cheatToolbox, "Jeff's toolbox", "Broken items go to a toolbox (Escargo Express storage) instead of Goods; Jeff fixes them overnight too. See Goods."},
   };
-  int y = top + 52;
+  int y = top + 36;
   for (int i = 0; i < 4; i++) {
     const Opt& o = opts[i];
     int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
@@ -2931,7 +2929,7 @@ void BottomUI::drawCheats(Canvas& c) {
     c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
     c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
     hit(6, y, c.w() - 12, h, HCheat, i);
-    y += h + 6;
+    y += h + 4;
   }
 }
 

@@ -15,7 +15,7 @@
 
 namespace ebt {
 
-enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabCheats, TabSettings, TabCount };
+enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabSettings, TabCount };
 
 // Player options (Settings tab), saved next to the game save.
 struct Settings {
@@ -28,7 +28,7 @@ struct Settings {
   bool modernControls = true;  // Start = menu, A = talk/check/confirm, B = back, hold B to run
   bool haptics = true;         // vibration on taps and big game moments
   bool tabsBottom = false;     // the companion's tabs along the lower edge instead of the top
-  // Cheats tab (all off by default; see cheats.h)
+  // Settings > Cheats (all off by default; see cheats.h)
   bool cheatJeff = false;      // Jeff repairs a broken item every night
   bool cheatDrops = false;     // enemies always leave their item
   bool cheatWater = false;     // full walking speed in water
@@ -279,7 +279,7 @@ class BottomUI {
   uint64_t now_ = 0, importArmUntil_ = 0, importMsgUntil_ = 0;   // frames
   std::string importMsg_;
   void drawImport(Canvas& c, int x, int y, int w, uint32_t textCol);
-  int setPages() const { return debugTools_ ? 4 : 3; }
+  int setPages() const { return debugTools_ ? 5 : 4; }
   // A battle box's name, as large as fits without touching the boxes in avoid (x0, y0, x1, y1).
   struct Area { int x0, y0, x1, y1; };
   void fitName(Canvas& c, int x, int maxW, const std::string& s, uint32_t col, std::initializer_list<Area> avoid);
@@ -333,7 +333,7 @@ class BottomUI {
   std::map<int, int> enemyFrame_;   // sprite group -> its fullest frame (dir * 2 + step)
   const Image& enemyLook(int id);
   void drawSettings(Canvas& c);
-  void drawCheats(Canvas& c);
+  void drawCheats(Canvas& c, int top);
   void drawToolbox(Canvas& c, const std::vector<int>& items, int top);
   Screen screen_ = Screen::Ambient;
   uint32_t ambient_ = 0;
