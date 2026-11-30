@@ -981,6 +981,9 @@ void Engine::noticeNewItems() {
 void Engine::chooseBottomScreen() {
   bool kbLoop = patches_.keyboardActive();
   Ppu* ppu = snes_->ppu;
+  // first, before any screen below returns early: a screen that follows the game's fades
+  // (the one after a lost battle among them) must not keep the last one it saw
+  ui_.setTopBright(ppu->forcedBlank ? 0 : ppu->brightness);
   // Fixed screens (file select, naming): a background that repeats side to side (the
   // checkerboard) wraps seamlessly, so let it fill the widescreen margins. A battle
   // background sets its own below.
@@ -1143,7 +1146,6 @@ void Engine::chooseBottomScreen() {
     if (prePhase_ == 2 && std::abs(px - swirlX_) + std::abs(py - swirlY_) > 96) preBattle_ = 0;
     if (preBattle_ <= 0) prePhase_ = 0;
   }
-  ui_.setTopBright(ppu->forcedBlank ? 0 : ppu->brightness);
   if (ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
     preBattle_ = 0; prePhase_ = 0;
     ui_.setPreBattle(0);

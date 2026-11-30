@@ -169,7 +169,8 @@ int main(int argc, char** argv) {
              avg(eng.topPixels(), (size_t)eng.topW() * eng.topH()), avg(eng.bottomPixels(), (size_t)eng.bottomW() * eng.bottomH()),
              snes->ppu->brightness, snes->ppu->forcedBlank, (int)eng.ui().screen(), eng.ui().preBattle(), bv.won, bv.menu);
     }
-    else if (cmd == "bstate") { const auto& bv = eng.ui().battleView(); printf("bstate f%u screen %d won %d foes %zu\n", (unsigned)snes->frames, (int)eng.ui().screen(), bv.won, bv.foes.size()); }
+    else if (cmd == "bstate") { const auto& bv = eng.ui().battleView(); printf("bstate f%u screen %d won %d foes %zu bright %d blank %d st1 %d hp1 %d\n", (unsigned)snes->frames, (int)eng.ui().screen(), bv.won, bv.foes.size(), snes->ppu->brightness, (int)snes->ppu->forcedBlank, eng.game().character(1).status[0], eng.game().character(1).hp);
+      { long s = 0; const uint32_t* bp = eng.bottomPixels(); int n = eng.bottomW() * eng.bottomH(); for (int i = 0; i < n; i++) s += (bp[i] >> 16 & 255) + (bp[i] >> 8 & 255) + (bp[i] & 255); printf("  bottom mean %ld\n", s / n / 3); } }
     else if (cmd == "pcprof") {   // pcprof on | pcprof off file: the set of code addresses run in between
       std::string w, n; is >> w >> n;
       if (w == "on") { pcBits.assign(0x200000, 0); if (snes->cpu->execHook != pcHook) { pcPrev = snes->cpu->execHook; snes->cpu->execHook = pcHook; } }
