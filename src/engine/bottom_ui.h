@@ -218,7 +218,8 @@ class BottomUI {
   void drawMap(Canvas& c, uint64_t frame);
   const WorldMap* wmap_ = nullptr;
   IndoorPlan indoor_;           // the building the player is in (Map tab)
-  bool indoorScene_ = false;    // the game is drawing an indoor (void-surrounded) area
+  bool indoorScene_ = false, indoorSceneWas_ = false;   // the game is drawing an indoor (void-surrounded) area
+  uint64_t mapJumpAt_ = 0;      // the player last moved far at once (a door): the map settles first
   uint64_t indoorAt_ = 0;
   int indoorPX_ = -9999, indoorPY_ = -9999;
   int mapZoom_ = 2;              // index into the zoom levels
@@ -275,6 +276,12 @@ class BottomUI {
   Image smashImg_, winImg_;
   int winW_ = 0;
   std::map<int, std::array<int, 4>> fxBox_;   // where each target's box is drawn (x, y, w, h)
+  // Enemies defeated: each flashes out where it stood; the last one flies up into YOU WON!
+  struct Defeat { int id = 0, x = 0, y = 0, w = 0, h = 0, hp = 0, t = 0, fly = -1; bool last = false; };
+  std::vector<Defeat> defeats_;
+  std::map<int, Defeat> foeSeen_;   // battler slot: where each standing enemy was drawn last
+  void trackDefeats(const BattleView& b);
+  void drawDefeats(Canvas& c, bool victory);
   void drawFx(Canvas& c);
   int drawStatus(Canvas& c, int x, int y, int maxW, const BattlerStatus& s, bool words);
   std::map<int, double> rollShown_;   // meter values as drawn (member id * 2 + 0 HP / 1 PP)

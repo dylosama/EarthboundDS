@@ -468,6 +468,7 @@ int main(int argc, char** argv) {
       fflush(stdout);
     }
     else if (cmd == "doortour") {   // doortour x0 y0 x1 y1 [frames]: walk into each door starting in the box; shots of both screens on the Map tab
+    else if (cmd == "doorfind") { int x, y, r; is >> x >> y >> r; for (auto& d : eng.game().doorLinks()) if (std::abs(d.dx - x) < r && std::abs(d.dy - y) < r) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }   // doorfind x y r: doors that lead near a point
       int x0, y0, x1, y1, nf = 150; is >> x0 >> y0 >> x1 >> y1 >> nf;
       eng.saveState("tour_base.st");
       int n = 0;

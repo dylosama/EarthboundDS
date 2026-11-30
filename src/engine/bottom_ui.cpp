@@ -222,7 +222,7 @@ void BottomUI::drawScreen(Canvas& c, uint64_t frame) {
   hits_.clear();
   now_ = frame;
   if (screen_ != Screen::Defeated) defeatT_ = 0;
-  if (screen_ != Screen::Battle) { introArmed_ = true; introT_ = -1; }   // the next battle opens with the intro
+  if (screen_ != Screen::Battle) { introArmed_ = true; introT_ = -1; defeats_.clear(); foeSeen_.clear(); }   // the next battle opens with the intro
   c.setFont(&g_.font());
   c.resetClip();
   if (screen_ == Screen::Ambient) { drawAmbient(c); return; }
@@ -900,13 +900,103 @@ void BottomUI::drawBattleIntro(Canvas& c, uint64_t frame) {
   }
 }
 
+// Where blitFit puts a picture inside a box: x, y, w, h.
+static std::array<int, 4> fitRect(const Image& im, int x, int y, int bw, int bh) {
+  if (!im.w || !im.h) return {x, y, 0, 0};
+  if (im.w * 2 <= bw && im.h * 2 <= bh) return {x + (bw - im.w * 2) / 2, y + bh - im.h * 2, im.w * 2, im.h * 2};
+  int f = 1;
+  while (im.w > bw * f || im.h > bh * f) f++;
+  int w = im.w / f, h = im.h / f;
+  return {x + (bw - w) / 2, y + bh - h, w, h};
+}
+
+// An enemy that left the field since the last frame was defeated (the game takes it away
+// once its HP is gone): it flashes out where it stood. The last one stays, flashing, until
+// the game's YOU WON!, then flies up into the banner.
+void BottomUI::trackDefeats(const BattleView& b) {
+  std::set<int> standing;
+  for (const auto& f : b.foes) standing.insert(f.slot);
+  for (auto it = foeSeen_.begin(); it != foeSeen_.end();) {
+    if (standing.count(it->first)) { ++it; continue; }
+    Defeat d = it->second;
+    d.t = 0;
+    d.last = b.foes.empty();
+    if (d.w > 0) defeats_.push_back(d);
+    it = foeSeen_.erase(it);
+  }
+}
+
+void BottomUI::drawDefeats(Canvas& c, bool victory) {
+  // its picture at any size: bottom centre at (cx, by), every lit pixel in one colour or its own
+  auto draw = [&](const Image& im, double cx, double by, double s, uint32_t solid, int gone = 0) {   // gone 0..4: dissolved quarters
+    int w = std::max(1, (int)std::lround(im.w * s)), h = std::max(1, (int)std::lround(im.h * s));
+    int x0 = (int)std::lround(cx - w / 2.0), y0 = (int)std::lround(by - h);
+    for (int j = 0; j < h; j++)
+      for (int i = 0; i < w; i++) {
+        uint32_t p = im.px[(size_t)std::min(im.h - 1, (int)(j / s)) * im.w + std::min(im.w - 1, (int)(i / s))];
+        if (p && ((i + 2 * j) & 3) >= gone) c.fill(x0 + i, y0 + j, 1, 1, solid ? solid : p & 0xffffff);
+      }
+  };
+  const int kFlash = 36, kFly = 28, kBurst = 14;
+  for (auto& d : defeats_) {
+    const Image& im = enemyLook(d.id);
+    if (!im.w || !im.h) { d.t = 1 << 20; continue; }
+    int t = d.t++;
+    double s0 = d.w / (double)im.w, cx0 = d.x + d.w / 2.0, by0 = d.y + d.h;
+    bool white = (t / 3) % 2 == 0;   // the game's defeat flash
+    if (!d.last) {   // others: flash, then sink away
+      if (t < kFlash) draw(im, cx0, by0, s0, white ? 0xffffff : 0);
+      else if (t < kFlash + 12) {
+        double k = 1 - (t - kFlash) / 12.0;
+        draw(im, cx0, by0, s0 * (0.4 + 0.6 * k), (t & 1) ? 0xffffff : 0x8a86a8);
+      }
+      continue;
+    }
+    if (!victory || d.fly < 0) {   // the last: flashing in its place until the victory screen
+      if (victory) d.fly = 0;
+      else { draw(im, cx0, by0, s0, white || t > kFlash ? ((t / 4) % 2 ? 0xffffff : 0xb8c8ff) : 0); continue; }
+    }
+    int f = d.fly++;
+    // up into the banner's place: the YOU WON! letters, centred near the top
+    double p = std::min(1.0, f / (double)kFly);
+    p = p * p * (3 - 2 * p);
+    double s1 = std::min(s0, 30.0 / im.h), cx1 = c.w() / 2.0, by1 = 4 + 30;
+    double cx = cx0 + (cx1 - cx0) * p, by = by0 + (by1 - by0) * p - std::sin(p * 3.14159) * 30, s = s0 + (s1 - s0) * p;
+    // on the way it turns from the flash into the banner's own blue (the game's YOU WON! colour)
+    auto mixc = [](uint32_t a, uint32_t b, double k) {
+      auto ch = [&](int sh) { return (uint32_t)std::lround(((a >> sh) & 255) * (1 - k) + ((b >> sh) & 255) * k) << sh; };
+      return ch(16) | ch(8) | ch(0);
+    };
+    const uint32_t blue = 0x7050f8, light = 0xa898ff;
+    if (f < kFly) {
+      double q = std::min(1.0, p * 1.25);   // settled on the blue a little before it lands
+      uint32_t flash = (f / 3) % 2 ? 0xffffff : 0xb8c8ff;
+      draw(im, cx, by, s, mixc(flash, (f / 3) % 2 ? light : blue, q));
+    } else if (f < kFly + kBurst) {   // lands: a burst in the banner's blues that fades into the letters
+      int k = f - kFly, r = 6 + k * 5;
+      uint32_t col = mixc(light, blue, k / (double)kBurst);
+      for (int a = 0; a < 24; a++) {
+        double ang = a * 3.14159 * 2 / 24;
+        int px = (int)std::lround(cx1 + std::cos(ang) * r * 1.6), py = (int)std::lround(by1 - im.h * s1 / 2 + std::sin(ang) * r * 0.7);
+        c.fill(px - 1, py - 1, 3 - k / 6, 3 - k / 6, col);
+      }
+      if (k < 8) draw(im, cx1, by1, s1 * (1 + k * 0.06), blue, k / 2);   // the blue shape dissolving into the letters
+    }
+  }
+  defeats_.erase(std::remove_if(defeats_.begin(), defeats_.end(), [](const Defeat& d) {
+    return d.last ? d.fly > 28 + 14 : d.t > 36 + 12;
+  }), defeats_.end());
+}
+
 void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   const BattleView& b = battle_;
   // The battle on its way: our spiral turns while the game's swirl runs, then holds, dimmed
   // like the field behind the game's, and fades out with the top screen.
+  if (preBattle_) { defeats_.clear(); foeSeen_.clear(); }
   if (preBattle_ == 1) { drawSwirl(c, 0); return; }
   if (preBattle_ == 2) { swirlT_--; drawSwirl(c, 0); c.blendAll(0, 150); return; }
-  if (b.won) { drawVictory(c, frame); return; }
+  trackDefeats(b);
+  if (b.won) { drawVictory(c, frame); drawDefeats(c, true); return; }
   c.clear(0x0e0b1c);
   for (int y = 0; y < c.h(); y += 12)
     for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
@@ -996,6 +1086,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     // standing on the member's line, its HP where the member's is
     const int feet = battleFeet(H), top = 42, nameW = pw - 28;
     c.blitFit(enemyLook(f.id), rx + kBattleSpriteX, top, kBattleSpriteW, feet - top, f.known ? 0 : 0x141020);   // a silhouette until defeated once
+    { auto r = fitRect(enemyLook(f.id), rx + kBattleSpriteX, top, kBattleSpriteW, feet - top); foeSeen_[f.slot] = {f.id, r[0], r[1], r[2], r[3], f.hp}; }
     uint32_t nc = f.target ? kCursor : 0xf7f7f7;
     // its HP on the same meter as the party's ("?" until defeated once)
     int dg = std::max(3, (int)std::to_string(std::max(f.maxHp, f.hp)).size());
@@ -1022,6 +1113,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       fxBox_[f.slot] = {rx + 8, y - 4, pw - 16, rowH};
       c.setClip(rx + 10, y - 3, rx + pw - 10, y + rowH - 5);
       c.blitFit(enemyLook(f.id), rx + 12, y - 3, 22, rowH - 2, f.known ? 0 : 0x141020);   // a small picture of it
+      { auto r = fitRect(enemyLook(f.id), rx + 12, y - 3, 22, rowH - 2); foeSeen_[f.slot] = {f.id, r[0], r[1], r[2], r[3], f.hp}; }
       c.setClip(rx + 10, y, rx + pw - 88, y + rowH);
       outlined(c, rx + 38, y + 1, f.name, tc);
       c.resetClip();
@@ -1122,6 +1214,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     std::string t = "Waiting for the battle...";
     c.text((c.w() - c.textWidth(t)) / 2, cy + cmdH / 2 - 6, t, col::dim);
   }
+  drawDefeats(c, false);
   drawFx(c);
 }
 
@@ -1946,7 +2039,13 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   wmap_->newPass();   // day or night may have changed since the last drawing
   // Indoors: only this building, its rooms stitched at their doors (see IndoorPlan).
   int ppx = g_.posX(), ppy = g_.posY();
-  if (frame - indoorAt_ >= 30 || std::abs(ppx - indoorPX_) > 64 || std::abs(ppy - indoorPY_) > 64) {
+  // Through a door the player jumps far and the game swaps indoor/outdoor a moment later:
+  // rebuild at once on either, then often while it settles, so the plan is right from the
+  // first frame (never the raw region where the game packs every building's rooms).
+  bool jumped = std::abs(ppx - indoorPX_) > 64 || std::abs(ppy - indoorPY_) > 64;
+  if (jumped) mapJumpAt_ = frame;
+  bool settling = frame - mapJumpAt_ < 45;
+  if (jumped || indoorScene_ != indoorSceneWas_ || frame - indoorAt_ >= (settling ? 3u : 30u)) {
     if (indoorScene_) indoor_.build(*wmap_, g_, ppx, ppy); else indoor_ = IndoorPlan();
     indoorAt_ = frame; indoorPX_ = ppx; indoorPY_ = ppy;
   }
@@ -1957,7 +2056,11 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     ox = wx; oy = wy;
     if (!inside) return true;
     int qx, qy;
+  indoorSceneWas_ = indoorScene_;
     if (!indoor_.toPlan(wx / S, wy / S, qx, qy)) return false;
+  // Not ready yet (indoors with no plan, or just through a door before the game says where):
+  // the plain backdrop for that moment rather than the wrong map.
+  bool hold = (indoorScene_ && !inside) || (settling && !indoorScene_ && frame - mapJumpAt_ < 20);
     ox = qx * S + wx % S; oy = qy * S + wy % S;
     return true;
   };
@@ -1973,7 +2076,7 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     int my = (int)std::floor(cmy + (y - midY) / z);
     for (int x = 0; x < w; x++) {
       int mx = (int)std::floor(cmx + (x - midX) / z);
-      int32_t v = inside ? indoor_.at(mx, my) : wmap_->at(mx, my);
+      int32_t v = hold ? -1 : inside ? indoor_.at(mx, my) : wmap_->at(mx, my);
       bool beyond = !inside && (mx < 0 || my < 0 || mx >= kWorldW / S || my >= kWorldH / S);
       bool chk = ((x >> 4) + (y >> 4)) & 1;
       c.fill(x, y, 1, 1, v >= 0 ? (uint32_t)v : beyond ? (chk ? 0x2c1424 : 0x24101c) : chk ? col::bg2 : col::bg);
