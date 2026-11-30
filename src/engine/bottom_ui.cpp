@@ -2112,9 +2112,12 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   }
   indoorSceneWas_ = indoorScene_;
   bool inside = indoorScene_ && indoor_.indoor();
-  // Not ready yet (indoors with no plan, or just through a door before the game says where):
-  // the plain backdrop for that moment rather than the wrong map.
-  bool hold = (indoorScene_ && !inside) || (settling && !indoorScene_ && frame - mapJumpAt_ < 20);
+  // Not ready yet: indoors with no plan, or through a door and the screen not read since
+  // (the reading waits for the door's fade, which can take a second). The plain backdrop
+  // for that moment rather than the wrong map. (Not forever: some scenes are never read.)
+  bool stale = std::abs(ppx - sceneX_) > 96 || std::abs(ppy - sceneY_) > 96;
+  bool hold = (indoorScene_ && !inside) || (stale && frame - mapJumpAt_ < 300);
+  mapKind_ = hold ? 0 : inside ? 1 : 2;
   // A world position as drawn: indoors, moved with its room on the floor plan.
   const int S = WorldMap::kScale;
   auto onMap = [&](int wx, int wy, int& ox, int& oy) {
@@ -2243,13 +2246,22 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     c.panel(6, top + 6, bw, 22, col::panel, col::accent);
     c.text(16, top + 11, name, col::accent);
   }
-  // footer: selected mission, zoom and recentre
+  // footer: the selected mission's line, or the first-time tip with its OK; zoom, recentre
   c.panel(0, bottom, w, foot, col::panel, col::border);
-  std::string sel;
-  for (auto& ch : guide_.chapters()) for (auto& ob : ch.objs) if (ob.id == mapSel_) sel = ob.text;
-  c.setClip(4, bottom, w - 116, c.h());
-  c.text(8, bottom + 7, sel.empty() ? std::string("Flags show where to go. Tap one to see the mission.") : sel, sel.empty() ? col::dim : col::text);
+  const Objective* selObj = nullptr;
+  for (auto& ch : guide_.chapters()) for (auto& ob : ch.objs) if (ob.id == mapSel_) selObj = &ob;
+  bool tip = !selObj && !settings_.mapHintDone;
+  int textRight = w - 116 - (tip ? 42 : 0);
+  c.setClip(4, bottom, textRight, c.h());
+  if (selObj) c.text(8, bottom + 7, selObj->text, col::text);
+  else if (tip) c.text(8, bottom + 7, "Flags show where to go. Tap one to see the mission.", col::dim);
   c.resetClip();
+  if (tip) {
+    int bx = w - 152, by = bottom + 4;
+    c.panel(bx, by, 36, 22, col::panelHi, col::accent);
+    c.text(bx + (36 - c.textWidth("OK")) / 2, by + 3, "OK", col::accent);
+    hit(bx, by, 36, 22, HMapHintOk, 0);
+  }
   struct B { const char* l; int kind, arg; } btn[3] = {{"-", HZoom, -1}, {"+", HZoom, 1}, {"Me", HRecenter, 0}};
   for (int i = 0; i < 3; i++) {
     int bx = w - 110 + i * 36, by = bottom + 4;
@@ -2257,6 +2269,46 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     c.panel(bx, by, 32, 22, on ? col::panelHi : col::panel, col::accent);
     c.text(bx + (32 - c.textWidth(btn[i].l)) / 2, by + 3, btn[i].l, col::accent);
     hit(bx, by, 32, 22, btn[i].kind, btn[i].arg);
+  }
+  // A tapped flag's mission, as a card over the map (the choice pop-up's look): what it is
+  // and what to do, nothing more. OK, or a tap anywhere on the map, puts it away.
+  if (mapPop_ && selObj) {
+    const Objective* main = selObj;
+    if (selObj->step()) for (auto& ch : guide_.chapters()) for (auto& ob : ch.objs) if (ob.id == selObj->parent) main = &ob;
+    c.setClip(0, top, w, bottom);
+    c.blendAll(0x000000, 110);
+    c.resetClip();
+    hit(0, top, w, h, HMapPopClose, 0);
+    const int cw = std::min(w - 40, 330), pad = 14;
+    std::string kind = main->side ? "Side mission" : "Main mission";
+    const std::string& title = main->title.empty() ? selObj->text : main->title;
+    bool sameText = selObj->text == title;
+    int titleH = std::min(2, c.textWrap(0, 0, cw - 2 * pad, title, 0, false, 14)) * 14;
+    int textH = sameText ? 0 : std::min(5, c.textWrap(0, 0, cw - 2 * pad, selObj->text, 0, false, 14)) * 14;
+    const int bh = 32;
+    int ch = pad + 14 + 4 + titleH + (textH ? 6 + textH : 0) + 12 + bh + pad;
+    int cx = (w - cw) / 2, cy = top + std::max(4, (h - ch) / 2);
+    c.panel(cx, cy, cw, ch, col::bg, col::accent);
+    int y = cy + pad;
+    c.text(cx + pad, y, kind, main->side ? col::sideC : col::mainC);
+    y += 18;
+    c.setClip(cx + pad, y, cx + cw - pad, y + titleH);
+    c.textWrap(cx + pad, y, cw - 2 * pad, title, col::accent, true, 14);
+    c.resetClip();
+    y += titleH;
+    if (textH) {
+      y += 6;
+      c.setClip(cx + pad, y, cx + cw - pad, y + textH);
+      c.textWrap(cx + pad, y, cw - 2 * pad, selObj->text, col::text, true, 14);
+      c.resetClip();
+      y += textH;
+    }
+    y += 12;
+    int bw = 96, bx = cx + (cw - bw) / 2;
+    c.panel(bx, y, bw, bh, col::panelHi, col::accent);
+    c.text(bx + (bw - c.textWidth("OK", 2)) / 2, y + (bh - 26) / 2, "OK", col::accent, 2);
+    hit(cx, cy, cw, ch, HMapPopClose, -1);   // taps on the card itself do nothing...
+    hit(bx, y, bw, bh, HMapPopClose, 0);     // ...but its OK
   }
 }
 
@@ -2773,11 +2825,13 @@ void BottomUI::tap(int x, int y) {
       case HSlot: goodsSel_ = goodsSel_ == h.arg ? -1 : h.arg; break;
       case HPin:
         if (h.arg < (int)pinIds_.size()) {   // select it and bring it into view
-          mapSel_ = pinIds_[h.arg]; mapFollow_ = false;
+          mapSel_ = pinIds_[h.arg]; mapFollow_ = false; mapPop_ = true;
           mapCX_ = pinPos_[h.arg].first; mapCY_ = pinPos_[h.arg].second;
         }
         break;
       case HZoom: mapZoom_ = std::clamp(mapZoom_ + h.arg, 0, 3); break;
+      case HMapHintOk: settings_.mapHintDone = true; settingsChanged_ = true; break;
+      case HMapPopClose: if (h.arg == 0) mapPop_ = false; break;
       case HRecenter: mapFollow_ = true; break;
       case HShowOnMap: {
         const Objective& o = guide_.chapters()[cur].objs[h.arg];

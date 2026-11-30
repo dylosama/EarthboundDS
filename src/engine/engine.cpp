@@ -50,6 +50,7 @@ static Settings readSettings(const std::string& path) {
     else if (k == "cheatDrops") s.cheatDrops = v;
     else if (k == "cheatWater") s.cheatWater = v;
     else if (k == "cheatToolbox") s.cheatToolbox = v;
+    else if (k == "mapHintDone") s.mapHintDone = v;
   }
   return s;
 }
@@ -58,7 +59,7 @@ static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
     << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom
-    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\n";
+    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\nmapHintDone " << s.mapHintDone << "\n";
   writeFileAtomicLater(path, f.str());
 }
 
@@ -1290,7 +1291,7 @@ void Engine::captureMap() {
   size_t black = 0;
   for (uint32_t p : mapBuf_) black += (p & 0xffffff) == 0;
   bool indoorScene = black * 100 >= mapBuf_.size() * 12;
-  ui_.setIndoorScene(indoorScene);
+  ui_.setIndoorScene(indoorScene, game_.posX(), game_.posY());
   map_.markKind((camX + xs) / k, (camY + ys) / k, cols, rows, indoorScene);
 }
 
@@ -1413,15 +1414,6 @@ void Engine::runFrame(bool shown) {
   driveEquip();
   driveMenu();
   if (ui_.takeSettingsChanged()) { applySettings(); writeSettings(setPath_, ui_.settings()); }
-  {   // Jeff's toolbox: say where an overnight repair from it went
-    ToolboxRepair r;
-    while (takeToolboxRepair(r)) {
-      std::string what = game_.itemName(r.from) + " is now " + game_.itemName(r.to);
-      if (r.wentTo == 0) ui_.toast("Fixed in the toolbox", what + ". No one has room, so it waits in the toolbox.");
-      else if (r.wentTo != 3) ui_.toast("Fixed from the toolbox", what + ", in " + game_.character(r.wentTo).name + "'s Goods (Jeff's are full).");
-      else ui_.toast("Fixed from the toolbox", what + ", in Jeff's Goods.");
-    }
-  }
   auto t0 = std::chrono::steady_clock::now();
   snes_->ppu->skipRender = !shown;   // fast-forward frames nobody sees: no drawing
   snes_runFrame(snes_);
@@ -1521,6 +1513,17 @@ void Engine::runFrame(bool shown) {
   haltFrames_ = patches_.halted() ? haltFrames_ + 1 : 0;
   if (haltFrames_ >= 60) powerOff_ = true;
   ui_.setPowerOffSaved(powerOffSaved_);
+  {   // Jeff's toolbox: say where an overnight repair from it went. Its own note is the
+      // only one: the fixed item counts as already seen, so no "You got an item!" follows.
+    ToolboxRepair r;
+    while (takeToolboxRepair(r)) {
+      std::string what = game_.itemName(r.from) + " is now " + game_.itemName(r.to);
+      if (r.wentTo == 0) ui_.toast("Fixed in the toolbox", what + ". No one has room, so it waits in the toolbox.");
+      else if (r.wentTo != 3) ui_.toast("Fixed from the toolbox", what + ", in " + game_.character(r.wentTo).name + "'s Goods (Jeff's are full).");
+      else ui_.toast("Fixed from the toolbox", what + ", in Jeff's Goods.");
+      if (r.wentTo != 0 && invKnown_) invPrev_[r.to]++;
+    }
+  }
   if (playing && frame_ % 10 == 0) noticeNewItems();
   if (playing) {
     tracker_.update(game_);

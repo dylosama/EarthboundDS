@@ -33,6 +33,7 @@ struct Settings {
   bool cheatDrops = false;     // enemies always leave their item
   bool cheatWater = false;     // full walking speed in water
   bool cheatToolbox = false;   // broken items go to a toolbox (Escargo Express storage)
+  bool mapHintDone = false;    // the Map tab's "Flags show where to go" line was dismissed
 };
 // Vibrations the app plays (the strongest asked for in a frame wins). Matches MainActivity.playHaptic.
 enum Haptic { HapNone, HapTick, HapClick, HapWin, HapHit, HapEncounter, HapSmash, HapMortal, HapLevelUp, HapDefeat };
@@ -193,7 +194,10 @@ class BottomUI {
   // Mission unlocks/completions: pop-up when the player is on another tab, badge on Adventure.
   void notify(const std::vector<GuideEvent>& ev);
   void setWorldMap(const WorldMap* m) { wmap_ = m; }
-  void setIndoorScene(bool v) { indoorScene_ = v; }
+  // Indoors or out, as read from the screen with the player at (x, y) (world pixels). It is
+  // read only once a door's fade has finished, so it is stale for a while after a door.
+  int mapKind() const { return mapKind_; }   // tests: last Map drawing, 0 held, 1 floor plan, 2 outdoor map
+  void setIndoorScene(bool v, int x, int y) { indoorScene_ = v; sceneX_ = x; sceneY_ = y; }
   const IndoorPlan& indoorPlan() const { return indoor_; }   // tests
   // Development builds: test save states (slots 1..3). takeStateRequest: +slot = save, -slot = load, 0 = none.
   void setDebugTools(bool on) { debugTools_ = on; }
@@ -211,7 +215,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -219,6 +223,7 @@ class BottomUI {
   void drawMap(Canvas& c, uint64_t frame);
   const WorldMap* wmap_ = nullptr;
   IndoorPlan indoor_;           // the building the player is in (Map tab)
+  int sceneX_ = -100000, sceneY_ = -100000, mapKind_ = -1;   // where that reading was taken
   bool indoorScene_ = false, indoorSceneWas_ = false;   // the game is drawing an indoor (void-surrounded) area
   uint64_t mapJumpAt_ = 0;      // the player last moved far at once (a door): the map settles first
   uint64_t indoorAt_ = 0;
@@ -227,6 +232,7 @@ class BottomUI {
   bool mapFollow_ = true;        // keep the player centred until the view is dragged
   double mapCX_ = 0, mapCY_ = 0; // view centre in world pixels when not following
   std::string mapSel_;           // mission whose flag was tapped
+  bool mapPop_ = false;          // its card is up over the map
   std::vector<std::string> pinIds_;
   std::vector<std::pair<int, int>> pinPos_;
   std::map<std::string, std::vector<std::vector<std::pair<int, int>>>> destCache_;   // routes per mission

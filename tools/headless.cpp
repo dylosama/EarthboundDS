@@ -518,6 +518,46 @@ int main(int argc, char** argv) {
       writePng(out, cv.data(), cv.w(), cv.h(), 2);
     }
     else if (cmd == "doorfind") { int x, y, r; is >> x >> y >> r; for (auto& d : eng.game().doorLinks()) if (std::abs(d.dx - x) < r && std::abs(d.dy - y) < r) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }   // doorfind x y r: doors that lead near a point
+    else if (cmd == "mapkind") {   // mapkind N: N frames on the Map tab; print what the map drew each time it changes (0 held, 1 floor plan, 2 outdoor)
+      int n; is >> n; int last = -2; eng.ui().setTab(2);
+      for (int f = 0; f < n; f++) { frame(); int k = eng.ui().mapKind(); if (k != last) { printf("mapkind f%d kind %d pos %d,%d bright %d\n", f, k, eng.game().posX(), eng.game().posY(), snes->ppu->brightness); last = k; } }
+      fflush(stdout);
+    }
+    else if (cmd == "doorflash") {   // doorflash x0 y0 x1 y1: walk into each door in the box with the Map tab open; per frame after the jump, what the map drew (outdoor map after entering = the flash)
+      int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1;
+      eng.saveState("flash_base.st");
+      int n = 0, bad = 0;
+      for (auto& d : eng.game().doorLinks()) {
+        if (d.sx < x0 || d.sx > x1 || d.sy < y0 || d.sy > y1) continue;
+        const char* dirs[4] = {"UP", "DOWN", "LEFT", "RIGHT"};
+        const int ox[4] = {0, 0, 12, -12}, oy[4] = {12, -12, 0, 0};
+        for (int k = 0; k < 4; k++) {
+          eng.loadState("flash_base.st"); eng.ui().setTab(2); frame();
+          snes->ram[0x9877] = d.sx + ox[k]; snes->ram[0x9878] = (d.sx + ox[k]) >> 8; snes->ram[0x987B] = d.sy + oy[k]; snes->ram[0x987C] = (d.sy + oy[k]) >> 8;
+          for (int f = 0; f < 4; f++) frame();
+          eng.setButton(btn.at(dirs[k]), true);
+          int jumpF = -1; std::string seq;
+          for (int f = 0; f < 240; f++) {
+            if (f == 30) eng.setButton(btn.at(dirs[k]), false);
+            frame();
+            if (jumpF < 0 && std::abs(eng.game().posX() - d.dx) < 40 && std::abs(eng.game().posY() - d.dy) < 40) jumpF = f;
+            if (jumpF >= 0) seq += (char)('0' + eng.ui().mapKind());
+          }
+          eng.setButton(btn.at(dirs[k]), false);
+          if (jumpF < 0) continue;
+          char fin = seq.empty() ? '?' : seq.back();
+          size_t first = seq.find_first_not_of('0');
+          bool flash = fin == '1' && seq.find('2') != std::string::npos;
+          bad += flash;
+          printf("door %d %d,%d -> %d,%d end %c held %zu %s\n", n, d.sx, d.sy, d.dx, d.dy, fin, first == std::string::npos ? seq.size() : first, flash ? "FLASH" : "ok");
+          if (flash) printf("   %s\n", seq.c_str());
+          break;
+        }
+        n++; fflush(stdout);
+      }
+      printf("doorflash %d doors, %d flashed\n", n, bad); fflush(stdout);
+      eng.loadState("flash_base.st");
+    }
     else if (cmd == "doortour") {   // doortour x0 y0 x1 y1 [frames]: walk into each door starting in the box; shots of both screens on the Map tab
       int x0, y0, x1, y1, nf = 150; is >> x0 >> y0 >> x1 >> y1 >> nf;
       eng.saveState("tour_base.st");
