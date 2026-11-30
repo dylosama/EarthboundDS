@@ -233,6 +233,7 @@ class BottomUI {
   double mapCX_ = 0, mapCY_ = 0; // view centre in world pixels when not following
   std::string mapSel_;           // mission whose flag was tapped
   bool mapPop_ = false;          // its card is up over the map
+  int mapDim_ = 0;                    // how dark the map is drawn (0..256): it fades with the top screen through doors
   std::vector<uint32_t> mapFrozen_;   // the map's last picture, shown while a door settles
   void drawMapFooter(Canvas& c);
   std::vector<std::string> pinIds_;

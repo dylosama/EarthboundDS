@@ -52,6 +52,15 @@ class Canvas {
   }
   // rows y0..y1-1 out to a buffer and back (the Map tab holds its last picture through a door)
   void copyRows(int y0, int y1, std::vector<uint32_t>& out) const { out.assign(px_.begin() + y0 * w_, px_.begin() + y1 * w_); }
+  void blendRows(int y0, int y1, uint32_t c, int a256) {   // blendAll, for rows y0..y1-1 only
+    for (int i = y0 * w_; i < y1 * w_ && i < (int)px_.size(); i++) {
+      uint32_t p = px_[i];
+      uint32_t r = ((p >> 16 & 255) * (256 - a256) + (c >> 16 & 255) * a256) >> 8;
+      uint32_t g = ((p >> 8 & 255) * (256 - a256) + (c >> 8 & 255) * a256) >> 8;
+      uint32_t b = ((p & 255) * (256 - a256) + (c & 255) * a256) >> 8;
+      px_[i] = r << 16 | g << 8 | b;
+    }
+  }
   void pasteRows(int y0, const std::vector<uint32_t>& in) {
     if (y0 * w_ + (int)in.size() <= (int)px_.size()) std::copy(in.begin(), in.end(), px_.begin() + y0 * w_);
   }

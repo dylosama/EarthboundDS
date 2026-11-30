@@ -468,6 +468,11 @@ int main(int argc, char** argv) {
       for (int f = 0; f < n; f++) {
         frame();
         int k = eng.ui().mapKind();
+        if (f % 6 == 0) {   // the map area's brightness against the top screen's
+          const uint32_t* p = eng.bottomPixels(); long s = 0; int n2 = 0;
+          for (int yy = 40; yy < eng.bottomH() - 34; yy += 2) for (int xx = 0; xx < eng.bottomW(); xx += 2) { uint32_t q = p[yy * eng.bottomW() + xx]; s += (q >> 16 & 255) + (q >> 8 & 255) + (q & 255); n2++; }
+          printf("  lum f%d top %2d map %3ld kind %d\n", f, snes->ppu->forcedBlank ? 0 : snes->ppu->brightness, s / (3 * n2), k);
+        }
         if (k != last) {
           printf("tpwatch %s f%d kind %d pos %d,%d bright %d\n", name.c_str(), f, k, eng.game().posX(), eng.game().posY(), snes->ppu->brightness);
           if (shots < 8) writePng(name + "_" + std::to_string(shots++), eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1);

@@ -2105,6 +2105,12 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   // first frame (never the raw region where the game packs every building's rooms).
   bool jumped = std::abs(ppx - indoorPX_) > 64 || std::abs(ppy - indoorPY_) > 64;
   if (jumped) { mapJumpAt_ = frame; mapFollow_ = true; mapPop_ = false; }   // through a door: back on the player
+  // A place seen before is known to be indoors or out at once, so its map is ready while
+  // the game is still dark and fades in with it. (A new place waits for the screen.)
+  if (std::abs(ppx - sceneX_) > 96 || std::abs(ppy - sceneY_) > 96) {
+    int k = wmap_->kindAt(ppx / WorldMap::kScale, ppy / WorldMap::kScale);
+    if (k == 1 || k == 2) { indoorScene_ = k == 1; sceneX_ = ppx; sceneY_ = ppy; }
+  }
   bool settling = frame - mapJumpAt_ < 45;
   if (jumped || indoorScene_ != indoorSceneWas_ || frame - indoorAt_ >= (settling ? 3u : 30u)) {
     if (indoorScene_) indoor_.build(*wmap_, g_, ppx, ppy); else indoor_ = IndoorPlan();
@@ -2121,8 +2127,16 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   if (indoorScene_ != indoorSceneWas2_) { mapFollow_ = true; indoorSceneWas2_ = indoorScene_; }
   // While it settles, the last picture stays up (where the player just was) rather than a
   // blank: the new map replaces it in one step once it is ready.
+  // The map fades with the top screen: down as the game fades out through a door, dark
+  // while the new place is not ready (even if the game is already fading back in), then up
+  // again once it is, a little behind the game at most, never brighter than it.
+  {
+    int dimTop = (15 - std::clamp(topBright_, 0, 15)) * 256 / 15;
+    mapDim_ = hold ? std::max(mapDim_, dimTop) : std::max(dimTop, mapDim_ - 26);
+  }
   if (hold && (int)mapFrozen_.size() == (bottom - top) * w) {
     c.pasteRows(top, mapFrozen_);
+    if (mapDim_ > 0) c.blendRows(top, bottom, col::bg, mapDim_);
     drawMapFooter(c);
     return;
   }
@@ -2255,6 +2269,7 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     c.text(16, top + 11, name, col::accent);
   }
   c.copyRows(top, bottom, mapFrozen_);
+  if (mapDim_ > 0) c.blendRows(top, bottom, col::bg, mapDim_);
   drawMapFooter(c);
 }
 
