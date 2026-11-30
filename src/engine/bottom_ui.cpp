@@ -1,5 +1,6 @@
 #include "bottom_ui.h"
 #include "icons.h"
+#include "areas.h"
 #include <algorithm>
 #include <set>
 #include <cstdarg>
@@ -2046,7 +2047,8 @@ void BottomUI::drawControls(Canvas& c) {
 
 // ---- map --------------------------------------------------------------------
 // Whose place a building is: a point inside it (where a door from outside leads, world
-// pixels). Each was checked by walking in; a building not listed is just "Indoors".
+// pixels). Each was checked by walking in; a building not listed is named after its area
+// when that has a name (caves, dungeons), else just "Indoors".
 struct KnownBuilding { int x, y; const char* name; };
 static const KnownBuilding kBuildings[] = {
     {7784, 336, "Ness's house"},
@@ -2062,7 +2064,7 @@ static const KnownBuilding kBuildings[] = {
 static std::string buildingName(const IndoorPlan& p) {
   for (const auto& b : kBuildings)
     if (p.contains(b.x, b.y)) return b.name;
-  return "Indoors";
+  return "";
 }
 
 static const int kWorldW = 8192, kWorldH = 10240;   // the game's whole map, in world pixels
@@ -2214,8 +2216,13 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   const Image& sp = g_.sprite(heroSprite(g_.partyMember(0)), 2, (int)((frame / 14) & 1));
   c.blit(sp, px - sp.w / 2, py - sp.h);
   c.resetClip();
-  if (inside) {   // whose place this is
-    std::string name = buildingName(indoor_);
+  // Where this is: indoors, whose building (or the cave or dungeon); outdoors, the town or
+  // road the player is walking in (see areas.h). The area goes by the player's position
+  // alone, so it shows even while the map waits for a floor plan (dark caves).
+  std::string name = inside ? buildingName(indoor_) : std::string();
+  if (name.empty()) name = areaName(g_, ppx, ppy);
+  if (name.empty() && inside) name = "Indoors";
+  if (!name.empty()) {
     int bw = c.textWidth(name) + 20;
     c.panel(6, top + 6, bw, 22, col::panel, col::accent);
     c.text(16, top + 11, name, col::accent);

@@ -106,6 +106,11 @@ bool GameData::attach(const uint8_t* rom, size_t romSize, const uint8_t* ram) {
   return true;
 }
 
+int GameData::sectorMusic(int wx, int wy) const {
+  if (!rom_ || wx < 0 || wy < 0 || wx >= 8192 || wy >= 10240) return -1;
+  return rom_[0x1CD637 + (wy / 128) * 32 + wx / 256];
+}
+
 int GameData::sectorStyle(int wx, int wy) const {
   if (!rom_ || wx < 0 || wy < 0 || wx >= 8192 || wy >= 10240) return -1;
   return rom_[0x17A800 + (wy / 128) * 32 + wx / 256];

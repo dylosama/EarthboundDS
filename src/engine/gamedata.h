@@ -100,6 +100,9 @@ class GameData {
   // byte (tileset << 3 | palette), -1 off the map. Buildings packed side by side indoors
   // use different ones, so this tells two touching rooms of different buildings apart.
   int sectorStyle(int wx, int wy) const;
+  // The same sector's music zone (the game's per-sector music table), -1 off the map.
+  // Each town, road, cave and dungeon of the world has its own (see areas.h).
+  int sectorMusic(int wx, int wy) const;
   // Map palettes that the game swaps for another while an event flag says so (Onett's
   // first night): the flag, and both palettes' colours (map palette slots 2..7, colour 0
   // of each holds the game's own settings and is left out).

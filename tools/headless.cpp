@@ -12,6 +12,7 @@
 #include <zlib.h>
 #include "engine.h"
 #include "cheats.h"
+#include "areas.h"
 #include "icons.h"
 extern "C" {
 #include "snes.h"
@@ -434,6 +435,40 @@ int main(int argc, char** argv) {
       eng.setButton(btn.at(dir), false);
     }
     else if (cmd == "goto") { int x, y; is >> x >> y; snes->ram[0x9877] = x; snes->ram[0x9878] = x >> 8; snes->ram[0x987B] = y; snes->ram[0x987C] = y >> 8; }
+    else if (cmd == "areashot") {   // areashot state x y name [frames]: teleport to x,y (as destination 0) from state; top shot name_t, Map tab shot name
+      std::string st, name; int x, y, nf = 240; is >> st >> x >> y >> name >> nf;
+      eng.loadState(st);
+      uint8_t* rom = snes->cart->rom;
+      const uint8_t dest[4] = {(uint8_t)(x / 8), (uint8_t)(x / 8 >> 8), (uint8_t)(y / 8), (uint8_t)(y / 8 >> 8)};
+      for (int i = 0; i < 4; i++) rom[0x15EBAB + i] = dest[i];
+      const uint8_t code[4] = {0x1f, 0x21, 0x00, 0x02};
+      for (int i = 0; i < 4; i++) rom[0x07c58f + i] = code[i];
+      for (int i = 0; i < 5; i++) frame();
+      eng.setButton(btn.at("START"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("START"), false); for (int i = 0; i < 30; i++) frame();
+      eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false);
+      eng.ui().setTab(3);   // the Adventure tab drops the mission pop-ups that would cover the map
+      for (int i = 0; i < nf; i++) frame();
+      eng.ui().setTab(2);
+      for (int i = 0; i < 30; i++) frame();
+      if (name != "-") { shot(name + "_t"); writePng(name, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1); }
+      int px = eng.game().posX(), py = eng.game().posY();
+      printf("areashot %s want %d,%d pos %d,%d zone %02x area '%s'\n", name.c_str(), x, y, px, py, eng.game().sectorMusic(px, py) & 0xff, ebt::areaName(eng.game(), px, py).c_str());
+    }
+    else if (cmd == "mapdump") {   // mapdump name: the explored world map (map pixels), music-zone borders in red
+      std::string name; is >> name;
+      const int W = 2048, H = 2560;
+      std::vector<uint32_t> img(W * H);
+      auto& g = eng.game();
+      for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+          int32_t v = eng.worldMap().at(x, y);
+          int m = g.sectorMusic(x * 4, y * 4);
+          bool edge = (x % 64 == 0 && x && g.sectorMusic(x * 4 - 4, y * 4) != m) || (y % 32 == 0 && y && g.sectorMusic(x * 4, y * 4 - 4) != m);
+          img[y * W + x] = edge ? 0xff0000 : v >= 0 ? (uint32_t)v : (((x >> 3) + (y >> 3)) & 1 ? 0x202020 : 0x303030);
+        }
+      writePng(name, img.data(), W, H, 1);
+    }
+    else if (cmd == "area") { int x, y; is >> x >> y; printf("area %d,%d zone %02x '%s'\n", x, y, eng.game().sectorMusic(x, y) & 0xff, ebt::areaName(eng.game(), x, y).c_str()); }
     else if (cmd == "doorvia") {   // doorvia sx sy DIR tx ty name: walk through the door at sx,sy, sent where the door at tx,ty leads; shots of both screens on the Map tab
       int sx, sy, tx, ty; std::string dir, name; is >> sx >> sy >> dir >> tx >> ty >> name;
       uint8_t* rom = snes->cart->rom; int romSize = snes->cart->romSize;
