@@ -1,7 +1,6 @@
 #include "indoor.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <deque>
 
 namespace ebt {
@@ -210,18 +209,49 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
   }
   indoor_ = true;
   {   // the doors found: both ends once both rooms are explored, and the ways out
-    auto mark = [&](int x, int y) {
-      for (const auto& m : doorMarks_) if (std::abs(m.x - x) <= 2 && std::abs(m.y - y) <= 2) return;
-      doorMarks_.push_back({x, y});
+    // The wall a door is in: the slant of its room's edge around it (EarthBound's rooms
+    // have level and 45-degree walls), from the edge cells nearby.
+    auto slantAt = [&](const Room& r, int mx, int my) {
+      // The line the floor meets the wall along, in the room's own picture around the door:
+      // for each way a line can run (level, rising, falling), how many pixels sit on a
+      // colour edge across it while matching their neighbour along it. Upright lines (the
+      // door frame's sides) are not walls and are left out.
+      auto col = [&](int x, int y) { return r.has(x, y) ? map.at(x, y) : -1; };
+      auto diff = [](int32_t p, int32_t q) {
+        if (p < 0 || q < 0) return 0;
+        int d = std::abs((p >> 16 & 255) - (q >> 16 & 255)) + std::abs((p >> 8 & 255) - (q >> 8 & 255)) + std::abs((p & 255) - (q & 255));
+        return d;
+      };
+      const int along[3][2] = {{1, 0}, {1, -1}, {1, 1}}, across[3][2] = {{0, 1}, {1, 1}, {1, -1}};
+      int score[3] = {0, 0, 0};
+      for (int y = my - 5; y <= my + 3; y++)
+        for (int x = mx - 5; x <= mx + 5; x++) {
+          int32_t p = col(x, y);
+          if (p < 0) continue;
+          for (int k = 0; k < 3; k++) {
+            int32_t q = col(x + along[k][0], y + along[k][1]);
+            int32_t o = col(x + across[k][0], y + across[k][1]);
+            if (q >= 0 && o >= 0 && diff(p, q) < 30 && diff(p, o) > 90) score[k]++;
+          }
+        }
+      int best = 0;
+      if (std::max(score[1], score[2]) > score[0] * 3 / 2 + 2) best = score[1] >= score[2] ? 1 : 2;   // a slant must clearly win
+      return best == 0 ? 0 : best == 1 ? 1 : -1;
+    };
+    auto mark = [&](int room, int ox, int oy) {   // a door at (ox, oy), the room's own map pixels
+      const Room& r = rooms_[room];
+      int x = ox + r.offX, y = oy + r.offY;
+      for (const auto& m : doorMarks_) if (std::abs(m.x - x) <= 4 && std::abs(m.y - y) <= 4) return;   // the two ends of one doorway
+      doorMarks_.push_back({x, y, slantAt(r, ox, oy)});
     };
     for (const Edge& e : edges) {
       if (!placed[e.from] || !placed[e.to] || rooms_[e.from].unknown || rooms_[e.to].unknown) continue;
       const auto& d = doors[e.door];
-      mark(d.sx / S + rooms_[e.from].offX, d.sy / S + rooms_[e.from].offY);
-      mark(d.dx / S + rooms_[e.to].offX, d.dy / S + rooms_[e.to].offY);
+      mark(e.from, d.sx / S, d.sy / S);
+      mark(e.to, d.dx / S, d.dy / S);
     }
     for (const auto& x : exits)
-      if (placed[x.second]) mark(doors[x.first].sx / S + rooms_[x.second].offX, doors[x.first].sy / S + rooms_[x.second].offY);
+      if (placed[x.second]) mark(x.second, doors[x.first].sx / S, doors[x.first].sy / S);
   }
 
   // 4. Render the plan once.

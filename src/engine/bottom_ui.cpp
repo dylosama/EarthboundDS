@@ -2198,8 +2198,14 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     int half = std::max(3, (int)std::lround(2 * z));
     for (const auto& d : indoor_.doorMarks()) {
       int x = midX + (int)std::lround((d.x + 0.5 - cmx) * z), y = midY + (int)std::lround((d.y + 0.5 - cmy) * z);
-      c.fill(x - half - 1, y - th / 2 - 1, 2 * half + 2, th + 2, 0x101830);   // a dark rim so it reads on any floor
-      c.fill(x - half, y - th / 2, 2 * half, th, kDoorLine);
+      // along its wall: level, either 45-degree slant, or upright
+      int ux = d.slant == 2 ? 0 : 1, uy = d.slant == 2 ? 1 : d.slant == 1 ? -1 : d.slant == -1 ? 1 : 0;
+      int len = d.slant == 1 || d.slant == -1 ? half * 3 / 4 : half;   // the same length on a slant
+      for (int pass = 0; pass < 2; pass++) {   // a dark rim so it reads on any floor, then the bar
+        int t = pass ? th : th + 2;
+        for (int i = -len; i <= len; i++)
+          c.fill(x + ux * i - t / 2, y + uy * i - t / 2, t, t, pass ? kDoorLine : 0x101830);
+      }
     }
   }
   // Flags: where to go for each active mission. Indoor destinations resolve to the

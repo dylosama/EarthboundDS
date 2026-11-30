@@ -35,7 +35,8 @@ class IndoorPlan {
   const std::vector<Box>& unknown() const { return unknown_; }
   // Doors found: each end of a door between two explored rooms, and doors out to a place
   // seen as the outdoors; plan map pixels (where the door is in its room).
-  struct DoorMark { int x, y; };
+  // slant: the wall it sits in, 0 level, 1 rising to the right, -1 falling to the right, 2 upright
+  struct DoorMark { int x, y, slant; };
   const std::vector<DoorMark>& doorMarks() const { return doorMarks_; }
   // The building's identity: where its entrance leads (world pixels), stable for a building.
   int keyX() const { return keyX_; }
