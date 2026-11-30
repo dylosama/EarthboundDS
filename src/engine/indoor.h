@@ -33,6 +33,10 @@ class IndoorPlan {
   // Unexplored rooms, in plan map pixels (for their "?" labels).
   struct Box { int x, y, w, h; };
   const std::vector<Box>& unknown() const { return unknown_; }
+  // Doors found: each end of a door between two explored rooms, and doors out to a place
+  // seen as the outdoors; plan map pixels (where the door is in its room).
+  struct DoorMark { int x, y; };
+  const std::vector<DoorMark>& doorMarks() const { return doorMarks_; }
   // The building's identity: where its entrance leads (world pixels), stable for a building.
   int keyX() const { return keyX_; }
   int centreX() const { return planX_ + planW_ / 2; }   // the middle of the whole plan, map pixels
@@ -58,6 +62,7 @@ class IndoorPlan {
   bool indoor_ = false;
   std::vector<Room> rooms_;
   std::vector<Box> unknown_;
+  std::vector<DoorMark> doorMarks_;
   int keyX_ = 0, keyY_ = 0;
   // the plan rendered once, so drawing is a lookup
   int planX_ = 0, planY_ = 0, planW_ = 0, planH_ = 0;

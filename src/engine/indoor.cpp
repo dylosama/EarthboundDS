@@ -87,6 +87,7 @@ static bool seenNear(const WorldMap& map, int mx, int my, int r) {
 bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
   rooms_.clear();
   unknown_.clear();
+  doorMarks_.clear();
   plan_.clear();
   indoor_ = false;
   g_ = &g;
@@ -99,6 +100,7 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
   // 1. The building: every room the doors join to this one. Explored rooms are flooded
   //    from the map; a door into a place never seen gives an unexplored room.
   std::vector<Edge> edges;
+  std::vector<std::pair<int, int>> exits;   // doors out to the seen outdoors: door, room
   for (size_t i = 0; i < rooms_.size(); i++) {
     if (rooms_[i].unknown) continue;   // an unexplored room's own doors are not known
     for (int k = 0; k < (int)doors.size(); k++) {
@@ -115,7 +117,7 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
         if ((int)rooms_.size() >= kMaxRooms) continue;
         // The way out: a place only ever seen as the outdoors (a small explored patch of
         // street would otherwise pass for a room).
-        if (map.kindAt(tx, ty) == 2) continue;
+        if (map.kindAt(tx, ty) == 2) { exits.push_back({k, (int)i}); continue; }
         Room b;
         if (flood(map, tx, ty, b)) {
           // an explored room (it may be a room of this building we already hold)
@@ -207,6 +209,20 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
     }
   }
   indoor_ = true;
+  {   // the doors found: both ends once both rooms are explored, and the ways out
+    auto mark = [&](int x, int y) {
+      for (const auto& m : doorMarks_) if (std::abs(m.x - x) <= 2 && std::abs(m.y - y) <= 2) return;
+      doorMarks_.push_back({x, y});
+    };
+    for (const Edge& e : edges) {
+      if (!placed[e.from] || !placed[e.to] || rooms_[e.from].unknown || rooms_[e.to].unknown) continue;
+      const auto& d = doors[e.door];
+      mark(d.sx / S + rooms_[e.from].offX, d.sy / S + rooms_[e.from].offY);
+      mark(d.dx / S + rooms_[e.to].offX, d.dy / S + rooms_[e.to].offY);
+    }
+    for (const auto& x : exits)
+      if (placed[x.second]) mark(doors[x.first].sx / S + rooms_[x.second].offX, doors[x.first].sy / S + rooms_[x.second].offY);
+  }
 
   // 4. Render the plan once.
   int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);

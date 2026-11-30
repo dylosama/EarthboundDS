@@ -2083,6 +2083,7 @@ static std::string buildingName(const IndoorPlan& p) {
   return "";
 }
 
+static const uint32_t kRoomEdge = 0xd84848, kDoorLine = 0x58a8ff;   // floor plans: room outlines, doors
 static const int kWorldW = 8192, kWorldH = 10240;   // the game's whole map, in world pixels
 static const double kZoom[4] = {0.5, 1, 2, 3};   // canvas pixels per map pixel (1 map px = 4 world px)
 
@@ -2165,6 +2166,12 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
       int32_t v = hold ? -1 : inside ? indoor_.at(mx, my) : wmap_->at(mx, my);
       bool beyond = !inside && (mx < 0 || my < 0 || mx >= kWorldW / S || my >= kWorldH / S);
       bool chk = ((x >> 4) + (y >> 4)) & 1;
+      if (v < 0 && inside) {   // a red line round each room, just outside its edge
+        auto room = [&](int dx, int dy) {
+          return indoor_.at((int)std::floor(cmx + (x + dx - midX) / z), (int)std::floor(cmy + (y + dy - midY) / z)) >= 0;
+        };
+        if (room(1, 0) || room(-1, 0) || room(0, 1) || room(0, -1)) { c.fill(x, y, 1, 1, kRoomEdge); continue; }
+      }
       c.fill(x, y, 1, 1, v >= 0 ? (uint32_t)v : beyond ? (chk ? 0x2c1424 : 0x24101c) : chk ? col::bg2 : col::bg);
     }
   }
@@ -2185,6 +2192,16 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     y = midY + (int)std::lround((wy / (double)WorldMap::kScale - cmy) * z);
   };
   c.setClip(0, top, w, bottom);
+  // Doors found: a short blue bar where each one is (a door is about four map pixels wide).
+  if (inside) {
+    int th = std::max(2, (int)std::lround(z));
+    int half = std::max(3, (int)std::lround(2 * z));
+    for (const auto& d : indoor_.doorMarks()) {
+      int x = midX + (int)std::lround((d.x + 0.5 - cmx) * z), y = midY + (int)std::lround((d.y + 0.5 - cmy) * z);
+      c.fill(x - half - 1, y - th / 2 - 1, 2 * half + 2, th + 2, 0x101830);   // a dark rim so it reads on any floor
+      c.fill(x - half, y - th / 2, 2 * half, th, kDoorLine);
+    }
+  }
   // Flags: where to go for each active mission. Indoor destinations resolve to the
   // building entrance while you are elsewhere; off-screen flags become edge arrows.
   pinIds_.clear();
