@@ -49,6 +49,7 @@ static Settings readSettings(const std::string& path) {
     else if (k == "cheatJeff") s.cheatJeff = v;
     else if (k == "cheatDrops") s.cheatDrops = v;
     else if (k == "cheatWater") s.cheatWater = v;
+    else if (k == "cheatToolbox") s.cheatToolbox = v;
   }
   return s;
 }
@@ -57,7 +58,7 @@ static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
     << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom
-    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\n";
+    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\n";
   writeFileAtomicLater(path, f.str());
 }
 
@@ -65,7 +66,7 @@ void Engine::applySettings() {
   const Settings& s = ui_.settings();
   smoothScroll_ = s.smooth;
   CheatFlags f;   // the Cheats tab
-  f.jeffFixes = s.cheatJeff; f.alwaysDrops = s.cheatDrops; f.waterWalk = s.cheatWater;
+  f.jeffFixes = s.cheatJeff; f.alwaysDrops = s.cheatDrops; f.waterWalk = s.cheatWater; f.toolbox = s.cheatToolbox;
   setCheats(f);
 }
 
@@ -365,6 +366,16 @@ MenuView Engine::readMenu() {
       }
     }
   }
+  // A shop's buy list: one column of items whose data field holds the item itself (other
+  // menus keep a slot number there). The game prints the prices in a column of their own,
+  // outside the labels; take them from the item table, as the game does.
+  bool shop = !v.items.empty();
+  for (const auto& it : v.items) {
+    uint32_t b = kMenuPool + it.slot * kMenuItemSize;
+    shop = shop && it.itemId > 0 && it.x == 0 && w(b + 0x0C) == it.itemId && game_.itemInfo(it.itemId).cost > 0;
+  }
+  if (shop)
+    for (auto& it : v.items) it.label += " $" + std::to_string(game_.itemInfo(it.itemId).cost);
   int things = 0;
   for (auto& it : v.items) things += it.itemId != 0;
   v.goods = things * 2 >= (int)v.items.size() && things > 0;
@@ -1400,6 +1411,15 @@ void Engine::runFrame(bool shown) {
   driveEquip();
   driveMenu();
   if (ui_.takeSettingsChanged()) { applySettings(); writeSettings(setPath_, ui_.settings()); }
+  {   // Jeff's toolbox: say where an overnight repair from it went
+    ToolboxRepair r;
+    while (takeToolboxRepair(r)) {
+      std::string what = game_.itemName(r.from) + " is now " + game_.itemName(r.to);
+      if (r.wentTo == 0) ui_.toast("Fixed in the toolbox", what + ". No one has room, so it waits in the toolbox.");
+      else if (r.wentTo != 3) ui_.toast("Fixed from the toolbox", what + ", in " + game_.character(r.wentTo).name + "'s Goods (Jeff's are full).");
+      else ui_.toast("Fixed from the toolbox", what + ", in Jeff's Goods.");
+    }
+  }
   auto t0 = std::chrono::steady_clock::now();
   snes_->ppu->skipRender = !shown;   // fast-forward frames nobody sees: no drawing
   snes_runFrame(snes_);

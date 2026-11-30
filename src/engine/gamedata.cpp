@@ -122,7 +122,15 @@ ItemInfo GameData::itemInfo(int id) const {
   it.cost = rd16(p + 26);
   it.who = p[28] & 0x0f;
   it.strength = p[31];
+  if (it.type == 8) { it.repairIq = p[32]; it.repairsTo = p[33]; }   // as Jeff's repair reads them (C3F1EC)
   return it;
+}
+
+std::vector<int> GameData::storage() const {   // Escargo Express: 36 item ids at 7E:984B, packed, 0 ends
+  std::vector<int> v;
+  if (!ram_) return v;
+  for (int i = 0; i < 36 && ram_[0x984B + i]; i++) v.push_back(ram_[0x984B + i]);
+  return v;
 }
 
 std::string GameData::decodeScript(size_t off, int maxBytes) const {

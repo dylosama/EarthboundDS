@@ -32,7 +32,10 @@ struct ItemInfo {
   int cost = 0;          // shop price in dollars
   int who = 0;           // who can use/equip: bit 0 Ness, 1 Paula, 2 Jeff, 3 Poo
   int strength = 0;      // offense for weapons
+  int repairIq = 0;      // broken items (type 8): the IQ Jeff needs to fix it
+  int repairsTo = 0;     // broken items: what it becomes once fixed
   bool equippable() const { return type >= 0x10 && type < 0x20; }
+  bool broken() const { return type == 8; }
 };
 
 // An enemy's entry in the ROM's enemy table.
@@ -53,6 +56,7 @@ class GameData {
   const std::string& enemyName(int id) const { return enemyNames_[id < kNumEnemies && id >= 0 ? id : 0]; }
   int findItem(const std::string& name) const;   // -1 if absent
   ItemInfo itemInfo(int id) const;
+  std::vector<int> storage() const;   // Escargo Express storage (the Cheats tab's toolbox lives here)
   std::string itemHelp(int id) const;            // the game's own description of the item
   // The game's default (Don't Care) names: prompt 0..6 = Ness, Paula, Jeff, Poo, King,
   // favourite food, favourite thing; choice 0 is the canon name.

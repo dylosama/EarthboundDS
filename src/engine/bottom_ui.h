@@ -32,6 +32,7 @@ struct Settings {
   bool cheatJeff = false;      // Jeff repairs a broken item every night
   bool cheatDrops = false;     // enemies always leave their item
   bool cheatWater = false;     // full walking speed in water
+  bool cheatToolbox = false;   // broken items go to a toolbox (Escargo Express storage)
 };
 // Vibrations the app plays (the strongest asked for in a frame wins). Matches MainActivity.playHaptic.
 enum Haptic { HapNone, HapTick, HapClick, HapWin, HapHit, HapEncounter, HapSmash, HapMortal, HapLevelUp, HapDefeat };
@@ -275,13 +276,13 @@ class BottomUI {
   std::vector<Fx> fx_;
   Image smashImg_, winImg_;
   int winW_ = 0;
-  std::map<int, std::array<int, 4>> fxBox_;   // where each target's box is drawn (x, y, w, h)
   // Enemies defeated: each flashes out where it stood; the last one flies up into YOU WON!
   struct Defeat { int id = 0, x = 0, y = 0, w = 0, h = 0, hp = 0, t = 0, fly = -1; bool last = false; };
   std::vector<Defeat> defeats_;
   std::map<int, Defeat> foeSeen_;   // battler slot: where each standing enemy was drawn last
   void trackDefeats(const BattleView& b);
   void drawDefeats(Canvas& c, bool victory);
+  std::map<int, std::array<int, 4>> fxBox_;   // where each target's box is drawn (x, y, w, h)
   void drawFx(Canvas& c);
   int drawStatus(Canvas& c, int x, int y, int maxW, const BattlerStatus& s, bool words);
   std::map<int, double> rollShown_;   // meter values as drawn (member id * 2 + 0 HP / 1 PP)
@@ -314,6 +315,7 @@ class BottomUI {
   const Image& enemyLook(int id);
   void drawSettings(Canvas& c);
   void drawCheats(Canvas& c);
+  void drawToolbox(Canvas& c, const std::vector<int>& items, int top);
   Screen screen_ = Screen::Ambient;
   uint32_t ambient_ = 0;
   uint32_t kbBgA_ = 0x6870d8, kbBgB_ = 0x78d090;   // checker sampled from the top screen

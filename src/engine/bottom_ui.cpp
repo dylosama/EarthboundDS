@@ -1435,86 +1435,122 @@ void BottomUI::drawMenuScreen(Canvas& c, uint64_t frame) {
   }
 }
 bool BottomUI::popupMenu() const {
-  return !menu_.goods && !menu_.shop && !menu_.items.empty() && menu_.items.size() <= 4 && screen_ == Screen::Menu;
+  if (screen_ != Screen::Menu || menu_.items.empty()) return false;
+  return menu_.shop || (!menu_.goods && menu_.items.size() <= 4);
 }
 
-// A short choice as a pop-up in the style of a phone's alert: the tabs stay in view behind,
-// dimmed; the game's question, the wallet when money is involved, and the choices as a row
-// (two) or a stack. A tap picks, as on the menu screen; the Thor's buttons still work.
+// A game choice as a pop-up over the tabs (dimmed behind it), in the tabs' own look: one
+// window with the game's question, the wallet when money is involved, and the choices as
+// buttons like the tabs (a row of two, else a stack). Shops get the same window with one
+// line per item: icon, name and its price in green (red when the wallet is short), the
+// highlighted item's details under the list. A tap picks, as on the menu screen; the
+// Thor's buttons still work.
 void BottomUI::drawChoicePopup(Canvas& c, uint64_t frame) {
   (void)frame;
   if (pressedTimer_ > 0) pressedTimer_--;
-  c.blendAll(0x000000, 120);
+  c.blendAll(0x000000, 130);
   const MenuView& m = menu_;
   const int W = c.w(), Hc = c.h();
-  const int cw = std::min(W - 40, 320), pad = 16;
-  const uint32_t card = 0x302b3c, line = 0x4c4658, txt = 0xf2f2f7, sub = 0xaaa6b8;
+  const uint32_t wallet = g_.money();
+  const int n = (int)m.items.size();
+
+  if (m.shop) {
+    // a line's name and price ("Cracked bat $18")
+    auto split = [](const std::string& l, std::string& name, int& price) {
+      size_t d = l.find('$');
+      name = l.substr(0, d);
+      while (!name.empty() && name.back() == ' ') name.pop_back();
+      price = d == std::string::npos ? -1 : atoi(l.c_str() + d + 1);
+    };
+    const int cw = W - 16, cx = 8, pad = 10, infoH = 96;
+    int rowH = std::min(30, std::max(18, (Hc - 16 - 2 * pad - 24 - infoH - 8) / std::max(1, n)));
+    int ch = pad + 22 + n * rowH + 6 + infoH + pad;
+    int cy = std::max(4, (Hc - ch) / 2);
+    c.panel(cx, cy, cw, ch, col::bg, col::accent);
+    // the wallet, top right; the list's heading, top left
+    std::string wl = fmt("$%u", wallet);
+    int wx = c.text(cx + cw - pad - c.textWidth(wl) - c.textWidth("Wallet  "), cy + pad + 2, "Wallet  ", col::dim);
+    c.text(wx, cy + pad + 2, wl, col::ok);
+    c.text(cx + pad + 2, cy + pad + 2, "What will you buy?", col::text);
+    int y = cy + pad + 22;
+    bool big = true;
+    for (const auto& it : m.items) {
+      std::string nm; int pr; split(it.label, nm, pr);
+      if (c.textWidth(nm, 2) + c.textWidth(fmt("$%d", pr), 2) + 52 > cw - 2 * pad || rowH < 26) big = false;
+    }
+    const int s = big ? 2 : 1;
+    for (int i = 0; i < n; i++) {
+      const auto& it = m.items[i];
+      std::string nm; int pr; split(it.label, nm, pr);
+      bool cur = i == m.cur, pressed = pressedTimer_ > 0 && pressedKey_ == 4000 + it.slot;
+      bool shortOf = pr >= 0 && (uint32_t)pr > wallet;
+      int bx = cx + pad, bw = cw - 2 * pad, by = y + i * rowH, bh = rowH - 3;
+      c.panel(bx, by, bw, bh, pressed ? col::accent : cur ? col::panelHi : col::panel, cur ? col::accent : col::dim);
+      int tx = bx + 8;
+      if (it.itemId) { c.blit(itemIcon(g_, it.itemId), bx + 6, by + (bh - 16) / 2); tx = bx + 28; }
+      uint32_t nc = pressed ? 0x101018 : shortOf ? col::dim : cur ? col::accent : col::text;
+      c.text(tx, by + (bh - 13 * s) / 2, nm, nc, s);
+      if (pr >= 0) {
+        std::string ps = fmt("$%d", pr);
+        c.text(bx + bw - 8 - c.textWidth(ps, s), by + (bh - 13 * s) / 2, ps, pressed ? 0x101018 : shortOf ? col::hpLow : col::ok, s);
+      }
+      hit(bx, by, bw, bh, HMenuItem, it.slot);
+    }
+    // the highlighted item: what it is, and how it compares for each member
+    int iy = y + n * rowH + 6;
+    int id = m.cur >= 0 && m.cur < n ? m.items[m.cur].itemId : 0;
+    drawItemCard(c, cx + pad, iy, cw - 2 * pad, infoH, id);
+    return;
+  }
+
+  const int cw = std::min(W - 40, 330), pad = 14;
   bool money = m.price >= 0 || m.prompt.find('$') != std::string::npos;
-  uint32_t wallet = g_.money();
   bool shortOf = m.price >= 0 && (uint32_t)m.price > wallet;
   // measure: the question (up to 4 lines), the wallet line, the buttons
   const std::string& q = m.prompt;
-  int qh = q.empty() ? 0 : std::min(4, c.textWrap(0, 0, cw - 2 * pad, q, 0, false, 14)) * 14;   // (it counts lines)
-  int mh = money ? 22 + (shortOf ? 14 : 0) : 0;
-  bool row = m.items.size() == 2;
-  const int bh = 44;
-  int n = (int)m.items.size();
-  int buttonsH = row ? bh : n * bh;
-  int head = (qh || mh) ? pad + qh + (qh && mh ? 8 : 0) + mh + 10 : 0;
-  int ch = head + buttonsH;
+  int qh = q.empty() ? 0 : std::min(4, c.textWrap(0, 0, cw - 2 * pad, q, 0, false, 14)) * 14;
+  int mh = money ? 18 + (shortOf ? 14 : 0) : 0;
+  bool row = n == 2;
+  const int bh = 36, gap = 6;
+  int buttonsH = row ? bh : n * bh + (n - 1) * gap;
+  int head = (qh || mh) ? qh + (qh && mh ? 8 : 0) + mh + 10 : 0;
+  int ch = pad + head + buttonsH + pad;
   int cx = (W - cw) / 2, cy = (Hc - ch) / 2;
-  const int r = 12;   // the card's rounded corners
-  auto inset = [&](int yy) {   // how far row yy of the card starts in from its side
-    int dy = yy < r ? r - yy : yy >= ch - r ? yy - (ch - r - 1) : 0;
-    return dy ? r - (int)std::lround(std::sqrt((double)(r * r - dy * dy))) : 0;
-  };
-  for (int y = -1; y <= ch; y++) {   // a hairline edge, then the card
-    int in = inset(std::max(0, std::min(ch - 1, y)));
-    c.fill(cx + in - 1, cy + y, cw - 2 * in + 2, 1, line);
-  }
-  for (int y = 0; y < ch; y++) c.fill(cx + inset(y), cy + y, cw - 2 * inset(y), 1, card);
+  c.panel(cx, cy, cw, ch, col::bg, col::accent);
   int y = cy + pad;
   if (qh) {
     c.setClip(cx + pad, cy, cx + cw - pad, y + qh);
-    c.textWrap(cx + pad, y, cw - 2 * pad, q, txt, true, 14);
+    c.textWrap(cx + pad, y, cw - 2 * pad, q, col::text, true, 14);
     c.resetClip();
     y += qh + (mh ? 8 : 0);
   }
   if (money) {
-    int x = c.text(cx + pad, y + 4, "Wallet  ", sub);
-    c.text(x, y + 4, fmt("$%u", wallet), shortOf ? 0xff6a5a : 0x6ad46a);
+    int x = c.text(cx + pad, y, "Wallet  ", col::dim);
+    c.text(x, y, fmt("$%u", wallet), shortOf ? col::hpLow : col::ok);
     if (m.price >= 0) {
-      std::string pr = fmt("Costs $%d", m.price);
-      c.text(cx + cw - pad - c.textWidth(pr), y + 4, pr, sub);
+      std::string pr = fmt("$%d", m.price);
+      int px = cx + cw - pad - c.textWidth(pr);
+      c.text(px - c.textWidth("Costs  "), y, "Costs  ", col::dim);
+      c.text(px, y, pr, col::ok);
     }
-    if (shortOf) c.text(cx + pad, y + 18, fmt("You need $%u more", (uint32_t)m.price - wallet), 0xff6a5a);
+    if (shortOf) c.text(cx + pad, y + 14, fmt("You need $%u more", (uint32_t)m.price - wallet), col::hpLow);
   }
-  y = cy + head;
-  // the choices, divided by hairlines; the game's cursor bold on a lighter band
-  if (head) c.fill(cx, y - 1, cw, 1, line);
+  y = cy + pad + head;
+  // the choices: buttons like the tabs, the game's cursor lit in gold
+  int inner = cw - 2 * pad;
   for (int i = 0; i < n; i++) {
     const auto& it = m.items[i];
-    int bx = row ? cx + i * cw / 2 : cx, bw = row ? cw / 2 : cw, by = row ? y : y + i * bh;
-    int bhh = row ? bh : bh - 1;
+    int bw = row ? (inner - gap) / 2 : inner;
+    int bx = cx + pad + (row ? i * (bw + gap) : 0), by = row ? y : y + i * (bh + gap);
     bool cur = i == m.cur, pressed = pressedTimer_ > 0 && pressedKey_ == 4000 + it.slot;
-    if (cur || pressed)
-      for (int yy = 0; yy < bhh; yy++) {
-        int in = inset(by + yy - cy);
-        int l = bx + ((!row || i == 0) ? in : 0), rr = bx + bw - ((!row || i == n - 1) ? in : 0);
-        if (row && i == 0) rr -= 1;
-        c.fill(l, by + yy, rr - l, 1, pressed ? 0x4a4458 : 0x37323f);
-      }
-    if (row && i) c.fill(bx, by, 1, bh, line);
-    else if (!row && i) c.fill(cx, by - 1, cw, 1, line);
+    bool warn = shortOf && (it.label == "Yes" || it.label == "Buy");   // the game will say it is not enough
+    c.panel(bx, by, bw, bh, pressed ? col::accent : cur ? col::panelHi : col::panel, cur ? col::accent : col::dim);
     const std::string& lab = it.label;
     int s = c.textWidth(lab, 2) <= bw - 16 ? 2 : 1;
     int lw = c.textWidth(lab, s);
-    uint32_t col = cur ? 0x5aa8ff : 0x8ab8f0;
-    if (shortOf && (lab == "Yes" || lab == "Buy")) col = cur ? 0xff8a7a : 0xc88a80;   // the game will say it is not enough
-    int tx = bx + (bw - lw) / 2, ty = by + (bhh - 13 * s) / 2;
-    c.text(tx, ty, lab, col, s);
-    if (cur) c.text(tx + 1, ty, lab, col, s);   // bold
-    hit(bx, by, bw, bhh, HMenuItem, it.slot);
+    uint32_t tc = pressed ? 0x101018 : warn ? col::hpLow : cur ? col::accent : col::text;
+    c.text(bx + (bw - lw) / 2, by + (bh - 13 * s) / 2, lab, tc, s);
+    hit(bx, by, bw, bh, HMenuItem, it.slot);
   }
 }
 
@@ -1808,17 +1844,24 @@ void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
     hit(x, y, cw, chH, HMember, i);
   }
   CharInfo ci = g_.character(members[selMember_]);
-  // Items | Equip
+  // Items | Equip (| Toolbox: Jeff's toolbox cheat, or broken items still waiting in it)
   int sy = kContentY + chH + 3;
-  static const char* views[2] = {"Items", "Equip"};
-  for (int i = 0; i < 2; i++) {
-    int x = 2 + i * 206;
+  std::vector<int> toolbox;
+  for (int id : g_.storage()) if (g_.itemInfo(id).broken()) toolbox.push_back(id);
+  int nv = settings_.cheatToolbox || !toolbox.empty() ? 3 : 2;
+  if (goodsView_ >= nv) goodsView_ = 0;
+  static const char* views[3] = {"Items", "Equip", "Toolbox"};
+  int vw = (c.w() - 4 - (nv - 1) * 4) / nv;
+  for (int i = 0; i < nv; i++) {
+    int x = 2 + i * (vw + 4);
     bool sel = goodsView_ == i;
-    c.panel(x, sy, 202, 20, sel ? col::panelHi : col::panel, sel ? col::accent : col::dim);
-    c.text(x + (202 - c.textWidth(views[i])) / 2, sy + 2, views[i], sel ? col::accent : col::text);
-    hit(x, sy, 202, 22, HGoodsView, i);
+    std::string label = i == 2 && !toolbox.empty() ? fmt("Toolbox (%d)", (int)toolbox.size()) : std::string(views[i]);
+    c.panel(x, sy, vw, 20, sel ? col::panelHi : col::panel, sel ? col::accent : col::dim);
+    c.text(x + (vw - c.textWidth(label)) / 2, sy + 2, label, sel ? col::accent : col::text);
+    hit(x, sy, vw, 22, HGoodsView, i);
   }
   if (goodsView_ == 1) { drawEquip(c, frame, ci, members[selMember_], sy + 24); return; }
+  if (goodsView_ == 2) { drawToolbox(c, toolbox, sy + 24); return; }
   // slot grid, two columns of seven like the game's own Goods window
   const int gy = sy + 24, cellW = 202, cellH = 24;
   static const char* eqTag[4] = {"W", "B", "A", "O"};
@@ -2049,18 +2092,18 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     if (indoorScene_) indoor_.build(*wmap_, g_, ppx, ppy); else indoor_ = IndoorPlan();
     indoorAt_ = frame; indoorPX_ = ppx; indoorPY_ = ppy;
   }
+  indoorSceneWas_ = indoorScene_;
   bool inside = indoorScene_ && indoor_.indoor();
+  // Not ready yet (indoors with no plan, or just through a door before the game says where):
+  // the plain backdrop for that moment rather than the wrong map.
+  bool hold = (indoorScene_ && !inside) || (settling && !indoorScene_ && frame - mapJumpAt_ < 20);
   // A world position as drawn: indoors, moved with its room on the floor plan.
   const int S = WorldMap::kScale;
   auto onMap = [&](int wx, int wy, int& ox, int& oy) {
     ox = wx; oy = wy;
     if (!inside) return true;
     int qx, qy;
-  indoorSceneWas_ = indoorScene_;
     if (!indoor_.toPlan(wx / S, wy / S, qx, qy)) return false;
-  // Not ready yet (indoors with no plan, or just through a door before the game says where):
-  // the plain backdrop for that moment rather than the wrong map.
-  bool hold = (indoorScene_ && !inside) || (settling && !indoorScene_ && frame - mapJumpAt_ < 20);
     ox = qx * S + wx % S; oy = qy * S + wy % S;
     return true;
   };
@@ -2612,6 +2655,49 @@ void BottomUI::drawSettings(Canvas& c) {
   }
 }
 
+// Jeff's toolbox (a cheat): the broken items waiting in Escargo Express storage, the IQ
+// each needs, and whether Jeff already has it. He fixes one a night, the first he can.
+void BottomUI::drawToolbox(Canvas& c, const std::vector<int>& items, int top) {
+  c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
+  bool jeff = false;
+  for (int s = 0; s < kMaxParty; s++) jeff = jeff || g_.partyMember(s) == 3;
+  int iq = jeff ? g_.character(3).iq : -1;
+  int used = (int)g_.storage().size();
+  c.text(10, top + 4, fmt("%d broken item%s waiting", (int)items.size(), items.size() == 1 ? "" : "s"), col::accent);
+  std::string cap = fmt("%d of 36 storage spaces used", used);
+  c.text(c.w() - 10 - c.textWidth(cap), top + 4, cap, used >= 36 ? col::hpLow : col::dim);
+  std::string sub = jeff ? fmt("Jeff's IQ is %d. Each night he fixes the first one he can.", iq)
+                         : std::string("Jeff hasn't joined yet. They wait here until he sleeps.");
+  c.text(10, top + 19, sub, col::dim);
+  if (!settings_.cheatToolbox) c.text(10, top + 33, "The toolbox is off (Cheats): new broken items go to Goods.", col::hpLow);
+  int ly = top + (settings_.cheatToolbox ? 36 : 50);
+  if (items.empty()) {
+    std::string m = "Empty. Broken items you find will land here.";
+    c.text((c.w() - c.textWidth(m)) / 2, ly + 40, m, col::dim);
+    return;
+  }
+  const int cellW = (c.w() - 16) / 2, cellH = 22;
+  int rows = (c.h() - 6 - ly) / cellH, fit = rows * 2;
+  for (int i = 0; i < (int)items.size() && i < fit; i++) {
+    int x = 6 + (i % 2) * (cellW + 4), y = ly + (i / 2) * cellH;
+    if (i == fit - 1 && (int)items.size() > fit) {
+      c.text(x + 8, y + 4, fmt("+%d more", (int)items.size() - fit + 1), col::dim);
+      break;
+    }
+    int id = items[i];
+    ItemInfo it = g_.itemInfo(id);
+    c.panel(x, y, cellW, cellH - 2, col::bg2, col::border);
+    c.blit(itemIcon(g_, id), x + 3, y + 2);
+    std::string need = fmt("IQ %d", it.repairIq);
+    int nw = c.textWidth(need);
+    c.setClip(x, y, x + cellW - nw - 10, y + cellH);
+    c.text(x + 22, y + 3, g_.itemName(id), col::text);
+    c.resetClip();
+    uint32_t nc = !jeff ? col::dim : iq >= it.repairIq ? col::ok : col::hpLow;
+    c.text(x + cellW - nw - 5, y + 3, need, nc);
+  }
+}
+
 // Cheats: game changes some players like, each off until switched on. They take effect at
 // once (the next night, battle or step) and are kept with the other options.
 void BottomUI::drawCheats(Canvas& c) {
@@ -2623,9 +2709,10 @@ void BottomUI::drawCheats(Canvas& c) {
       {&settings_.cheatJeff, "Jeff always repairs", "Each night Jeff fixes a broken item he is clever enough for (normally a 1 in 4 chance)."},
       {&settings_.cheatDrops, "Enemies always drop", "Every win brings the enemy's item, the rarest gear included (normally as little as 1 in 128)."},
       {&settings_.cheatWater, "Wade at full speed", "Walk through water as fast as on land."},
+      {&settings_.cheatToolbox, "Jeff's toolbox", "Broken items go to a toolbox (Escargo Express storage) instead of Goods; Jeff fixes them overnight too. See Goods."},
   };
   int y = top + 52;
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 4; i++) {
     const Opt& o = opts[i];
     int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
     int h = 22 + lines * 13;
@@ -2712,8 +2799,8 @@ void BottomUI::tap(int x, int y) {
         break;
       }
       case HCheat: {
-        bool* v[3] = {&settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater};
-        if (h.arg >= 0 && h.arg < 3) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        bool* v[4] = {&settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater, &settings_.cheatToolbox};
+        if (h.arg >= 0 && h.arg < 4) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
         break;
       }
       case HStateSave: stateReq_ = h.arg; break;

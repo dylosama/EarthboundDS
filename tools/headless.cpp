@@ -397,7 +397,8 @@ int main(int argc, char** argv) {
       eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false); for (int i = 0; i < 2; i++) frame();
     }
     else if (cmd == "fakewater") { int v; is >> v; if (v && snes->cpu->execHook != waterHook) { waterPrev = snes->cpu->execHook; snes->cpu->execHook = waterHook; } else if (!v && snes->cpu->execHook == waterHook) snes->cpu->execHook = waterPrev; }
-    else if (cmd == "cheat") { std::string n; int v; is >> n >> v; ebt::CheatFlags f = ebt::gCheats; if (n == "jeff") f.jeffFixes = v; else if (n == "drops") f.alwaysDrops = v; else if (n == "water") f.waterWalk = v; ebt::setCheats(f); }
+    else if (cmd == "cheat") { std::string n; int v; is >> n >> v; ebt::CheatFlags f = ebt::gCheats; if (n == "jeff") f.jeffFixes = v; else if (n == "drops") f.alwaysDrops = v; else if (n == "water") f.waterWalk = v; else if (n == "toolbox") f.toolbox = v; ebt::setCheats(f);
+      auto st = eng.ui().settings(); st.cheatJeff = f.jeffFixes; st.cheatDrops = f.alwaysDrops; st.cheatWater = f.waterWalk; st.cheatToolbox = f.toolbox; eng.ui().setSettings(st); }
     else if (cmd == "rawtext") { for (uint8_t ch : eng.rawText_) { if (ch >= 0x50 && ch < 0xB0) putchar(ch - 0x30); else printf("<%02x>", ch); } printf("\n"); eng.rawText_.clear(); }
     else if (cmd == "trk") { for (int i = 1; i < ebt::kNumEnemies; i++) if (eng.tracker().enemiesSeen[i]) printf("beaten %d %s\n", i, eng.game().enemyName(i).c_str()); for (auto& f : eng.tracker().fought) printf("fought %d x%d\n", f.first, f.second); for (auto& d : eng.tracker().done) printf("done %s\n", d.c_str()); printf("kinds beaten %d of %d\n", eng.tracker().enemiesSeenCount(eng.game()), eng.game().realEnemyCount()); }
     else if (cmd == "seen") { int a, b; is >> a >> b; for (int i = a; i <= b && i < 256; i++) eng.tracker().enemiesSeen.set(i); }   // mark enemies met
@@ -467,8 +468,22 @@ int main(int argc, char** argv) {
       eng.loadState("via_base.st");
       fflush(stdout);
     }
-    else if (cmd == "doortour") {   // doortour x0 y0 x1 y1 [frames]: walk into each door starting in the box; shots of both screens on the Map tab
+    else if (cmd == "fakeshop") {   // fakeshop out cur "Name $price"...: the lower screen with a shop list up (tests the pop-up)
+      std::string out; int cur; is >> out >> cur; std::string rest; std::getline(is, rest);
+      ebt::MenuView v; v.active = true; v.goods = true; v.shop = true;
+      size_t p = 0; int slot = 0;
+      while ((p = rest.find('"', p)) != std::string::npos) {
+        size_t e = rest.find('"', p + 1); if (e == std::string::npos) break;
+        ebt::MenuView::Item it; it.label = rest.substr(p + 1, e - p - 1); it.slot = slot; it.x = 0; it.y = slot++;
+        std::string nm = it.label.substr(0, it.label.find('$')); while (!nm.empty() && nm.back() == ' ') nm.pop_back();
+        it.itemId = std::max(0, eng.game().findItem(nm)); v.items.push_back(it); p = e + 1;
+      }
+      v.cur = cur; eng.ui().setMenu(v); eng.ui().setScreen(ebt::Screen::Menu);
+      ebt::Canvas cv(eng.bottomW(), eng.bottomH()); eng.ui().draw(cv, 1000);
+      writePng(out, cv.data(), cv.w(), cv.h(), 2);
+    }
     else if (cmd == "doorfind") { int x, y, r; is >> x >> y >> r; for (auto& d : eng.game().doorLinks()) if (std::abs(d.dx - x) < r && std::abs(d.dy - y) < r) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }   // doorfind x y r: doors that lead near a point
+    else if (cmd == "doortour") {   // doortour x0 y0 x1 y1 [frames]: walk into each door starting in the box; shots of both screens on the Map tab
       int x0, y0, x1, y1, nf = 150; is >> x0 >> y0 >> x1 >> y1 >> nf;
       eng.saveState("tour_base.st");
       int n = 0;
@@ -664,7 +679,9 @@ int main(int argc, char** argv) {
           if (holdLeft > 0 && --holdLeft == 0) { eng.setButton(held, false); }
           if (holdLeft == 0 && f % 7 == 0) { rng = rng * 1103515245 + 12345; held = btn.at(keys[(rng >> 16) % 10]); eng.setButton(held, true); holdLeft = 3; }
           frame();
+          if (getenv("FORCEDROP") && snes->ram[0xAA10]) snes->ram[0xAA10] = (uint8_t)strtoul(getenv("FORCEDROP"), nullptr, 16);   // the drop, whatever it was (cheat tests)
           bool inB = eng.ui().screen() == ebt::Screen::Battle;
+          if (getenv("FORCEDROP")) { static std::string lastT; std::string t; for (uint8_t ch : eng.rawText_) t += ch >= 0x50 && ch < 0xB0 ? (char)(ch - 0x30) : ' '; static int chAt = -1; static uint8_t lastS = 0, lastJ = 0; uint8_t sNow = snes->ram[0x984B], jNow = snes->ram[0x9AB4]; if (sNow != lastS || jNow != lastJ) { chAt = f; printf("change f%d storage %02x jeff5 %02x\n", f, sNow, jNow); } lastS = sNow; lastJ = jNow; if (chAt >= 0 && (f == chAt + 1 || f == chAt + 300)) printf("window f%d: %s\n", f, t.substr(t.size() > 160 ? t.size() - 160 : 0).c_str()); lastT = t; }
           if (getenv("INTROSHOT") && inB && eng.ui().introFrames() == 60) { char nm[48]; snprintf(nm, sizeof nm, "intro_g%d", g); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 2); }
           if (winLog) {
             const auto& bv = eng.ui().battleView();
@@ -683,6 +700,7 @@ int main(int argc, char** argv) {
             wlWon = wlWon || (wlArmed && bv.won);
             { static int wonAt = -1; if (!wlWon) wonAt = -1; else if (wonAt < 0) wonAt = f; else if (f == wonAt + 150) { char nm[48]; snprintf(nm, sizeof nm, "vic_g%d", g); writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 2); } }
             if (wlWon && !inB) {
+              if (getenv("FORCEDROP")) { std::string t; for (uint8_t ch : eng.rawText_) t += ch >= 0x50 && ch < 0xB0 ? (char)(ch - 0x30) : ' '; printf("text: %s\n", t.substr(t.size() > 160 ? t.size() - 160 : 0).c_str()); printf("storage:"); for (int i = 0; i < 6; i++) printf(" %02x", snes->ram[0x984B + i]); printf("\n"); }
               printf("got group %d (total now %u, alive members):", g, (unsigned)(snes->ram[0xA974] | snes->ram[0xA975] << 8 | snes->ram[0xA976] << 16));
               for (int id = 1; id <= 4; id++) {
                 ebt::CharInfo now = eng.game().character(id), was = wlStart[id];
