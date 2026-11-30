@@ -61,6 +61,14 @@ const Zone kZones[] = {
     {0x3b, "Moonside"},
     {0x3c, "Pyramid"},
     {0x3d, "Dungeon Man"},
+    // Seen but not identified: the green ledges with the Phase Distorter, the grey rooms
+    // after Giant Step, the purple worm paths, the dark forest with red pillars, the
+    // clouds over water.
+    {0x17, "Unknown location"},
+    {0x13, "Unknown location"},
+    {0x19, "Unknown location"},
+    {0x20, "Unknown location"},
+    {0xa3, "Unknown location"},
 };
 
 // Places inside a zone that have their own name (world pixels, inclusive).
