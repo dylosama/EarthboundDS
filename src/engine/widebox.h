@@ -55,6 +55,7 @@ class WideBox {
   uint32_t corner_[64] = {}, hEdge_[64] = {}, vEdge_[64] = {}, blank_[64] = {};
   std::vector<std::pair<int, std::vector<uint32_t>>> prompt_;   // bottom-edge pieces: cells from the right, pixels
   std::vector<Glyphs> lines_;   // the source lines, as the game drew them
+  std::vector<Glyphs> hist_;    // lines of the current message the game has scrolled off its window
 };
 
 }  // namespace ebt
