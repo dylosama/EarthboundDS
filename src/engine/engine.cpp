@@ -149,10 +149,14 @@ void Engine::setWidescreen(int extra) {
 }
 
 // On the open field with only the world on screen: no menu, no window, no text.
-bool Engine::fieldIdle(bool fading) const {
+bool Engine::fieldIdle(bool fading, bool staleText) const {
   if (!snes_ || !fieldVisible(fading) || patches_.menuActive() || !patches_.inGame() || startFlow_) return false;
   const Ppu* ppu = snes_->ppu;
   if (!ppu->layer[2].mainScreenEnabled) return true;
+  // While a fade brings the field back the text layer can still hold the last window's
+  // tiles for a frame (the game clears it just after). B (run) may treat those as no window;
+  // A and Start keep going to a text box that opens as the field fades in.
+  if (staleText && (ppu->forcedBlank || ppu->brightness < 15)) return true;
   uint16_t map = ppu->bgLayer[2].tilemapAdr;
   for (int i = 0; i < 32 * 28; i++)   // any window's top-left corner tile on the text layer
     if ((ppu->vram[(map + i) & 0x7fff] & 0x3ff) == 0x10) return false;
@@ -173,7 +177,7 @@ void Engine::setButton(int button, bool pressed) {
       bool idle = fieldIdle(true);   // a door's fade too: B pressed as it fades back in still runs
       if (button == kStart) target = idle ? kA : patches_.menuActive() ? kB : kStart;
       else if (button == kA) target = idle ? kL : kA;
-      else if (button == kB && idle) target = -1;   // no stats window: hold to run instead
+      else if (button == kB && (idle || fieldIdle(true, true))) target = -1;   // no stats window: hold to run instead
       else if (button == kX) { target = -1; ui_.setTab(TabMap); }
       else if (button == kL) {
         target = -1;

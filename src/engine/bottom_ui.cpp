@@ -1143,10 +1143,16 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       // enough, else cut short.
       const int nameR = ex - 6;
       int stX = nx, stY = y + 1;   // where its conditions go: after the name
+      auto fits = [&](std::string t) {   // too long for its room: shortened with "...", never cut mid-letter
+        if (c.textWidth(t) <= nameR - nx) return t;
+        while (!t.empty() && c.textWidth(t + "...") > nameR - nx) t.pop_back();
+        while (!t.empty() && t.back() == ' ') t.pop_back();
+        return t + "...";
+      };
       if (c.textWidth(f.name) > nameR - nx && S >= 32 && f.name.find(' ') != std::string::npos) {
         size_t cut = f.name.rfind(' ', f.name.size() / 2 + 4);
         if (cut == std::string::npos || cut == 0) cut = f.name.find(' ');
-        std::string a = f.name.substr(0, cut), bb = f.name.substr(cut + 1);
+        std::string a = fits(f.name.substr(0, cut)), bb = fits(f.name.substr(cut + 1));
         c.setClip(rx + 10, T, nameR, T + S - 2);
         outlined(c, nx, y - 5, a, tc);
         outlined(c, nx, y + 8, bb, tc);
@@ -1154,9 +1160,10 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
         stX += std::min(c.textWidth(bb), nameR - nx) + 4; stY = y + 8;
       } else {
         c.setClip(rx + 10, y, nameR, y + rowH);
-        outlined(c, nx, y + 1, f.name, tc);
+        std::string nm = fits(f.name);
+        outlined(c, nx, y + 1, nm, tc);
         c.resetClip();
-        stX += std::min(c.textWidth(f.name), nameR - nx) + 4;
+        stX += std::min(c.textWidth(nm), nameR - nx) + 4;
       }
       roller(c, ex, y - 2, f.hp, 0x101010, true, dg, true, !f.known);
       drawStatus(c, stX, stY, ex - 4 - stX, f.st, false);

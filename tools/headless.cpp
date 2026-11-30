@@ -526,7 +526,8 @@ int main(int argc, char** argv) {
         int bAt = -1, menuAt = -1, bright = -1;
         for (int f = 0; f < k + 160; f++) {
           if (f == 24) eng.setButton(btn.at(dir), false);
-          if (f == k) { eng.setButton(btn.at("B"), true); bAt = eng.fieldIdleNow() ? 1 : 0; bright = snes->ppu->forcedBlank ? -1 : snes->ppu->brightness; }
+          if (f == k) { eng.setButton(btn.at("B"), true); bAt = eng.fieldIdleNow() ? 1 : 0; bright = snes->ppu->forcedBlank ? -1 : snes->ppu->brightness;
+            if (getenv("DOORWHY")) { auto* pp = snes->ppu; int corners = 0; for (int i = 0; i < 32 * 28; i++) corners += (pp->vram[(pp->bgLayer[2].tilemapAdr + i) & 0x7fff] & 0x3ff) == 0x10; printf("  why corners %d k%d mode %d w0 %d w1 %d l0 %d l2 %d menu %d ingame %d\n", corners, k, pp->mode, pp->bgLayer[0].tilemapWider, pp->bgLayer[1].tilemapWider, pp->layer[0].mainScreenEnabled, pp->layer[2].mainScreenEnabled, eng.patches().menuActive(), eng.patches().inGame()); } }
           if (f == k + 6) eng.setButton(btn.at("B"), false);
           frame();
           if (menuAt < 0 && f > k && (eng.patches().menuActive() || !eng.fieldIdleNow())) menuAt = f;

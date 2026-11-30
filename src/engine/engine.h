@@ -199,7 +199,7 @@ class Engine {
   int judderCount_ = 0;
   std::string judderLog_;
   void applySettings();
-  bool fieldIdle(bool fading = false) const;   // open field, nothing but the world on screen
+  bool fieldIdle(bool fading = false, bool staleText = false) const;   // open field, nothing but the world on screen
   void updateRunning();        // hold-B running (modern controls)
   int pressedAs_[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};   // what each held button was sent as
   bool powerOff_ = false;      // the game is waiting for the power to be switched off
