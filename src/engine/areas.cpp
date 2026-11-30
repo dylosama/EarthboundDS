@@ -28,23 +28,31 @@ const Zone kZones[] = {
     {0x10, "Deep Darkness"},
     {0x11, "Tenda Village"},
     {0x12, "Lost Underworld"},
-    {0x2f, "Lost Underworld"},          // its caves (the talking rocks)
     {0x14, "Magicant"},
-    {0x16, "Magicant"},                 // the Sea of Eden
-    {0x15, "Pink Cloud"},
-    {0x1f, "Pink Cloud"},
+    {0x15, "Magicant"},                 // its objects follow Magicant's in the object table
+    {0x16, "Magicant"},                 // likewise
     {0x18, "Grapefruit Falls"},
-    {0x1d, "Southern Scaraba"},
     {0x23, "Threed Tunnel"},
     {0x24, "Threed Tunnel"},
     {0x25, "Threed Tunnel"},
     {0x26, "Threed Tunnel"},
-    {0x2d, "Fourside Sewers"},
-    {0x2e, "Monkey Caves"},
     {0x38, "Monkey Caves"},
     {0x39, "Monkey Caves"},
-    {0x3a, "Gold Mine"},
+    // The eight Your Sanctuary dungeons: zones 29..30 in the game's own order, each holding
+    // its sanctuary spot; 1b, 1d, 1f are where the party comes out after Lilliput Steps,
+    // Milky Well and Pink Cloud (their line-ups follow those spots in the object table).
+    {0x29, "Giant Step"},
+    {0x2a, "Lilliput Steps"},
+    {0x1b, "Lilliput Steps"},
+    {0x2b, "Milky Well"},
+    {0x1d, "Milky Well"},
+    {0x2c, "Rainy Circle"},
+    {0x2d, "Magnet Hill"},              // through the Fourside sewers
+    {0x2e, "Pink Cloud"},
+    {0x1f, "Pink Cloud"},
+    {0x2f, "Lumine Hall"},
     {0x30, "Fire Spring"},
+    {0x3a, "Gold Mine"},
     {0x32, "Brick Road's Maze"},
     {0x33, "Stonehenge Base"},
     {0x34, "Stonehenge Base"},
