@@ -10,6 +10,7 @@
 #include <sstream>
 #include <map>
 #include <zlib.h>
+#include "indoor.h"
 #include "engine.h"
 #include "cheats.h"
 #include "areas.h"
@@ -202,7 +203,7 @@ int main(int argc, char** argv) {
     }
     else if (cmd == "setopt") {   // setopt tabsBottom 1 (only the options tests need)
       std::string k; int v; is >> k >> v; auto st = eng.ui().settings();
-      if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v;
+      if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v; else if (k == "mapHintDone") st.mapHintDone = v;
       eng.ui().setSettings(st);
     }
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
@@ -404,6 +405,7 @@ int main(int argc, char** argv) {
     else if (cmd == "trk") { for (int i = 1; i < ebt::kNumEnemies; i++) if (eng.tracker().enemiesSeen[i]) printf("beaten %d %s\n", i, eng.game().enemyName(i).c_str()); for (auto& f : eng.tracker().fought) printf("fought %d x%d\n", f.first, f.second); for (auto& d : eng.tracker().done) printf("done %s\n", d.c_str()); printf("kinds beaten %d of %d\n", eng.tracker().enemiesSeenCount(eng.game()), eng.game().realEnemyCount()); }
     else if (cmd == "seen") { int a, b; is >> a >> b; for (int i = a; i <= b && i < 256; i++) eng.tracker().enemiesSeen.set(i); }   // mark enemies met
     else if (cmd == "doors") { int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1; for (auto& d : eng.game().doorLinks()) if (d.sx >= x0 && d.sx <= x1 && d.sy >= y0 && d.sy <= y1) printf("door %d,%d -> %d,%d\n", d.sx, d.sy, d.dx, d.dy); }
+    else if (cmd == "kindat") { int x, y; is >> x >> y; printf("kindat %d,%d = %d\n", x, y, eng.worldMap().kindAt(x / 4, y / 4)); }
     else if (cmd == "flush") fflush(stdout);
     else if (cmd == "savemap") eng.flush(true, false);   // write the companion's files (map too) into the output folder
     else if (cmd == "cgdump") { std::string n; is >> n; FILE* f = fopen(n.c_str(), "wb"); if (f) { fwrite(snes->ppu->cgram, 2, 256, f); fclose(f); } }
@@ -453,6 +455,93 @@ int main(int argc, char** argv) {
       if (name != "-") { shot(name + "_t"); writePng(name, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1); }
       int px = eng.game().posX(), py = eng.game().posY();
       printf("areashot %s want %d,%d pos %d,%d zone %02x area '%s'\n", name.c_str(), x, y, px, py, eng.game().sectorMusic(px, py) & 0xff, ebt::areaName(eng.game(), px, py).c_str());
+    }
+    else if (cmd == "walklum") {   // walklum x y DIR frames: stand at x,y, walk DIR on the Map tab; every 3 frames the position, the game's brightness and the map area's
+      int x, y, n; std::string dir; is >> x >> y >> dir >> n;
+      snes->ram[0x9877] = x; snes->ram[0x9878] = x >> 8; snes->ram[0x987B] = y; snes->ram[0x987C] = y >> 8;
+      eng.ui().setTab(2);
+      for (int i = 0; i < 20; i++) frame();
+      eng.setButton(btn.at(dir), true);
+      for (int f = 0; f < n; f++) {
+        if (f == 30) eng.setButton(btn.at(dir), false);
+        frame();
+        if (f % 3) continue;
+        const uint32_t* p = eng.bottomPixels(); long s = 0; int n2 = 0;
+        for (int yy = 40; yy < eng.bottomH() - 34; yy += 2) for (int xx = 0; xx < eng.bottomW(); xx += 2) { uint32_t q = p[yy * eng.bottomW() + xx]; s += (q >> 16 & 255) + (q >> 8 & 255) + (q & 255); n2++; }
+        printf("walklum f%d pos %d,%d top %d map %ld kind %d\n", f, eng.game().posX(), eng.game().posY(), snes->ppu->forcedBlank ? 0 : snes->ppu->brightness, s / (3 * n2), eng.ui().mapKind());
+      }
+      eng.setButton(btn.at(dir), false);
+      fflush(stdout);
+    }
+    else if (cmd == "doorgrade") {   // doorgrade state shots [first count]: teleport to every door's far end (the map records it), then grade each building's plan; Map tab shot per building (ds_N)
+      std::string st; int shots = 1, first = 0, count = 100000; is >> st >> shots >> first >> count;
+      auto doors = eng.game().doorLinks();
+      std::vector<std::pair<int, int>> dest;
+      for (auto& d : doors) {
+        bool dup = false;
+        for (auto& p : dest) if (std::abs(p.first - d.dx) < 64 && std::abs(p.second - d.dy) < 48) { dup = true; break; }
+        if (!dup) dest.push_back({d.dx, d.dy});
+      }
+      printf("doorgrade %zu doors %zu places\n", doors.size(), dest.size()); fflush(stdout);
+      uint8_t* rom = snes->cart->rom;
+      auto tp = [&](int x, int y, int wait) {
+        eng.loadState(st);
+        const uint8_t dd[4] = {(uint8_t)(x / 8), (uint8_t)(x / 8 >> 8), (uint8_t)(y / 8), (uint8_t)(y / 8 >> 8)};
+        for (int i = 0; i < 4; i++) rom[0x15EBAB + i] = dd[i];
+        const uint8_t code[4] = {0x1f, 0x21, 0x00, 0x02};
+        for (int i = 0; i < 4; i++) rom[0x07c58f + i] = code[i];
+        for (int i = 0; i < 5; i++) frame();
+        eng.setButton(btn.at("START"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("START"), false); for (int i = 0; i < 30; i++) frame();
+        eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false);
+        for (int i = 0; i < wait; i++) frame();
+      };
+      int last = std::min((int)dest.size(), first + count);
+      for (int i = first; i < last; i++) {
+        tp(dest[i].first, dest[i].second, 140);
+        if (i % 50 == 0) { printf("  explored %d/%zu\n", i, dest.size()); fflush(stdout); }
+      }
+      eng.flush(true, false);   // keep the explored map (savemap)
+      // grade every building reached by a door
+      const auto& wm = eng.worldMap();
+      ebt::IndoorPlan plan;
+      std::map<std::pair<int, int>, std::pair<int, int>> seenKey;   // key -> a point inside
+      int bad = 0;
+      for (auto& d : doors) {
+        if (wm.kindAt(d.dx / 4, d.dy / 4) != 1 || !plan.build(wm, eng.game(), d.dx, d.dy)) continue;
+        auto key = std::make_pair(plan.keyX(), plan.keyY());
+        if (seenKey.count(key)) continue;
+        seenKey[key] = {d.dx, d.dy};
+        const auto& a = plan.audit();
+        bool flag = a.overlaps || a.farPairs || a.unplaced || !a.entrance;
+        bad += flag;
+        printf("bldg %d key %d,%d at %d,%d '%s' rooms %d unk %d unplaced %d overlaps %d pairs %d far %d worst %d marks %d entrance %d%s\n",
+               (int)seenKey.size() - 1, key.first, key.second, d.dx, d.dy, ebt::areaName(eng.game(), d.dx, d.dy).c_str(), a.rooms, a.unknown, a.unplaced, a.overlaps,
+               a.pairs, a.farPairs, a.worstGap, a.marks, a.entrance, flag ? "  <<" : "");
+      }
+      printf("doorgrade buildings %zu flagged %d\n", seenKey.size(), bad); fflush(stdout);
+      if (shots) {
+        int n = 0;
+        for (auto& kv : seenKey) {
+          tp(kv.second.first, kv.second.second, 60);
+          eng.ui().setTab(3); for (int i = 0; i < 60; i++) frame();
+          eng.ui().setTab(2); for (int i = 0; i < 30; i++) frame();
+          char nm[32]; std::snprintf(nm, sizeof nm, "ds_%03d", n++);
+          writePng(nm, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1);
+        }
+      }
+      // outdoors: the area name everywhere the map has recorded the outdoors
+      std::map<int, int> noName;
+      std::map<int, std::pair<int, int>> noNameAt;
+      for (int my = 0; my < 2560; my += 8)
+        for (int mx = 0; mx < 2048; mx += 8) {
+          if (wm.at(mx, my) < 0 || wm.kindAt(mx, my) != 2) continue;
+          int wx = mx * 4, wy = my * 4;
+          if (!ebt::areaName(eng.game(), wx, wy).empty()) continue;
+          int z = eng.game().sectorMusic(wx, wy) & 0xff;
+          if (!noName[z]++) noNameAt[z] = {wx, wy};
+        }
+      for (auto& kv : noNameAt) printf("noname zone %02x at %d,%d (%d spots)\n", kv.first, kv.second.first, kv.second.second, noName[kv.first]);
+      fflush(stdout);
     }
     else if (cmd == "tpwatch") {   // tpwatch x y n name: the game's own teleport (with its fade) to x,y on the Map tab; each change of what the map draws, with a shot
       int x, y, n; std::string name; is >> x >> y >> n >> name;

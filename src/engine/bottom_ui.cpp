@@ -2087,8 +2087,16 @@ static const uint32_t kRoomEdge = 0xd84848, kDoorLine = 0x58a8ff;   // floor pla
 static const int kWorldW = 8192, kWorldH = 10240;   // the game's whole map, in world pixels
 static const double kZoom[4] = {0.5, 1, 2, 3};   // canvas pixels per map pixel (1 map px = 4 world px)
 
+// A full-width footer while it has something to say (the tip, a chosen flag's mission);
+// otherwise the map reaches the edge and the buttons sit in a small box in its corner.
+int BottomUI::mapFoot() const {
+  if (!settings_.mapHintDone) return 30;
+  for (auto& ch : guide_.chapters()) for (auto& ob : ch.objs) if (ob.id == mapSel_) return 30;
+  return 0;
+}
+
 void BottomUI::drawMap(Canvas& c, uint64_t frame) {
-  const int top = kContentY, foot = 30, bottom = c.h() - foot;
+  const int top = kContentY, foot = mapFoot(), bottom = c.h() - foot;
   const int w = c.w(), h = bottom - top, midX = w / 2, midY = top + h / 2;
   if (!wmap_ || wmap_->empty() || !inGame_ || !g_.partyMember(0)) {
     c.panel(30, 140, w - 60, 54, col::panel, col::border);
@@ -2131,7 +2139,22 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   // The map fades with the top screen: down as the game fades out through a door, dark
   // while the new place is not ready (even if the game is already fading back in), then up
   // again once it is, a little behind the game at most, never brighter than it.
-  {
+  // Except between rooms of one building: as the fade starts, the door the player is at
+  // leads into this same plan, so the map stays lit and nothing changes but the marker.
+  if (topBright_ < 15 && fadeWas_ >= 15) {
+    mapStay_ = false;
+    if (inside) {
+      int best = 40 * 40;
+      for (const auto& d : g_.doorLinks()) {
+        int dd = (d.sx - ppx) * (d.sx - ppx) + (d.sy - ppy) * (d.sy - ppy);
+        if (dd < best) { best = dd; mapStay_ = indoor_.reaches(d.dx, d.dy); }
+      }
+    }
+  }
+  if (topBright_ >= 15 && !hold) mapStay_ = false;
+  fadeWas_ = topBright_;
+  if (mapStay_) mapDim_ = 0;
+  else {
     int dimTop = (15 - std::clamp(topBright_, 0, 15)) * 256 / 15;
     mapDim_ = hold ? std::max(mapDim_, dimTop) : std::max(dimTop, mapDim_ - 26);
   }
@@ -2297,10 +2320,17 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
 }
 
 void BottomUI::drawMapFooter(Canvas& c) {
-  const int top = kContentY, foot = 30, bottom = c.h() - foot;
+  const int top = kContentY, foot = mapFoot(), bottom = c.h() - foot;
   const int w = c.w(), h = bottom - top;
   // footer: the selected mission's line, or the first-time tip with its OK; zoom, recentre
-  c.panel(0, bottom, w, foot, col::panel, col::border);
+  int btnY = bottom + 4;
+  if (foot) c.panel(0, bottom, w, foot, col::panel, col::border);
+  else {   // just the buttons, in the corner away from the tabs (the canvas is turned over
+           // when the tabs are at the bottom: drawn at the top, they end up at the top)
+    int bw = 116, bh = 30, by = settings_.tabsBottom ? top : c.h() - bh;
+    c.panel(w - bw, by, bw, bh, col::panel, col::border);
+    btnY = by + 4;
+  }
   const Objective* selObj = nullptr;
   for (auto& ch : guide_.chapters()) for (auto& ob : ch.objs) if (ob.id == mapSel_) selObj = &ob;
   bool tip = !selObj && !settings_.mapHintDone;
@@ -2317,7 +2347,7 @@ void BottomUI::drawMapFooter(Canvas& c) {
   }
   struct B { const char* l; int kind, arg; } btn[3] = {{"-", HZoom, -1}, {"+", HZoom, 1}, {"Me", HRecenter, 0}};
   for (int i = 0; i < 3; i++) {
-    int bx = w - 110 + i * 36, by = bottom + 4;
+    int bx = w - 110 + i * 36, by = btnY;
     bool on = btn[i].kind == HRecenter && mapFollow_;
     c.panel(bx, by, 32, 22, on ? col::panelHi : col::panel, col::accent);
     c.text(bx + (32 - c.textWidth(btn[i].l)) / 2, by + 3, btn[i].l, col::accent);

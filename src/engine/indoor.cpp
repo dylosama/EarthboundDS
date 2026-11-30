@@ -91,7 +91,27 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
   indoor_ = false;
   g_ = &g;
   Room first;
-  if (!flood(map, px / WorldMap::kScale, py / WorldMap::kScale, first)) return false;
+  int fx = px / WorldMap::kScale, fy = py / WorldMap::kScale;
+  if (!seenNear(map, fx, fy, 3)) {
+    // over the void (on a ladder or a rope above a cave's floor): the nearest room
+    bool got = false;
+    for (int r = 4; r <= 24 && !got; r++)
+      for (int dy = -r; dy <= r && !got; dy++)
+        for (int dx = -r; dx <= r && !got; dx++)
+          if ((std::abs(dx) == r || std::abs(dy) == r) && map.at(fx + dx, fy + dy) >= 0) { fx += dx; fy += dy; got = true; }
+    if (!got) return false;
+  }
+  if (!flood(map, fx, fy, first)) return false;
+  if (first.cells.size() < 64) {   // a scrap (a ladder's rung in the void): the floor nearest it
+    Room alt;
+    bool got = false;
+    for (int r = 1; r <= 24 && !got; r++)
+      for (int dy = -r; dy <= r && !got; dy++)
+        for (int dx = -r; dx <= r && !got; dx++)
+          if ((std::abs(dx) == r || std::abs(dy) == r) && map.at(fx + dx, fy + dy) >= 0 && !first.has(fx + dx, fy + dy) &&
+              flood(map, fx + dx, fy + dy, alt) && alt.cells.size() >= 64) got = true;
+    if (got) first = std::move(alt);
+  }
   rooms_.push_back(first);
   auto doors = g.doorLinks();
   const int S = WorldMap::kScale;
@@ -116,7 +136,10 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
         if ((int)rooms_.size() >= kMaxRooms) continue;
         // The way out: a place only ever seen as the outdoors (a small explored patch of
         // street would otherwise pass for a room).
-        if (map.kindAt(tx, ty) == 2) { exits.push_back({k, (int)i}); continue; }
+        // (Seen both ways, as a dark night scene can be: outdoors if it is drawn in another
+        // tileset or palette than the room the door is in.)
+        int kd = map.kindAt(tx, ty);
+        if (kd == 2 || (kd == 3 && g.sectorStyle(d.dx, d.dy) != g.sectorStyle(d.sx, d.sy))) { exits.push_back({k, (int)i}); continue; }
         Room b;
         if (flood(map, tx, ty, b)) {
           // an explored room (it may be a room of this building we already hold)
@@ -156,6 +179,8 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
       root = r;
       keyX_ = d.dx; keyY_ = d.dy;
     }
+  audit_ = Audit();
+  audit_.entrance = root >= 0;
   if (root < 0) {   // no entrance seen: the explored room nearest the map's top-left
     for (size_t i = 0; i < rooms_.size(); i++) {
       if (rooms_[i].unknown) continue;
@@ -283,20 +308,109 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
   }
   indoor_ = true;
   {   // the doors found: both ends once both rooms are explored, and the ways out
-    auto mark = [&](int room, int ox, int oy) {   // a door at (ox, oy), the room's own map pixels
-      const Room& r = rooms_[room];
-      int x = ox + r.offX, y = oy + r.offY;
-      for (const auto& m : doorMarks_) if (std::abs(m.x - x) <= 4 && std::abs(m.y - y) <= 4) return;   // the two ends of one doorway
-      doorMarks_.push_back({x, y, slantAt(r, ox, oy)});
-    };
+    // A bar sits where the door is: on its trigger tiles (EarthBound puts one on each tile
+    // of a doorway), centred on all of them and lying along them when there are several.
+    // Where the player comes out of a door is a step in front of it, so that end is used
+    // only for a doorway with no trigger of its own (a one-way door).
+    struct Trig { int room, x, y; };   // world pixels
+    std::vector<Trig> trig, arrive;
     for (const Edge& e : edges) {
       if (!placed[e.from] || !placed[e.to] || rooms_[e.from].unknown || rooms_[e.to].unknown) continue;
       const auto& d = doors[e.door];
-      mark(e.from, d.sx / S, d.sy / S);
-      mark(e.to, d.dx / S, d.dy / S);
+      trig.push_back({e.from, d.sx + 4, d.sy + 4});
+      arrive.push_back({e.to, d.dx, d.dy});
     }
     for (const auto& x : exits)
-      if (placed[x.second]) mark(x.second, doors[x.first].sx / S, doors[x.first].sy / S);
+      if (placed[x.second]) trig.push_back({x.second, doors[x.first].sx + 4, doors[x.first].sy + 4});
+    std::vector<std::vector<Trig>> groups;   // one per doorway: tiles next to each other
+    for (const Trig& t : trig) {
+      bool dup = false;
+      std::vector<Trig>* into = nullptr;
+      for (auto& gr : groups) {
+        if (gr[0].room != t.room) continue;
+        for (const Trig& o : gr) {
+          if (o.x == t.x && o.y == t.y) dup = true;
+          if (std::abs(o.x - t.x) <= 8 && std::abs(o.y - t.y) <= 8) into = &gr;
+        }
+        if (into) break;
+      }
+      if (dup) continue;
+      if (into) into->push_back(t); else groups.push_back({t});
+    }
+    auto put = [&](int room, int wx, int wy, int slant) {
+      const Room& r = rooms_[room];
+      int x = wx / S + r.offX, y = wy / S + r.offY;
+      for (const auto& m : doorMarks_) if (std::abs(m.x - x) <= 3 && std::abs(m.y - y) <= 3) return;
+      doorMarks_.push_back({x, y, slant});
+    };
+    for (const auto& gr : groups) {
+      long sx = 0, sy = 0;
+      int x0 = gr[0].x, x1 = x0, y0 = gr[0].y, y1 = y0;
+      for (const Trig& t : gr) { sx += t.x; sy += t.y; x0 = std::min(x0, t.x); x1 = std::max(x1, t.x); y0 = std::min(y0, t.y); y1 = std::max(y1, t.y); }
+      int cx = (int)(sx / (long)gr.size()), cy = (int)(sy / (long)gr.size());
+      const Room& r = rooms_[gr[0].room];
+      int slant;
+      // the wall it is in, from the picture; a diagonal run of tiles settles it
+      if (gr.size() < 2 || y0 == y1 || x0 == x1) {
+        // (a doorway at the foot of the picture: its wall is just above)
+        slant = slantAt(r, cx / S, cy / S);
+        if (slant == 0) slant = slantAt(r, cx / S, cy / S - 3);
+        // a doorway in a bottom corner is in that side wall (an arch at the foot of the slant)
+        int mx = cx / S, my = cy / S, rw = r.maxX - r.minX + 1, rh = r.maxY - r.minY + 1;
+        if (slant == 0 && my >= r.maxY - rh / 4) {
+          if (mx <= r.minX + rw / 5) slant = 1;
+          else if (mx >= r.maxX - rw / 5) slant = -1;
+        }
+      }
+      else {                                 // a diagonal run of tiles
+        const Trig& p = *std::min_element(gr.begin(), gr.end(), [](const Trig& a, const Trig& b) { return a.x < b.x; });
+        const Trig& q = *std::max_element(gr.begin(), gr.end(), [](const Trig& a, const Trig& b) { return a.x < b.x; });
+        slant = q.y < p.y ? 1 : -1;
+      }
+      put(gr[0].room, cx, cy, slant);
+    }
+    for (const Trig& t : arrive) {
+      bool near = false;
+      for (const auto& gr : groups)
+        if (gr[0].room == t.room)
+          for (const Trig& o : gr) near = near || (std::abs(o.x - t.x) <= 48 && std::abs(o.y - t.y) <= 48);
+      if (!near) put(t.room, t.x, t.y, slantAt(rooms_[t.room], t.x / S, t.y / S));
+    }
+  }
+
+  {   // tests: how it came out
+    audit_.rooms = (int)rooms_.size();
+    for (size_t i = 0; i < rooms_.size(); i++) {
+      audit_.unknown += rooms_[i].unknown;
+      audit_.unplaced += !placed[i];
+      for (size_t j = i + 1; j < rooms_.size(); j++) {
+        const Room& p = rooms_[i]; const Room& q = rooms_[j];
+        if (placed[i] && placed[j] && p.minX + p.offX <= q.maxX + q.offX && p.maxX + p.offX >= q.minX + q.offX &&
+            p.minY + p.offY <= q.maxY + q.offY && p.maxY + p.offY >= q.minY + q.offY) audit_.overlaps++;
+      }
+    }
+    std::vector<std::vector<int>> gap(rooms_.size(), std::vector<int>(rooms_.size(), -1));
+    for (const Edge& e : edges) {
+      if (!placed[e.from] || !placed[e.to] || rooms_[e.from].unknown || rooms_[e.to].unknown) continue;
+      const auto& d = doors[e.door];
+      int ax = d.sx / S + rooms_[e.from].offX, ay = d.sy / S + rooms_[e.from].offY;
+      int bx = d.dx / S + rooms_[e.to].offX, by = d.dy / S + rooms_[e.to].offY;
+      // how far each end is from the other room (zero: the rooms touch at that door)
+      auto boxDist = [](const Room& r, int x, int y) {
+        int dx = std::max({r.minX + r.offX - x, 0, x - (r.maxX + r.offX)});
+        int dy = std::max({r.minY + r.offY - y, 0, y - (r.maxY + r.offY)});
+        return (int)std::lround(std::hypot(dx, dy));
+      };
+      int dist = std::min(boxDist(rooms_[e.to], ax, ay), boxDist(rooms_[e.from], bx, by));
+      int a = std::min(e.from, e.to), b = std::max(e.from, e.to);
+      if (gap[a][b] < 0 || dist < gap[a][b]) gap[a][b] = dist;
+    }
+    for (auto& row : gap) for (int v : row) if (v >= 0) {
+      audit_.pairs++;
+      audit_.worstGap = std::max(audit_.worstGap, v);
+      if (v > 16) audit_.farPairs++;
+    }
+    audit_.marks = (int)doorMarks_.size();
   }
 
   // 4. Render the plan once.
@@ -327,12 +441,44 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
       int qx = mx + r.offX - planX_, qy = my + r.offY - planY_;
       plan_[(size_t)qy * planW_ + qx] = map.at(mx, my);
     }
+    // Gaps closed in by the room (pits, pillars of the void, spots not recorded yet) are
+    // part of it: filled with the game's black, so only its outer edge gets a red line.
+    int bw = r.maxX - r.minX + 3, bh = r.maxY - r.minY + 3;   // its box, one pixel all round
+    std::vector<uint8_t> out((size_t)bw * bh, 0);
+    std::vector<int> st;
+    auto cellAt = [&](int bx, int by) { return r.has(r.minX - 1 + bx, r.minY - 1 + by); };
+    for (int bx = 0; bx < bw; bx++) { st.push_back(bx); st.push_back((bh - 1) * bw + bx); }
+    for (int by = 0; by < bh; by++) { st.push_back(by * bw); st.push_back(by * bw + bw - 1); }
+    while (!st.empty()) {
+      int i = st.back(); st.pop_back();
+      if (out[i]) continue;
+      int bx = i % bw, by = i / bw;
+      if (cellAt(bx, by)) continue;
+      out[i] = 1;
+      if (bx > 0) st.push_back(i - 1);
+      if (bx < bw - 1) st.push_back(i + 1);
+      if (by > 0) st.push_back(i - bw);
+      if (by < bh - 1) st.push_back(i + bw);
+    }
+    for (int by = 1; by < bh - 1; by++)
+      for (int bx = 1; bx < bw - 1; bx++) {
+        if (out[by * bw + bx] || cellAt(bx, by)) continue;
+        int qx = r.minX - 1 + bx + r.offX - planX_, qy = r.minY - 1 + by + r.offY - planY_;
+        plan_[(size_t)qy * planW_ + qx] = kVoid;
+      }
   }
   return true;
 }
 
 bool IndoorPlan::contains(int wx, int wy) const {
   return indoor_ && roomAt(wx / WorldMap::kScale, wy / WorldMap::kScale) >= 0;
+}
+
+bool IndoorPlan::reaches(int wx, int wy) const {
+  if (!indoor_) return false;
+  int mx = wx / WorldMap::kScale, my = wy / WorldMap::kScale;
+  for (const Room& r : rooms_) if (r.near(mx, my, 2)) return true;
+  return false;
 }
 
 int32_t IndoorPlan::at(int qx, int qy) const {
@@ -343,7 +489,16 @@ int32_t IndoorPlan::at(int qx, int qy) const {
 
 bool IndoorPlan::toPlan(int mx, int my, int& qx, int& qy) const {
   int r = roomAt(mx, my);
-  if (r < 0) return false;
+  if (r < 0) {   // over the void beside a room (a ladder, a rope): with the nearest one
+    int best = 25;
+    for (size_t i = 0; i < rooms_.size(); i++) {
+      const Room& o = rooms_[i];
+      if (o.unknown) continue;
+      int d = std::max({o.minX - mx, mx - o.maxX, o.minY - my, my - o.maxY, 0});
+      if (d < best) { best = d; r = (int)i; }
+    }
+    if (r < 0) return false;
+  }
   qx = mx + rooms_[r].offX; qy = my + rooms_[r].offY;
   return true;
 }

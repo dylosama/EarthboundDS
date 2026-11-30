@@ -30,6 +30,8 @@ class IndoorPlan {
   bool toPlan(int mx, int my, int& qx, int& qy) const;
   // Whether a world point (pixels) is in one of this building's explored rooms.
   bool contains(int wx, int wy) const;
+  // Whether a world point is in one of this building's rooms, explored or not.
+  bool reaches(int wx, int wy) const;
   // Unexplored rooms, in plan map pixels (for their "?" labels).
   struct Box { int x, y, w, h; };
   const std::vector<Box>& unknown() const { return unknown_; }
@@ -44,7 +46,12 @@ class IndoorPlan {
   int centreY() const { return planY_ + planH_ / 2; }
   int keyY() const { return keyY_; }
 
+  // Tests: how well the plan came out. gap: for each pair of joined explored rooms, the
+  // distance on the plan between the two ends of their nearest door (map pixels).
+  struct Audit { int rooms = 0, unknown = 0, unplaced = 0, overlaps = 0, pairs = 0, farPairs = 0, worstGap = 0, marks = 0; bool entrance = false; };
+  const Audit& audit() const { return audit_; }
   std::string describe() const;   // tests: rooms with their own bounds (world pixels) and offsets
+  static constexpr uint32_t kVoid = 0x080808;   // gaps inside a room
   static constexpr uint32_t kUnknownFill = 0x34304a, kUnknownEdge = 0x5a547a;
 
  private:
@@ -65,6 +72,7 @@ class IndoorPlan {
   std::vector<Box> unknown_;
   std::vector<DoorMark> doorMarks_;
   int keyX_ = 0, keyY_ = 0;
+  Audit audit_;
   // the plan rendered once, so drawing is a lookup
   int planX_ = 0, planY_ = 0, planW_ = 0, planH_ = 0;
   std::vector<int32_t> plan_;

@@ -32,6 +32,7 @@ const Zone kZones[] = {
     {0x15, "Magicant"},                 // its objects follow Magicant's in the object table
     {0x16, "Magicant"},                 // likewise
     {0x18, "Grapefruit Falls"},
+    {0x22, "Open sea"},
     {0x23, "Threed Tunnel"},
     {0x24, "Threed Tunnel"},
     {0x25, "Threed Tunnel"},
