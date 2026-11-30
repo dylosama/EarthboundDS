@@ -1290,6 +1290,12 @@ void BottomUI::drawFx(Canvas& c) {
         std::string s = fmt(e.kind == FxDamage ? "-%d" : "+%d", e.amount);
         // under a smash the number sits below the banner, rising less
         int dy = smashed ? 24 - rise / 3 : -rise;
+        // a second number close behind another on the same box (a hit, then a heal) starts a
+        // line lower, so the two never print over each other
+        int stack = 0;
+        for (auto& o : fx_)
+          if (&o != &e && o.target == e.target && (o.kind == FxDamage || o.kind == FxHeal) && o.age > e.age && o.age - e.age < 24) stack++;
+        dy += std::min(stack * 16, std::max(0, y + h - 2 - (cy + dy)));
         if (t < 0.85 || (e.age / 3) % 2) label(s, e.kind == FxDamage ? 0xff6a5a : 0x7dff8a, 2, dy);
         break;
       }
@@ -2538,11 +2544,11 @@ void BottomUI::drawAdventure(Canvas& c) {
         int hw = c.textWidth(hl) + 12, hx = c.w() - 10 - hw;
         if (!o.at.empty()) {   // show where to go on the Map tab
           int mw = c.textWidth("Map") + 12, mx = hx - mw - 6;
-          c.panel(mx, oy + 2, mw, 14, col::panel, col::sideC);
+          c.panel(mx, oy + 2, mw, 15, col::panel, col::sideC);   // 15: room for the p's descender
           c.text(mx + 6, oy + 2, "Map", col::sideC);
           hit(mx - 4, std::max(oy, top), mw + 8, 20, HShowOnMap, (int)i);
         }
-        c.panel(hx, oy + 2, hw, 14, showHint ? col::panelHi : col::panel, col::accent);
+        c.panel(hx, oy + 2, hw, 15, showHint ? col::panelHi : col::panel, col::accent);
         c.text(hx + 6, oy + 2, hl, col::accent);
         hit(hx - 6, std::max(oy, top), hw + 12, 20, HHint, (int)i);
       }
