@@ -33,6 +33,9 @@ class Patches {
   uint32_t battleCodeAge() const;
   // The ending's cast and staff credits are rolling (their loop runs every frame of both).
   bool creditsRolling() const;
+  // A shop list is open: the game blinks the HP/PP box of each member who could equip the
+  // highlighted item; the companion's item card shows that instead, so the box stays still.
+  void setShopOpen(bool on) { shopOpen_ = on; }
   uint16_t menuDp() const { return menuDp_; }
   uint16_t keyboardDp() const { return kbDp_; }
   // Game text codes printed since the last call (every character the game draws in a window).
@@ -52,6 +55,7 @@ class Patches {
   bool menuSeen_ = false;
   uint32_t kbFrame_ = 0;
   bool kbSeen_ = false;
+  bool shopOpen_ = false;
   std::vector<uint8_t> text_;
 };
 

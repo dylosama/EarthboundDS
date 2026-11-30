@@ -376,6 +376,7 @@ MenuView Engine::readMenu() {
   }
   if (shop)
     for (auto& it : v.items) it.label += " $" + std::to_string(game_.itemInfo(it.itemId).cost);
+  v.shop = shop;
   int things = 0;
   for (auto& it : v.items) things += it.itemId != 0;
   v.goods = things * 2 >= (int)v.items.size() && things > 0;
@@ -1173,6 +1174,7 @@ void Engine::chooseBottomScreen() {
   // A game menu on the field: its choices as touch buttons. Held briefly while the game
   // swaps one window for the next, so the screen does not flicker back to the tabs.
   menuNow_ = readMenu();
+  patches_.setShopOpen(menuNow_.active && menuNow_.shop);
   if (menuNow_.active) {
     // The question the game just asked (its last paragraph, which starts with its bullet),
     // and a price in it: the pop-up shows them with the wallet.

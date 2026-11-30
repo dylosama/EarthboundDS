@@ -1464,22 +1464,41 @@ void BottomUI::drawChoicePopup(Canvas& c, uint64_t frame) {
       price = d == std::string::npos ? -1 : atoi(l.c_str() + d + 1);
     };
     const int cw = W - 16, cx = 8, pad = 10, infoH = 96;
-    int rowH = std::min(30, std::max(18, (Hc - 16 - 2 * pad - 24 - infoH - 8) / std::max(1, n)));
-    int ch = pad + 22 + n * rowH + 6 + infoH + pad;
-    int cy = std::max(4, (Hc - ch) / 2);
-    c.panel(cx, cy, cw, ch, col::bg, col::accent);
-    // the wallet, top right; the list's heading, top left
-    std::string wl = fmt("$%u", wallet);
-    int wx = c.text(cx + cw - pad - c.textWidth(wl) - c.textWidth("Wallet  "), cy + pad + 2, "Wallet  ", col::dim);
-    c.text(wx, cy + pad + 2, wl, col::ok);
-    c.text(cx + pad + 2, cy + pad + 2, "What will you buy?", col::text);
-    int y = cy + pad + 22;
+    // big letters when every line fits them; the wallet's amount uses the same size
     bool big = true;
     for (const auto& it : m.items) {
       std::string nm; int pr; split(it.label, nm, pr);
-      if (c.textWidth(nm, 2) + c.textWidth(fmt("$%d", pr), 2) + 52 > cw - 2 * pad || rowH < 26) big = false;
+      if (c.textWidth(nm, 2) + c.textWidth(fmt("$%d", pr), 2) + 52 > cw - 2 * pad) big = false;
     }
+    int headH = big ? 34 : 22;
+    int rowH = std::min(30, std::max(18, (Hc - 16 - 2 * pad - headH - infoH - 8) / std::max(1, n)));
+    if (rowH < 26) { big = false; headH = 22; }
     const int s = big ? 2 : 1;
+    int ch = pad + headH + n * rowH + 6 + infoH + pad;
+    int cy = std::max(4, (Hc - ch) / 2);
+    c.panel(cx, cy, cw, ch, col::bg, col::accent);
+    // an amount as the game writes it: "$18" with a small underlined "00" after it, every
+    // amount flush right in one column; the dollar sign sits a pixel higher so it clears
+    // the line's border
+    const int right = cx + cw - pad - 8;
+    auto amountX = [&](uint32_t v) {
+      return right - c.textWidth("00") - 1 - c.textWidth(fmt("%u", v), s) - c.textWidth("$", s);
+    };
+    auto amount = [&](int y, uint32_t v, uint32_t colr) {
+      std::string d = fmt("%u", v);
+      int cx0 = right - c.textWidth("00"), dx = cx0 - 1 - c.textWidth(d, s);
+      c.text(dx - c.textWidth("$", s), y - s, "$", colr, s);
+      c.text(dx, y, d, colr, s);
+      c.text(cx0, y, "00", colr);
+      c.fill(cx0, y + 12, c.textWidth("00") - 1, 1, colr);
+    };
+    const int dollarX = amountX(wallet);
+    // the heading, and the wallet over the prices
+    int hy = cy + pad + (headH - 8 - 13 * s) / 2;
+    c.text(cx + pad + 2, cy + pad + (headH - 8 - 13) / 2, "What will you buy?", col::text);
+    c.text(dollarX - 8 - c.textWidth("Wallet"), cy + pad + (headH - 8 - 13) / 2, "Wallet", col::dim);
+    amount(hy, wallet, col::ok);
+    int y = cy + pad + headH;
     for (int i = 0; i < n; i++) {
       const auto& it = m.items[i];
       std::string nm; int pr; split(it.label, nm, pr);
@@ -1491,10 +1510,7 @@ void BottomUI::drawChoicePopup(Canvas& c, uint64_t frame) {
       if (it.itemId) { c.blit(itemIcon(g_, it.itemId), bx + 6, by + (bh - 16) / 2); tx = bx + 28; }
       uint32_t nc = pressed ? 0x101018 : shortOf ? col::dim : cur ? col::accent : col::text;
       c.text(tx, by + (bh - 13 * s) / 2, nm, nc, s);
-      if (pr >= 0) {
-        std::string ps = fmt("$%d", pr);
-        c.text(bx + bw - 8 - c.textWidth(ps, s), by + (bh - 13 * s) / 2, ps, pressed ? 0x101018 : shortOf ? col::hpLow : col::ok, s);
-      }
+      if (pr >= 0) amount(by + (bh - 13 * s) / 2, (uint32_t)pr, pressed ? 0x101018 : shortOf ? col::hpLow : col::ok);
       hit(bx, by, bw, bh, HMenuItem, it.slot);
     }
     // the highlighted item: what it is, and how it compares for each member

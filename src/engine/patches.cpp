@@ -50,6 +50,10 @@ enum : uint32_t {
   kFileSelectOpen = 0xC1F050,      // file-select menu opens; never runs in the attract demo
   kAttractSeqLo = 0xC4DC40,        // attract-demo scene sequencer; each scene loads a demo
   kAttractSeqHi = 0xC4DCA0,        //   party via C4D9DD, so the tracker must ignore it
+  // HP/PP box blink (C3E450, run each frame by the window tick while 7E:89C9 is set): it
+  // picks one of two colour sets by frame counter bit 2. Its BEQ to the second set; skipping
+  // it keeps the first, the box's normal colours.
+  kHpFlashBeq = 0xC3E461,
   kKeyboardLoop = 0xC1E7E5,        // naming keyboard: per-frame input call, D = its locals
   kTextChar = 0xC10CB6,            // window text printer: A = the game text code being drawn
   kSwirl = 0xC0AE34,               // screen effects on the field: the battle swirl (with the colour window), door fades
@@ -116,6 +120,10 @@ void Patches::setWidescreen(int extraTiles) {
 
 void Patches::onExec(void* mem, uint32_t pc) {
   cheatsExec(mem, pc);   // the Cheats tab's options (cheats.cpp)
+  if (pc == kHpFlashBeq) {
+    if (gSelf->shopOpen_) ((Snes*)mem)->cpu->pc = (uint16_t)((kHpFlashBeq + 2) & 0xffff);
+    return;
+  }
   if (pc == kKeyboardLoop) {
     Snes* s = (Snes*)mem;
     gSelf->kbDp_ = s->cpu->dp; gSelf->kbFrame_ = s->frames; gSelf->kbSeen_ = true;
