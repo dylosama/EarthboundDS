@@ -164,6 +164,36 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
     keyX_ = rooms_[root].minX * S; keyY_ = rooms_[root].minY * S;
   }
 
+  // The wall a door is in: the slant of its room's edge around it (EarthBound's rooms
+  // have level and 45-degree walls), from the edge cells nearby.
+  auto slantAt = [&](const Room& r, int mx, int my) {
+    // The line the floor meets the wall along, in the room's own picture around the door:
+    // for each way a line can run (level, rising, falling), how many pixels sit on a
+    // colour edge across it while matching their neighbour along it. Upright lines (the
+    // door frame's sides) are not walls and are left out.
+    auto col = [&](int x, int y) { return r.has(x, y) ? map.at(x, y) : -1; };
+    auto diff = [](int32_t p, int32_t q) {
+      if (p < 0 || q < 0) return 0;
+      int d = std::abs((p >> 16 & 255) - (q >> 16 & 255)) + std::abs((p >> 8 & 255) - (q >> 8 & 255)) + std::abs((p & 255) - (q & 255));
+      return d;
+    };
+    const int along[3][2] = {{1, 0}, {1, -1}, {1, 1}}, across[3][2] = {{0, 1}, {1, 1}, {1, -1}};
+    int score[3] = {0, 0, 0};
+    for (int y = my - 5; y <= my + 3; y++)
+      for (int x = mx - 5; x <= mx + 5; x++) {
+        int32_t p = col(x, y);
+        if (p < 0) continue;
+        for (int k = 0; k < 3; k++) {
+          int32_t q = col(x + along[k][0], y + along[k][1]);
+          int32_t o = col(x + across[k][0], y + across[k][1]);
+          if (q >= 0 && o >= 0 && diff(p, q) < 30 && diff(p, o) > 90) score[k]++;
+        }
+      }
+    int best = 0;
+    if (std::max(score[1], score[2]) > score[0] * 3 / 2 + 2) best = score[1] >= score[2] ? 1 : 2;   // a slant must clearly win
+    return best == 0 ? 0 : best == 1 ? 1 : -1;
+  };
+
   // 3. Lay it out from the entrance room, room by room in door-table order: each new room
   //    with its door next to the door it is reached by, moved out until nothing overlaps.
   std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) { return a.door < b.door; });
@@ -192,52 +222,67 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
       int pvx = (e.from == u ? d.dx : d.sx) / S, pvy = (e.from == u ? d.dy : d.sy) / S;
       Room& a = rooms_[u];
       Room& b = rooms_[v];
-      b.offX = a.offX + pux - pvx;
-      b.offY = a.offY + puy - pvy;
-      double cx = (a.minX + a.maxX) / 2.0 + a.offX, cy = (a.minY + a.maxY) / 2.0 + a.offY;
-      double vx = pux + a.offX - cx, vy = puy + a.offY - cy, len = std::hypot(vx, vy);
-      if (len < 1) { vx = 1; vy = 0; len = 1; }
-      vx /= len; vy /= len;
-      double fx = b.offX, fy = b.offY;
-      for (int step = 0; step < 400 && overlaps(b, v); step++) {
-        fx += vx * 2; fy += vy * 2;
-        b.offX = (int)std::lround(fx); b.offY = (int)std::lround(fy);
+      // Which side of room u the door leads out of: the edge its end in u is nearest to,
+      // agreeing with the edge its end in v is nearest to on the opposite side (a door near
+      // the top of u comes in near the bottom of v). Room v goes on that side, beside u,
+      // its door lined up with u's; it slides along that edge if it would overlap.
+      auto frac = [](const Room& r, int x, int y, int side) {   // 0 top, 1 bottom, 2 left, 3 right
+        double w = std::max(1, r.maxX - r.minX), h = std::max(1, r.maxY - r.minY);
+        switch (side) {
+          case 0: return (y - r.minY) / h;
+          case 1: return (r.maxY - y) / h;
+          case 2: return (x - r.minX) / w;
+          default: return (r.maxX - x) / w;
+        }
+      };
+      const int opposite[4] = {1, 0, 3, 2};
+      int side = 0;
+      double best = 1e9;
+      for (int s = 0; s < 4; s++) {
+        double f = frac(a, pux, puy, s) + (b.unknown ? 0.5 : frac(b, pvx, pvy, opposite[s]));
+        if (f < best) { best = f; side = s; }
       }
+      // Better, the wall the door is in, as the picture shows it: a level doorway is in the
+      // back or front wall (above or below), a rising one in the left wall, a falling one in
+      // the right.
+      if (!a.unknown) {
+        int sl = slantAt(a, pux, puy);
+        if (sl == 1) side = 2;
+        else if (sl == -1) side = 3;
+        else if (sl == 0) {
+          double up = frac(a, pux, puy, 0) + (b.unknown ? 0.5 : frac(b, pvx, pvy, 1));
+          double down = frac(a, pux, puy, 1) + (b.unknown ? 0.5 : frac(b, pvx, pvy, 0));
+          side = up <= down ? 0 : 1;
+        }
+      }
+      const int gap = 4;
+      int ax = a.offX + pux, ay = a.offY + puy;   // u's door on the plan
+      if (side <= 1) {   // above or below: the doors' x lined up
+        b.offX = ax - pvx;
+        b.offY = side == 0 ? a.minY + a.offY - gap - b.maxY : a.maxY + a.offY + gap - b.minY;
+      } else {           // left or right: the doors' y lined up
+        b.offY = ay - pvy;
+        b.offX = side == 2 ? a.minX + a.offX - gap - b.maxX : a.maxX + a.offX + gap - b.minX;
+      }
+      // in the way of another room: slide along the edge (either way, nearest first), then
+      // if that fails, further out
+      int baseX = b.offX, baseY = b.offY;
+      bool ok = !overlaps(b, v);
+      for (int out = 0; out < 40 && !ok; out++)
+        for (int k = 0; k <= 60 && !ok; k++)
+          for (int sg = -1; sg <= 1 && !ok; sg += 2) {
+            int along = sg * k * 2, away = out * 3;
+            if (side <= 1) { b.offX = baseX + along; b.offY = baseY + (side == 0 ? -away : away); }
+            else { b.offY = baseY + along; b.offX = baseX + (side == 2 ? -away : away); }
+            ok = !overlaps(b, v);
+          }
+      if (!ok) { b.offX = baseX; b.offY = baseY; }
       placed[v] = 1;
       order.push_back(v);
     }
   }
   indoor_ = true;
   {   // the doors found: both ends once both rooms are explored, and the ways out
-    // The wall a door is in: the slant of its room's edge around it (EarthBound's rooms
-    // have level and 45-degree walls), from the edge cells nearby.
-    auto slantAt = [&](const Room& r, int mx, int my) {
-      // The line the floor meets the wall along, in the room's own picture around the door:
-      // for each way a line can run (level, rising, falling), how many pixels sit on a
-      // colour edge across it while matching their neighbour along it. Upright lines (the
-      // door frame's sides) are not walls and are left out.
-      auto col = [&](int x, int y) { return r.has(x, y) ? map.at(x, y) : -1; };
-      auto diff = [](int32_t p, int32_t q) {
-        if (p < 0 || q < 0) return 0;
-        int d = std::abs((p >> 16 & 255) - (q >> 16 & 255)) + std::abs((p >> 8 & 255) - (q >> 8 & 255)) + std::abs((p & 255) - (q & 255));
-        return d;
-      };
-      const int along[3][2] = {{1, 0}, {1, -1}, {1, 1}}, across[3][2] = {{0, 1}, {1, 1}, {1, -1}};
-      int score[3] = {0, 0, 0};
-      for (int y = my - 5; y <= my + 3; y++)
-        for (int x = mx - 5; x <= mx + 5; x++) {
-          int32_t p = col(x, y);
-          if (p < 0) continue;
-          for (int k = 0; k < 3; k++) {
-            int32_t q = col(x + along[k][0], y + along[k][1]);
-            int32_t o = col(x + across[k][0], y + across[k][1]);
-            if (q >= 0 && o >= 0 && diff(p, q) < 30 && diff(p, o) > 90) score[k]++;
-          }
-        }
-      int best = 0;
-      if (std::max(score[1], score[2]) > score[0] * 3 / 2 + 2) best = score[1] >= score[2] ? 1 : 2;   // a slant must clearly win
-      return best == 0 ? 0 : best == 1 ? 1 : -1;
-    };
     auto mark = [&](int room, int ox, int oy) {   // a door at (ox, oy), the room's own map pixels
       const Room& r = rooms_[room];
       int x = ox + r.offX, y = oy + r.offY;
