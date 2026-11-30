@@ -4,13 +4,17 @@
 
 namespace ebt {
 
-void Canvas::clear(uint32_t c) { std::fill(px_.begin(), px_.end(), c); }
+void Canvas::clear(uint32_t c) { std::fill(px_.begin(), px_.end(), c); if (audit_) std::fill(audit_->owner.begin(), audit_->owner.end(), -1); }
 
 void Canvas::fill(int x, int y, int w, int h, uint32_t c) {
   int x0 = std::max({x, cx0_, 0}), y0 = std::max({y, cy0_, 0});
   int x1 = std::min({x + w, cx1_, w_}), y1 = std::min({y + h, cy1_, h_});
   for (int yy = y0; yy < y1; yy++)
     for (int xx = x0; xx < x1; xx++) px_[yy * w_ + xx] = c;
+  // tests: what is painted over is hidden (a pop-up over a tab), not text on text
+  if (audit_ && !inText_ && w * h > 4)
+    for (int yy = y0; yy < y1; yy++)
+      for (int xx = x0; xx < x1; xx++) audit_->owner[(size_t)yy * w_ + xx] = -1;
 }
 
 void Canvas::frame(int x, int y, int w, int h, uint32_t c) {
@@ -32,12 +36,6 @@ void Canvas::roundFill(int x, int y, int w, int h, int r, uint32_t c) {
   fill(x, y + r, w, h - 2 * r, c);
 }
 
-void Canvas::panel(int x, int y, int w, int h, uint32_t bg, uint32_t border) {
-  int r = std::min(5, std::min(w, h) / 3);
-  roundFill(x, y, w, h, r, border);
-  roundFill(x + 1, y + 1, w - 2, h - 2, r - 1, bg);
-}
-
 void Canvas::bar(int x, int y, int w, int h, int val, int max, uint32_t fg, uint32_t bg) {
   fill(x, y, w, h, bg);
   if (max > 0 && val > 0) fill(x, y, std::min(w, std::max(1, w * val / max)), h, fg);
@@ -52,8 +50,29 @@ int Canvas::textWidth(const std::string& s, int scale) const {
   return w;
 }
 
+void Canvas::auditPixel(int idx, int x, int y) {
+  DrawAudit::Text& t = audit_->texts[idx];
+  t.x0 = std::min(t.x0, x); t.y0 = std::min(t.y0, y); t.x1 = std::max(t.x1, x); t.y1 = std::max(t.y1, y);
+  if (x < cx0_ || x >= cx1_ || y < cy0_ || y >= cy1_) { t.cut = true; return; }
+  int& o = audit_->owner[(size_t)y * w_ + x];
+  if (o >= 0 && o != idx && audit_->texts[o].s != t.s) {
+    std::pair<int, int> p(o, idx);
+    if (audit_->overlaps.empty() || audit_->overlaps.back() != p) audit_->overlaps.push_back(p);
+  }
+  o = idx;
+}
+
+void Canvas::panel(int x, int y, int w, int h, uint32_t bg, uint32_t border) {
+  if (audit_) audit_->panels.push_back({x, y, w, h});
+  int r = std::min(5, std::min(w, h) / 3);
+  roundFill(x, y, w, h, r, border);
+  roundFill(x + 1, y + 1, w - 2, h - 2, r - 1, bg);
+}
+
 int Canvas::text(int x, int y, const std::string& s, uint32_t c, int scale) {
   if (!font_) return x;
+  int idx = -1;   // the audit's record of this text (not for the dark outline copies)
+  if (audit_ && c != 0x101010 && !s.empty()) { audit_->texts.push_back({}); audit_->texts.back().s = s; idx = (int)audit_->texts.size() - 1; }
   for (unsigned char ch : s) {
     int gi = glyphIndex(ch);
     const uint8_t* g = font_->glyph[gi];
@@ -62,8 +81,9 @@ int Canvas::text(int x, int y, const std::string& s, uint32_t c, int scale) {
       unsigned row = (g[gy] << 8) | g[gy + 16];
       for (int gx = 0; gx < gw && gx < 16; gx++) {
         if (row & (0x8000 >> gx)) continue;  // font is stored inverted
+        if (idx >= 0) for (int sy = 0; sy < scale; sy++) for (int sx = 0; sx < scale; sx++) auditPixel(idx, x + gx * scale + sx, y + gy * scale + sy);
         if (scale == 1) put(x + gx, y + gy, c);
-        else fill(x + gx * scale, y + gy * scale, scale, scale, c);
+        else { inText_ = true; fill(x + gx * scale, y + gy * scale, scale, scale, c); inText_ = false; }
       }
     }
     x += (gw + 1) * scale;

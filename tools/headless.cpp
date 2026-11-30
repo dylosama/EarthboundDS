@@ -473,6 +473,35 @@ int main(int argc, char** argv) {
       double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n;
       printf("plantime %d,%d rooms %d %.2f ms\n", x, y, plan.rooms(), ms);
     }
+    else if (cmd == "uiaudit") {   // uiaudit label: draw the bottom screen (each tab, on the companion) and report text cut off, out of its panel, or on other text
+      std::string label; is >> label;
+      auto& ui = eng.ui();
+      bool comp = ui.screen() == ebt::Screen::Companion;
+      int tabWas = ui.tab();
+      for (int t = 0; t < (comp ? (int)ebt::TabCount : 1); t++) {
+        if (comp) ui.setTab(t);
+        ebt::DrawAudit au; ebt::Canvas cv(eng.bottomW(), eng.bottomH());
+        cv.setAudit(&au); ui.draw(cv, snes->frames); cv.setAudit(nullptr);
+        std::string where = label + (comp ? "_tab" + std::to_string(t) : "_s" + std::to_string((int)ui.screen()));
+        int issues = 0;
+        auto say = [&](const char* kind, const ebt::DrawAudit::Text& x, const std::string& more) {
+          printf("uiaudit %s %s \"%s\" at %d,%d-%d,%d%s\n", where.c_str(), kind, x.s.c_str(), x.x0, x.y0, x.x1, x.y1, more.c_str()); issues++; };
+        for (auto& x : au.texts) {
+          if (x.x1 < 0) continue;
+          if (x.cut) say("CUT", x, "");
+          const ebt::DrawAudit::Panel* best = nullptr;
+          for (auto& p : au.panels)
+            if (x.x0 >= p.x && x.y0 >= p.y && x.x0 < p.x + p.w && x.y0 < p.y + p.h && (!best || p.w * p.h < best->w * best->h)) best = &p;
+          if (best && (x.x1 > best->x + best->w - 2 || x.y1 > best->y + best->h - 2))
+            say("SPILL", x, " panel " + std::to_string(best->x) + "," + std::to_string(best->y) + " " + std::to_string(best->w) + "x" + std::to_string(best->h));
+        }
+        for (auto& o : au.overlaps) say("OVERLAP", au.texts[o.first], " with \"" + au.texts[o.second].s + "\"");
+        if (issues) writePng(where, cv.data(), cv.w(), cv.h(), 2);
+        printf("uiaudit %s texts %zu panels %zu issues %d\n", where.c_str(), au.texts.size(), au.panels.size(), issues);
+      }
+      if (comp) ui.setTab(tabWas);
+      fflush(stdout);
+    }
     else if (cmd == "resumeshot") {   // resumeshot name: the title's bottom screen with "Continue where you left off"
       std::string n; is >> n;
       auto& ui = eng.ui(); auto was = ui.screen();

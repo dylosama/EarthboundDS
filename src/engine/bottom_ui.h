@@ -125,6 +125,7 @@ class BottomUI {
   void touch(int x, int y, int action);
   void action(UiAction a);
   void setTab(int t) { tab_ = t; }
+  int tab() const { return tab_; }
   // A short message on the companion screen (control feedback).
   void toast(const std::string& head, const std::string& body) { toasts_.push_back({head, body, 0xf8cf4a, 240, false}); }
   // An enemy defeated for the first time: shown after the battle, opens its compendium entry.

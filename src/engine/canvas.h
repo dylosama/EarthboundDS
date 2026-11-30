@@ -17,9 +17,21 @@ struct Image {           // small RGBA-less sprite: 0 = transparent, else 0x01RR
   std::vector<uint32_t> px;
 };
 
+// Tests: where text and panels were drawn on a canvas, to find text that is cut off,
+// spills out of its panel, or lands on other text.
+struct DrawAudit {
+  struct Text { int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1; bool cut = false; std::string s; };   // its lit pixels' bounds
+  struct Panel { int x, y, w, h; };
+  std::vector<Text> texts;
+  std::vector<Panel> panels;
+  std::vector<int> owner;                      // per pixel: the text that lit it (-1 none)
+  std::vector<std::pair<int, int>> overlaps;   // texts lighting the same pixels
+};
+
 class Canvas {
  public:
   Canvas(int w, int h) : w_(w), h_(h), px_(w * h) {}
+  void setAudit(DrawAudit* a) { audit_ = a; if (a) { *a = DrawAudit(); a->owner.assign((size_t)w_ * h_, -1); } }
   int w() const { return w_; }
   int h() const { return h_; }
   const uint32_t* data() const { return px_.data(); }
@@ -111,6 +123,9 @@ class Canvas {
   void put(int x, int y, uint32_t c) {
     if (x >= cx0_ && x < cx1_ && y >= cy0_ && y < cy1_) px_[y * w_ + x] = c;
   }
+  void auditPixel(int idx, int x, int y);
+  DrawAudit* audit_ = nullptr;
+  bool inText_ = false;   // a scaled letter's pixels are fills: not paint over other text
   int w_, h_;
   int cx0_ = 0, cy0_ = 0, cx1_ = w_, cy1_ = h_;   // clip starts as the whole canvas
   std::vector<uint32_t> px_;
