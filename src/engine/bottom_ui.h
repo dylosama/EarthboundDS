@@ -126,16 +126,16 @@ class BottomUI {
   void action(UiAction a);
   void setTab(int t) { tab_ = t; }
   // A short message on the companion screen (control feedback).
-  void toast(const std::string& head, const std::string& body) { toasts_.push_back({head, body, 0xf8cf4a, 120, false}); }
+  void toast(const std::string& head, const std::string& body) { toasts_.push_back({head, body, 0xf8cf4a, 240, false}); }
   // An enemy defeated for the first time: shown after the battle, opens its compendium entry.
   void toastItem(int id, const std::string& name, int count) {   // something new in the bag
     std::string what = count > 1 ? name + fmtCount(count) : name;
-    toasts_.push_back({"You got an item!", what, 0x6ad46a, 200, false, 0, id});
+    toasts_.push_back({"You got an item!", what, 0x6ad46a, 360, false, 0, id});
     if (toasts_.size() > 6) toasts_.erase(toasts_.begin(), toasts_.end() - 6);
   }
   static std::string fmtCount(int n) { return "  x" + std::to_string(n); }
   void toastCompendium(int id, const std::string& name) {
-    toasts_.push_back({"New in the enemy compendium", name + ": tap to see what you know about it.", 0xf06262, 300, false, id});
+    toasts_.push_back({"New in the enemy compendium", name + ": tap to see what you know about it.", 0xf06262, 480, false, id});
   }
   void setInGame(bool v) { inGame_ = v; }
   void setScreen(Screen s) { if (s != screen_) { down_ = false; } screen_ = s; }

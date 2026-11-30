@@ -148,8 +148,8 @@ void Engine::setWidescreen(int extra) {
 }
 
 // On the open field with only the world on screen: no menu, no window, no text.
-bool Engine::fieldIdle() const {
-  if (!snes_ || !fieldVisible() || patches_.menuActive() || !patches_.inGame() || startFlow_) return false;
+bool Engine::fieldIdle(bool fading) const {
+  if (!snes_ || !fieldVisible(fading) || patches_.menuActive() || !patches_.inGame() || startFlow_) return false;
   const Ppu* ppu = snes_->ppu;
   if (!ppu->layer[2].mainScreenEnabled) return true;
   uint16_t map = ppu->bgLayer[2].tilemapAdr;
@@ -169,7 +169,7 @@ void Engine::setButton(int button, bool pressed) {
   int target = button;
   if (pressed) {
     if (ui_.settings().modernControls) {
-      bool idle = fieldIdle();
+      bool idle = fieldIdle(true);   // a door's fade too: B pressed as it fades back in still runs
       if (button == kStart) target = idle ? kA : patches_.menuActive() ? kB : kStart;
       else if (button == kA) target = idle ? kL : kA;
       else if (button == kB && idle) target = -1;   // no stats window: hold to run instead
@@ -1234,9 +1234,9 @@ void Engine::chooseBottomScreen() {
 // Only on the field (64-tile-wide map layers, full brightness, camera centred on
 // the player), so battles, fades and cutscene cameras are left out.
 // The game world is on screen: map layers use the 64-tile-wide tilemaps and are lit.
-bool Engine::fieldVisible() const {
+bool Engine::fieldVisible(bool fading) const {
   const Ppu* ppu = snes_->ppu;
-  return !ppu->forcedBlank && ppu->brightness == 15 && ppu->mode == 1 &&
+  return (fading || (!ppu->forcedBlank && ppu->brightness == 15)) && ppu->mode == 1 &&
          ppu->bgLayer[0].tilemapWider && ppu->bgLayer[1].tilemapWider && ppu->layer[0].mainScreenEnabled;
 }
 

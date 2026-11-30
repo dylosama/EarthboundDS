@@ -38,6 +38,7 @@ class Engine {
   const uint32_t* topPixels() const { return top_.data(); }
   const Patches& patches() const { return patches_; }
   std::vector<uint8_t> rawText_;
+  bool fieldIdleNow() const { return fieldIdle(); }   // tests: free on the field, nothing on screen
   bool bannerSeen() const { return bannerPrev_; }   // tests: the big-letter banner is up   // tests: the last codes the game's text printer drew
   int topW() const { return topW_; }
   int topH() const { return 224; }
@@ -173,7 +174,7 @@ class Engine {
   bool kbPrev_ = false;         // the keyboard was open last frame
   NameEntryView lastEntry_;     // keyboard state as last read while its routine ran      // between the file-select menu and the first view of the world
   int lastFileSelects_ = 0;
-  bool fieldVisible() const;        // a new game was started this session (naming screens seen)
+  bool fieldVisible(bool fading = false) const;   // the field on screen; fading: also while it fades (a door)
   int dirHeld_ = 0, lastPX_ = -1, lastPY_ = -1;
   uint16_t kbSig_[6] = {};
   bool kbSigValid_ = false;
@@ -196,7 +197,7 @@ class Engine {
   int judderCount_ = 0;
   std::string judderLog_;
   void applySettings();
-  bool fieldIdle() const;      // open field, nothing but the world on screen
+  bool fieldIdle(bool fading = false) const;   // open field, nothing but the world on screen
   void updateRunning();        // hold-B running (modern controls)
   int pressedAs_[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};   // what each held button was sent as
   bool powerOff_ = false;      // the game is waiting for the power to be switched off

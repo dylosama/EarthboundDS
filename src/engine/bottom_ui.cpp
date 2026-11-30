@@ -305,18 +305,18 @@ void BottomUI::notify(const std::vector<GuideEvent>& ev) {
         parentNew = parentNew || (f.kind == GuideEvent::Unlocked && f.obj->id == e.obj->parent);
         parentDone = parentDone || (f.kind != GuideEvent::Unlocked && f.obj->id == e.obj->parent);
       }
-      if (!parentNew && !parentDone) out.push_back({"Mission progress", "Next: " + e.obj->text, col::mainC, 240});
+      if (!parentNew && !parentDone) out.push_back({"Mission progress", "Next: " + e.obj->text, col::mainC, 420});
       continue;
     }
     if (e.kind == GuideEvent::Unlocked)
       out.push_back({e.obj->side ? "New side mission!" : "New main mission!", named(e.obj),
-                     e.obj->side ? col::sideC : col::mainC, 300});
+                     e.obj->side ? col::sideC : col::mainC, 480});
     else
-      out.push_back({e.obj->side ? "Side mission complete!" : "Mission complete!", named(e.obj), col::ok, 300});
+      out.push_back({e.obj->side ? "Side mission complete!" : "Mission complete!", named(e.obj), col::ok, 480});
   }
   // A save loaded mid-story settles many missions at once: one summary, not a flood.
   if (out.size() > 4) {
-    toasts_.push_back({"Adventure updated", "Your missions have caught up with your story.", col::accent, 240});
+    toasts_.push_back({"Adventure updated", "Your missions have caught up with your story.", col::accent, 420});
     return;
   }
   // completions first, then what opens next

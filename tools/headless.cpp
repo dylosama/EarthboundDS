@@ -473,6 +473,26 @@ int main(int argc, char** argv) {
       double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n;
       printf("plantime %d,%d rooms %d %.2f ms\n", x, y, plan.rooms(), ms);
     }
+    else if (cmd == "doorb") {   // doorb x y DIR from to: walk DIR through a door from x,y; for each frame k from..to, press B at k: does a game menu open?
+      int x, y, a, z; std::string dir; is >> x >> y >> dir >> a >> z;
+      eng.saveState("doorb_base.st");
+      for (int k = a; k <= z; k++) {
+        eng.loadState("doorb_base.st");
+        snes->ram[0x9877] = x; snes->ram[0x9878] = x >> 8; snes->ram[0x987B] = y; snes->ram[0x987C] = y >> 8;
+        for (int i = 0; i < 10; i++) frame();
+        eng.setButton(btn.at(dir), true);
+        int bAt = -1, menuAt = -1, bright = -1;
+        for (int f = 0; f < k + 160; f++) {
+          if (f == 24) eng.setButton(btn.at(dir), false);
+          if (f == k) { eng.setButton(btn.at("B"), true); bAt = eng.fieldIdleNow() ? 1 : 0; bright = snes->ppu->forcedBlank ? -1 : snes->ppu->brightness; }
+          if (f == k + 6) eng.setButton(btn.at("B"), false);
+          frame();
+          if (menuAt < 0 && f > k && (eng.patches().menuActive() || !eng.fieldIdleNow())) menuAt = f;
+        }
+        printf("doorb k%d bright %d pos %d,%d %s\n", k, bright, eng.game().posX(), eng.game().posY(), menuAt >= 0 && !eng.fieldIdleNow() ? "MENU" : "ok"); fflush(stdout);
+        (void)bAt;
+      }
+    }
     else if (cmd == "walklum") {   // walklum x y DIR frames: stand at x,y, walk DIR on the Map tab; every 3 frames the position, the game's brightness and the map area's
       int x, y, n; std::string dir; is >> x >> y >> dir >> n;
       snes->ram[0x9877] = x; snes->ram[0x9878] = x >> 8; snes->ram[0x987B] = y; snes->ram[0x987C] = y >> 8;
