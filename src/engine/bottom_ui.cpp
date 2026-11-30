@@ -795,7 +795,11 @@ void BottomUI::drawBattleIntro(Canvas& c, uint64_t frame) {
   int ex0 = W * 3 / 4 - 78, ey0 = feetY - 150, ew0 = 156, eh0 = 150;
   int ex1, ey1, ew1, eh1;
   if (n == 1) { ex1 = rx + kBattleSpriteX; ey1 = 42; ew1 = kBattleSpriteW; eh1 = battleFeet(H) - 42; }
-  else { ex1 = rx + 12; ey1 = 11; ew1 = 22; eh1 = rowH - 2; }
+  else {   // the first row's picture (the rows share the box equally: see the battle screen)
+    const int S = std::max(rowH, (H - 14) / n);
+    ew1 = std::clamp(S - 8, 22, 34); eh1 = std::min(S - 2, 40);
+    ex1 = rx + 12; ey1 = 11 + (S - 2 - eh1) / 2;
+  }
   const int vsX0 = W / 2, vsY0 = Hc * 2 / 5;
 
   // the rest of each side stands behind, and fades with the backdrop
@@ -1100,31 +1104,52 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     outlined(c, colX + rw + 3, 52, tot, 0xf7f7f7);
     drawStatus(c, colX - 20, 4 + H - 8 - 16, rx + pw - 12 - (colX - 20), f.st, true);
   } else {
-    for (int i = 0; i < n && 14 + (i + 1) * rowH <= H; i++) {
+    // The rows share the box's height equally (two enemies: a half each), the picture
+    // growing with its row.
+    const int S = std::max(rowH, (H - 14) / std::max(1, n));
+    const int sw = std::clamp(S - 8, 22, 34), sh = std::min(S - 2, 40), nx = rx + 16 + sw;
+    for (int i = 0; i < n && 11 + (i + 1) * S <= H + 1; i++) {
       const auto& f = b.foes[i];
-      int y = 14 + i * rowH;
+      const int T = 11 + i * S, y = T + (S - 2) / 2 - 9;   // the row's top; y: its text line
       if (f.target) {   // the target cursor's enemy: a lit row
-        c.fill(rx + 10, y - 3, pw - 20, rowH - 2, 0x101010);
-        if (blink) c.frame(rx + 10, y - 3, pw - 20, rowH - 2, kCursor);
+        c.fill(rx + 10, T, pw - 20, S - 2, 0x101010);
+        if (blink) c.frame(rx + 10, T, pw - 20, S - 2, kCursor);
       }
       uint32_t tc = f.target ? kCursor : 0xf7f7f7;
       bool choosing = false;
       for (const auto& o : b.foes) choosing = choosing || o.target;
-      if (choosing) hit(rx + 8, y - 4, pw - 16, rowH, HFoe, f.slot);   // choosing a target: tap one
-      fxBox_[f.slot] = {rx + 8, y - 4, pw - 16, rowH};
-      c.setClip(rx + 10, y - 3, rx + pw - 10, y + rowH - 5);
-      c.blitFit(enemyLook(f.id), rx + 12, y - 3, 22, rowH - 2, f.known ? 0 : 0x141020);   // a small picture of it
-      { auto r = fitRect(enemyLook(f.id), rx + 12, y - 3, 22, rowH - 2); foeSeen_[f.slot] = {f.id, r[0], r[1], r[2], r[3], f.hp}; }
-      c.setClip(rx + 10, y, rx + pw - 88, y + rowH);
-      outlined(c, rx + 38, y + 1, f.name, tc);
-      c.resetClip();
+      if (choosing) hit(rx + 8, T - 1, pw - 16, S, HFoe, f.slot);   // choosing a target: tap one
+      fxBox_[f.slot] = {rx + 8, T - 1, pw - 16, S};
+      c.setClip(rx + 10, T, rx + pw - 10, T + S - 2);
+      const int sy = T + (S - 2 - sh) / 2;
+      c.blitFit(enemyLook(f.id), rx + 12, sy, sw, sh, f.known ? 0 : 0x141020);   // a picture of it
+      { auto r = fitRect(enemyLook(f.id), rx + 12, sy, sw, sh); foeSeen_[f.slot] = {f.id, r[0], r[1], r[2], r[3], f.hp}; }
       int dg = std::max(3, (int)std::to_string(std::max(f.maxHp, f.hp)).size());
       int rw = roller(c, 0, 0, 0, 0, false, dg, true);
       std::string tot = f.known ? fmt("/%d", f.maxHp) : std::string("/???");
       int tw2 = c.textWidth(fmt("/%d", std::max(f.maxHp, 999)));
       int ex = rx + pw - 12 - tw2 - 3 - rw;
+      // The name up to the meter: over two lines when it is too long and the row is tall
+      // enough, else cut short.
+      const int nameR = ex - 6;
+      int stX = nx, stY = y + 1;   // where its conditions go: after the name
+      if (c.textWidth(f.name) > nameR - nx && S >= 32 && f.name.find(' ') != std::string::npos) {
+        size_t cut = f.name.rfind(' ', f.name.size() / 2 + 4);
+        if (cut == std::string::npos || cut == 0) cut = f.name.find(' ');
+        std::string a = f.name.substr(0, cut), bb = f.name.substr(cut + 1);
+        c.setClip(rx + 10, T, nameR, T + S - 2);
+        outlined(c, nx, y - 5, a, tc);
+        outlined(c, nx, y + 8, bb, tc);
+        c.resetClip();
+        stX += std::min(c.textWidth(bb), nameR - nx) + 4; stY = y + 8;
+      } else {
+        c.setClip(rx + 10, y, nameR, y + rowH);
+        outlined(c, nx, y + 1, f.name, tc);
+        c.resetClip();
+        stX += std::min(c.textWidth(f.name), nameR - nx) + 4;
+      }
       roller(c, ex, y - 2, f.hp, 0x101010, true, dg, true, !f.known);
-      { int sx = rx + 38 + std::min(c.textWidth(f.name), pw - 126) + 4; drawStatus(c, sx, y + 1, ex - 4 - sx, f.st, false); }
+      drawStatus(c, stX, stY, ex - 4 - stX, f.st, false);
       outlined(c, ex + rw + 3, y + 2, tot, 0xf7f7f7);
     }
     if (!n) outlined(c, rx + 14, 16, "...", dimText);
