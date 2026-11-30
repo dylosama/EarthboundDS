@@ -211,6 +211,13 @@ void BottomUI::draw(Canvas& c, uint64_t frame) {
   // Leaving a battle the game fades back in from black: the screen after it comes up with it.
   if (screen_ == Screen::Battle) afterBattle_ = topBright_ < 15 || battle_.won;
   else if (topBright_ >= 15) afterBattle_ = false;
+  // The first time the companion is up: three cards on what this screen offers (once ever).
+  if (screen_ == Screen::Companion && !settings_.tourDone && topBright_ >= 15) {
+    settings_.tourDone = true; settingsChanged_ = true;
+    toasts_.push_back({"Welcome to the lower screen", "Your companion on this adventure. Tap the tabs to look around.", 0x40f2ff, 420, false});
+    toasts_.push_back({"Missions, without spoilers", "Adventure lists only what the game has asked of you so far.", 0x40f2ff, 420, false});
+    toasts_.push_back({"A map that fills in", "Map draws towns, and the inside of buildings, as you explore.", 0x40f2ff, 420, false});
+  }
   if (screen_ == Screen::Menu && popupMenu()) {   // a short choice: over the tabs, which stay in view
     screen_ = Screen::Companion;
     drawScreen(c, frame);
@@ -1538,7 +1545,7 @@ void BottomUI::drawChoicePopup(Canvas& c, uint64_t frame) {
       int tx = bx + 8;
       if (it.itemId) { c.blit(itemIcon(g_, it.itemId), bx + 6, by + (bh - 16) / 2); tx = bx + 28; }
       uint32_t nc = pressed ? 0x101018 : shortOf ? col::dim : cur ? col::accent : col::text;
-      c.text(tx, by + (bh - 13 * s) / 2, nm, nc, s);
+      c.text(tx, by + (bh - 13 * s) / 2 - (s - 1) * 2, nm, nc, s);   // (raised: a y or p clears the border)
       if (pr >= 0) amount(by + (bh - 13 * s) / 2, (uint32_t)pr, pressed ? 0x101018 : shortOf ? col::hpLow : col::ok);
       hit(bx, by, bw, bh, HMenuItem, it.slot);
     }
@@ -2834,7 +2841,7 @@ void BottomUI::drawSettings(Canvas& c) {
       {&settings_.popups, "Mission pop-ups", "Announce new and finished missions."},
       {&settings_.modernControls, "Modern controls", "Start menu, A talk, B run, Y bike (see Controls)."},
       {&settings_.menus, "Touch menus", "Game menus as buttons on this screen."},
-      {&settings_.haptics, "Vibration", "On taps here, hits, wins and level ups."},
+      {&settings_.haptics, "Tap feedback", "A click and a buzz on taps; a buzz on hits and wins."},
       {&settings_.tabsBottom, "Tabs at the bottom", "These tabs along the lower edge."},
   };
   int y = top + 6;
@@ -2944,6 +2951,9 @@ void BottomUI::tap(int x, int y) {
     // tabs and the battle screen's buttons a firm click (the light tick is hard to feel
     // in the middle of a fight), the companion's other buttons a tick
     haptic(h.kind == HTab || screen_ == Screen::Battle ? HapClick : HapTick);
+    // and a soft click, for this screen's own buttons (what moves the game's cursor gets
+    // the game's own blip)
+    if (settings_.haptics && screen_ != Screen::Battle && h.kind != HMenuItem && h.kind != HPad && h.kind != HKey) tapSound_ = true;
     switch (h.kind) {
       case HTab: tab_ = h.arg; break;
       case HMember: if (selMember_ != h.arg) { goodsSel_ = -1; equipSlotSel_ = -1; } selMember_ = h.arg; break;

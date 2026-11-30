@@ -20,7 +20,7 @@ struct Image {           // small RGBA-less sprite: 0 = transparent, else 0x01RR
 // Tests: where text and panels were drawn on a canvas, to find text that is cut off,
 // spills out of its panel, or lands on other text.
 struct DrawAudit {
-  struct Text { int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1; bool cut = false; std::string s; };   // its lit pixels' bounds
+  struct Text { int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1; bool cut = false; std::string s; size_t panels = 0; };   // its lit pixels' bounds; panels drawn before it
   struct Panel { int x, y, w, h; };
   std::vector<Text> texts;
   std::vector<Panel> panels;

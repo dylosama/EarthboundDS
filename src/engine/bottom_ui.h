@@ -34,6 +34,7 @@ struct Settings {
   bool cheatWater = false;     // full walking speed in water
   bool cheatToolbox = false;   // broken items go to a toolbox (Escargo Express storage)
   bool mapHintDone = false;    // the Map tab's "Flags show where to go" line was dismissed
+  bool tourDone = false;       // the first-start cards on what this screen offers were shown
 };
 // Vibrations the app plays (the strongest asked for in a frame wins). Matches MainActivity.playHaptic.
 enum Haptic { HapNone, HapTick, HapClick, HapWin, HapHit, HapEncounter, HapSmash, HapMortal, HapLevelUp, HapDefeat };
@@ -180,6 +181,7 @@ class BottomUI {
   // A vibration for the app to play; the strongest asked for since the last take wins.
   void haptic(int h) { if (settings_.haptics && h > haptic_) haptic_ = h; }
   int takeHaptic() { int h = haptic_; haptic_ = HapNone; return h; }
+  bool takeTapSound() { bool t = tapSound_; tapSound_ = false; return t; }   // a click to mix into the sound
   int takeFoeTap() { int t = foeTap_; foeTap_ = -1; return t; }   // battler slot tapped while choosing a target
   void setMenu(const MenuView& v) { if (v.items.size() != menu_.items.size() || (!v.items.empty() && v.items[0].slot != menu_.items[0].slot)) menuSel_ = -1; menu_ = v; }
   // Menu item the player tapped (its pool slot), -1 = none.
@@ -272,6 +274,7 @@ class BottomUI {
   bool afterBattle_ = false;   // a battle just ended: the next screen fades in with the game
   int foeTap_ = -1;
   int haptic_ = 0;
+  bool tapSound_ = false;
   bool importReq_ = false;
   uint64_t now_ = 0, importArmUntil_ = 0, importMsgUntil_ = 0;   // frames
   std::string importMsg_;

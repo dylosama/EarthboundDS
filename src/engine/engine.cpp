@@ -51,6 +51,7 @@ static Settings readSettings(const std::string& path) {
     else if (k == "cheatWater") s.cheatWater = v;
     else if (k == "cheatToolbox") s.cheatToolbox = v;
     else if (k == "mapHintDone") s.mapHintDone = v;
+    else if (k == "tourDone") s.tourDone = v;
   }
   return s;
 }
@@ -59,7 +60,7 @@ static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
     << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom
-    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\nmapHintDone " << s.mapHintDone << "\n";
+    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
   writeFileAtomicLater(path, f.str());
 }
 
@@ -1184,7 +1185,8 @@ void Engine::chooseBottomScreen() {
     std::string t;
     for (uint8_t ch : rawText_) t += ch >= 0x50 && ch <= 0xAF ? (char)(ch - 0x30) : ' ';
     size_t at = t.rfind('@');
-    std::string p = at == std::string::npos ? t.substr(t.size() > 120 ? t.size() - 120 : 0) : t.substr(at + 1);
+    // (no bullet: what is left is older text, such as a battle's menu words, not a question)
+    std::string p = at == std::string::npos ? std::string() : t.substr(at + 1);
     auto trim = [](std::string& s) {
       std::string o; bool sp = false;
       for (char ch : s) { if (ch == ' ') { sp = !o.empty(); continue; } if (sp) o += ' '; sp = false; o += ch; }
@@ -1566,7 +1568,24 @@ void Engine::runFrame(bool shown) {
   }
 }
 
-void Engine::audio(int16_t* out, int frames) { if (snes_) snes_setSamples(snes_, out, frames); }
+void Engine::audio(int16_t* out, int frames) {
+  if (!snes_) return;
+  snes_setSamples(snes_, out, frames);
+  if (ui_.takeTapSound()) clickAt_ = 0;
+  if (clickAt_ < 0) return;
+  // A tap on the lower screen: a short, soft blip a little like the game's own, falling
+  // from 1.9 to 1.3 kHz over 40 ms, mixed under the game's sound.
+  const double rate = frames * 60.0, len = 0.04 * rate;
+  for (int i = 0; i < frames && clickAt_ < len; i++, clickAt_++) {
+    double u = clickAt_ / len, t = clickAt_ / rate;
+    clickPhase_ += 6.283185307179586 * (1900 - 600 * u) / rate;
+    double s = std::sin(clickPhase_), sq = s > 0 ? 1.0 : -1.0;
+    double env = std::exp(-t * 80.0) * std::min(1.0, clickAt_ / (0.002 * rate));
+    int v = (int)(2400 * env * (0.6 * s + 0.4 * sq));
+    for (int ch = 0; ch < 2; ch++) out[2 * i + ch] = (int16_t)std::clamp((int)out[2 * i + ch] + v, -32768, 32767);
+  }
+  if (clickAt_ >= len) { clickAt_ = -1; clickPhase_ = 0; }
+}
 
 void Engine::saveBattery(bool later) {
   std::vector<uint8_t> buf(0x20000);

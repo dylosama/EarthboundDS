@@ -72,7 +72,7 @@ void Canvas::panel(int x, int y, int w, int h, uint32_t bg, uint32_t border) {
 int Canvas::text(int x, int y, const std::string& s, uint32_t c, int scale) {
   if (!font_) return x;
   int idx = -1;   // the audit's record of this text (not for the dark outline copies)
-  if (audit_ && c != 0x101010 && !s.empty()) { audit_->texts.push_back({}); audit_->texts.back().s = s; idx = (int)audit_->texts.size() - 1; }
+  if (audit_ && c != 0x101010 && !s.empty()) { audit_->texts.push_back({}); audit_->texts.back().s = s; audit_->texts.back().panels = audit_->panels.size(); idx = (int)audit_->texts.size() - 1; }
   for (unsigned char ch : s) {
     int gi = glyphIndex(ch);
     const uint8_t* g = font_->glyph[gi];

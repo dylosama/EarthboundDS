@@ -205,7 +205,7 @@ int main(int argc, char** argv) {
     }
     else if (cmd == "setopt") {   // setopt tabsBottom 1 (only the options tests need)
       std::string k; int v; is >> k >> v; auto st = eng.ui().settings();
-      if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v; else if (k == "mapHintDone") st.mapHintDone = v;
+      if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v; else if (k == "mapHintDone") st.mapHintDone = v; else if (k == "tourDone") st.tourDone = v;
       eng.ui().setSettings(st);
     }
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
@@ -486,12 +486,17 @@ int main(int argc, char** argv) {
         int issues = 0;
         auto say = [&](const char* kind, const ebt::DrawAudit::Text& x, const std::string& more) {
           printf("uiaudit %s %s \"%s\" at %d,%d-%d,%d%s\n", where.c_str(), kind, x.s.c_str(), x.x0, x.y0, x.x1, x.y1, more.c_str()); issues++; };
-        for (auto& x : au.texts) {
-          if (x.x1 < 0) continue;
+        std::vector<int> shown(au.texts.size());   // pixels each text still owns (0: painted over)
+        for (int o : au.owner) if (o >= 0) shown[o]++;
+        for (size_t ti = 0; ti < au.texts.size(); ti++) {
+          auto& x = au.texts[ti];
+          if (x.x1 < 0 || !shown[ti]) continue;
           if (x.cut) say("CUT", x, "");
-          const ebt::DrawAudit::Panel* best = nullptr;
-          for (auto& p : au.panels)
-            if (x.x0 >= p.x && x.y0 >= p.y && x.x0 < p.x + p.w && x.y0 < p.y + p.h && (!best || p.w * p.h < best->w * best->h)) best = &p;
+          const ebt::DrawAudit::Panel* best = nullptr;   // the panel it is on: the last one drawn under its start
+          for (size_t pi = 0; pi < x.panels && pi < au.panels.size(); pi++) {
+            auto& p = au.panels[pi];
+            if (x.x0 >= p.x && x.y0 >= p.y && x.x0 < p.x + p.w && x.y0 < p.y + p.h) best = &p;
+          }
           if (best && (x.x1 > best->x + best->w - 2 || x.y1 > best->y + best->h - 2))
             say("SPILL", x, " panel " + std::to_string(best->x) + "," + std::to_string(best->y) + " " + std::to_string(best->w) + "x" + std::to_string(best->h));
         }
@@ -511,9 +516,9 @@ int main(int argc, char** argv) {
       ui.setResume(false); ui.setScreen(was);
     }
     else if (cmd == "doorb") {   // doorb x y DIR from to: walk DIR through a door from x,y; for each frame k from..to, press B at k: does a game menu open?
-      int x, y, a, z; std::string dir; is >> x >> y >> dir >> a >> z;
+      int x, y, a, z, step = 1; std::string dir; is >> x >> y >> dir >> a >> z >> step; if (step < 1) step = 1;
       eng.saveState("doorb_base.st");
-      for (int k = a; k <= z; k++) {
+      for (int k = a; k <= z; k += step) {
         eng.loadState("doorb_base.st");
         snes->ram[0x9877] = x; snes->ram[0x9878] = x >> 8; snes->ram[0x987B] = y; snes->ram[0x987C] = y >> 8;
         for (int i = 0; i < 10; i++) frame();
@@ -617,6 +622,37 @@ int main(int argc, char** argv) {
       for (auto& kv : noNameAt) printf("noname zone %02x at %d,%d (%d spots)\n", kv.first, kv.second.first, kv.second.second, noName[kv.first]);
       fflush(stdout);
     }
+    else if (cmd == "tp") {   // tp x y n: the game's own teleport to x,y, then n frames (trailer shots)
+      int x, y, n = 120; is >> x >> y >> n;
+      uint8_t* rom = snes->cart->rom;
+      const uint8_t dest[4] = {(uint8_t)(x / 8), (uint8_t)(x / 8 >> 8), (uint8_t)(y / 8), (uint8_t)(y / 8 >> 8)};
+      for (int i = 0; i < 4; i++) rom[0x15EBAB + i] = dest[i];
+      const uint8_t code[4] = {0x1f, 0x21, 0x00, 0x02};
+      for (int i = 0; i < 4; i++) rom[0x07c58f + i] = code[i];
+      eng.setButton(btn.at("START"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("START"), false); for (int i = 0; i < 30; i++) frame();
+      eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false);
+      for (int i = 0; i < n; i++) frame();
+      printf("tp %d,%d pos %d,%d area '%s'\n", x, y, eng.game().posX(), eng.game().posY(), ebt::areaName(eng.game(), eng.game().posX(), eng.game().posY()).c_str());
+    }
+    else if (cmd == "startbattle") {   // startbattle group [level]: as battlesweep sets one up (level > 0: the whole party, strong); no play
+      int g, full = 0; is >> g >> full;
+      uint8_t* rom = snes->cart->rom;
+      std::vector<uint8_t> code = {0x18, 0x04};
+      if (full) {
+        for (int id = 2; id <= 4; id++) { code.push_back(0x1f); code.push_back(0x11); code.push_back((uint8_t)id); }
+        for (int id = 1; id <= 4; id++) {
+          uint8_t* c = snes->ram + 0x99CE + 95 * (id - 1);
+          auto w16 = [&](int o, int v) { c[o] = v; c[o + 1] = v >> 8; };
+          c[5] = (uint8_t)full; w16(10, 600); w16(12, 400); w16(69, 600); w16(71, 600); w16(75, 400); w16(77, 400);
+          for (int k = 21; k <= 27; k++) c[k] = 90;
+        }
+      }
+      for (uint8_t b : {(uint8_t)0x1f, (uint8_t)0x23, (uint8_t)(g & 0xff), (uint8_t)(g >> 8), (uint8_t)0x02}) code.push_back(b);
+      for (size_t i = 0; i < code.size(); i++) rom[0x07c58f + i] = code[i];
+      for (int i = 0; i < 5; i++) frame();
+      eng.setButton(btn.at("START"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("START"), false); for (int i = 0; i < 30; i++) frame();
+      eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false);
+    }
     else if (cmd == "tpwatch") {   // tpwatch x y n name: the game's own teleport (with its fade) to x,y on the Map tab; each change of what the map draws, with a shot
       int x, y, n; std::string name; is >> x >> y >> n >> name;
       uint8_t* rom = snes->cart->rom;
@@ -660,6 +696,33 @@ int main(int argc, char** argv) {
       writePng(name, img.data(), W, H, 1);
     }
     else if (cmd == "area") { int x, y; is >> x >> y; printf("area %d,%d zone %02x '%s'\n", x, y, eng.game().sectorMusic(x, y) & 0xff, ebt::areaName(eng.game(), x, y).c_str()); }
+    else if (cmd == "door2") {   // door2 sx sy DIR tx ty [frames]: walk through the door at sx,sy, sent where the door at tx,ty leads, and stay (trailer shots: the party comes along)
+      int sx, sy, tx, ty, nf = 120; std::string dir; is >> sx >> sy >> dir >> tx >> ty >> nf;
+      uint8_t* rom = snes->cart->rom; int romSize = snes->cart->romSize;
+      size_t se = 0, te = 0;
+      for (int k = 0; k < 1280; k++) {
+        const uint8_t* a = rom + 0x100000 + 4 * k;
+        uint32_t p = a[0] | a[1] << 8 | a[2] << 16;
+        if (p < 0xC00000 || (int)(p - 0xC00000) + 2 >= romSize) continue;
+        size_t o = p - 0xC00000; int n = rom[o] | rom[o + 1] << 8; o += 2;
+        for (int i = 0; i < n && i < 64; i++, o += 5) {
+          if (rom[o + 2] != 2) continue;
+          int x = (k % 32) * 256 + rom[o + 1] * 8, y = (k / 32) * 256 + rom[o] * 8;
+          if (x == sx && y == sy) se = o;
+          if (x == tx && y == ty) te = o;
+        }
+      }
+      if (!se || !te) { printf("door2: no door\n"); continue; }
+      uint8_t k0 = rom[se + 3], k1 = rom[se + 4];
+      rom[se + 3] = rom[te + 3]; rom[se + 4] = rom[te + 4];
+      { int x = sx + (dir == "LEFT" ? 12 : dir == "RIGHT" ? -12 : 0), y = sy + (dir == "UP" ? 12 : dir == "DOWN" ? -12 : 0); snes->ram[0x9877] = x; snes->ram[0x9878] = x >> 8; snes->ram[0x987B] = y; snes->ram[0x987C] = y >> 8; }
+      eng.setButton(btn.at(dir), true);
+      for (int f = 0; f < nf; f++) { if (f == 24) eng.setButton(btn.at(dir), false); frame(); }
+      eng.setButton(btn.at(dir), false);
+      rom[se + 3] = k0; rom[se + 4] = k1;
+      printf("door2 -> %d,%d area '%s'\n", eng.game().posX(), eng.game().posY(), ebt::areaName(eng.game(), eng.game().posX(), eng.game().posY()).c_str());
+      fflush(stdout);
+    }
     else if (cmd == "doorvia") {   // doorvia sx sy DIR tx ty name: walk through the door at sx,sy, sent where the door at tx,ty leads; shots of both screens on the Map tab
       int sx, sy, tx, ty; std::string dir, name; is >> sx >> sy >> dir >> tx >> ty >> name;
       uint8_t* rom = snes->cart->rom; int romSize = snes->cart->romSize;
@@ -1007,7 +1070,9 @@ int main(int argc, char** argv) {
             const auto& wb = eng.wideBox(); auto gg = wb.geom(); bool a = wb.active() && inB;
             { int vs = snes->ppu->bgLayer[snes->ppu->textLayer].vScroll & 0x3ff, hs = snes->ppu->bgLayer[snes->ppu->textLayer].hScroll & 0x3ff;   // the game's own shake moves it too
               gg.top += vs >= 512 ? vs - 1024 : vs; gg.left += hs >= 512 ? hs - 1024 : hs; }
-            if (a && pa && gg.pages == pg.pages && (gg.left != pg.left || gg.top != pg.top)) { printf("g%d f%d box moved %d,%d -> %d,%d\n", g, f, pg.left, pg.top, gg.left, gg.top); drops++; }
+            static int boxShots = 0;
+            if (a && pa && gg.pages == pg.pages && (gg.left != pg.left || gg.top != pg.top)) { printf("g%d f%d box moved %d,%d -> %d,%d cols %d->%d rows %d->%d\n", g, f, pg.left, pg.top, gg.left, gg.top, pg.cols, gg.cols, pg.rows, gg.rows); drops++; if (getenv("BOXSHOT")) boxShots = 4; }
+            if (boxShots > 0) { char nm[48]; snprintf(nm, sizeof nm, "box_g%d_f%d", g, f); shot(nm); boxShots--; }
             if (a && !pa && gap > 0 && gap <= 3 && gg.pages == pg.pages) { printf("g%d f%d box blinked %d frames\n", g, f, gap); drops++; }
             if (a) { gap = 0; pg = gg; } else if (pa || gap) gap++;
             pa = a;

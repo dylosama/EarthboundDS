@@ -188,6 +188,8 @@ class Engine {
   std::vector<uint32_t> top_;
   std::vector<uint8_t> topFixed_ = std::vector<uint8_t>(512 * 224);
   int shiftX4_ = 0, shiftY4_ = 0;
+  int clickAt_ = -1;            // the tap click being mixed in (samples into it; -1 none)
+  double clickPhase_ = 0;
   bool smoothScroll_ = true;
   void computeSmoothScroll();
   void watchJudder(int px, int fx, int py, int fy, bool followX, bool followY);
