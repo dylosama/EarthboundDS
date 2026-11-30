@@ -2121,9 +2121,13 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     if (k == 1 || k == 2) { indoorScene_ = k == 1; sceneX_ = ppx; sceneY_ = ppy; }
   }
   bool settling = frame - mapJumpAt_ < 45;
-  if (jumped || indoorScene_ != indoorSceneWas_ || frame - indoorAt_ >= (settling ? 3u : 30u)) {
+  // (Otherwise only when the map has recorded something new, or now and then for day and
+  // night: a big building takes a few milliseconds to lay out.)
+  bool due = settling ? frame - indoorAt_ >= 3u : frame - indoorAt_ >= 30u && (wmap_->changes() != planChanges_ || frame - indoorAt_ >= 300u);
+  if (jumped || indoorScene_ != indoorSceneWas_ || due) {
     if (indoorScene_) indoor_.build(*wmap_, g_, ppx, ppy); else indoor_ = IndoorPlan();
-    indoorAt_ = frame; indoorPX_ = ppx; indoorPY_ = ppy;
+    planBuilds_++;
+    indoorAt_ = frame; indoorPX_ = ppx; indoorPY_ = ppy; planChanges_ = wmap_->changes();
   }
   indoorSceneWas_ = indoorScene_;
   bool inside = indoorScene_ && indoor_.indoor();
@@ -2181,7 +2185,13 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     else { mapCX_ = meX; mapCY_ = meY; }
   }
   double cmx = mapCX_ / WorldMap::kScale, cmy = mapCY_ / WorldMap::kScale;   // centre in map pixels
-  // the explored map; unseen places stay as the dark checkerboard
+  // the explored map; unseen places stay as the dark checkerboard. Drawn again only when
+  // something it shows has changed (indoors the plan stands still: the same picture).
+  const std::array<double, 10> cacheKey = {inside ? 1.0 : 0.0, hold ? 1.0 : 0.0, cmx, cmy, z, (double)top, (double)bottom, (double)w,
+                                           (double)planBuilds_, inside ? 0.0 : (double)wmap_->changes() + 4294967296.0 * (double)(frame / 60)};
+  bool cached = cacheKey == mapCacheKey_ && (int)mapCache_.size() == (bottom - top) * w;
+  if (cached) c.pasteRows(top, mapCache_);
+  else {
   for (int y = top; y < bottom; y++) {
     int my = (int)std::floor(cmy + (y - midY) / z);
     for (int x = 0; x < w; x++) {
@@ -2209,6 +2219,9 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     if (x1 >= 0 && x1 + 2 <= w && yb > ya) c.fill(x1, ya, 2, yb - ya, red);
     if (y0 - 2 >= top && y0 < bottom && xb > xa) c.fill(xa, y0 - 2, xb - xa, 2, red);
     if (y1 >= top && y1 + 2 <= bottom && xb > xa) c.fill(xa, y1, xb - xa, 2, red);
+  }
+  c.copyRows(top, bottom, mapCache_);
+  mapCacheKey_ = cacheKey;
   }
   auto toCanvas = [&](int wx, int wy, int& x, int& y) {
     x = midX + (int)std::lround((wx / (double)WorldMap::kScale - cmx) * z);

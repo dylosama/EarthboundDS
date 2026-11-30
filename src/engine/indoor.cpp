@@ -169,13 +169,14 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
     for (const Room& r : rooms_) if (r.near(mx, my, 2)) return true;
     return false;
   };
-  for (int pass = 0; pass < 2 && root < 0; pass++)
+  //    Failing both, a door in from another indoor place (a dungeon reached from a cave).
+  for (int pass = 0; pass < 3 && root < 0; pass++)
     for (int k = 0; k < (int)doors.size() && root < 0; k++) {
       const auto& d = doors[k];
       int r = roomAt(d.dx / S, d.dy / S);
       if (r < 0 || inBuilding(d.sx / S, d.sy / S)) continue;
       int kind = map.kindAt(d.sx / S, d.sy / S);
-      if (pass == 0 ? kind != 2 : kind == 1) continue;
+      if (pass == 0 ? kind != 2 : pass == 1 ? kind == 1 : false) continue;
       root = r;
       keyX_ = d.dx; keyY_ = d.dy;
     }

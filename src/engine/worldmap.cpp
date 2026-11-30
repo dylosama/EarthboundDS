@@ -31,7 +31,7 @@ void WorldMap::capture(const uint32_t* px, int cols, int rows, int mx0, int my0,
         if (flag && !ch->flag) {
           ch->px[1] = ch->px[0];
           ch->flag = (uint16_t)flag;
-          dirty_ = true;
+          dirty_ = true; changes_++;
         }
         // which picture this goes in: a palette that does not depend on a flag looks the
         // same in both; else the state of the chunk's own flag (a chunk can hold two
@@ -45,7 +45,7 @@ void WorldMap::capture(const uint32_t* px, int cols, int rows, int mx0, int my0,
       for (int l = 0; l < (ch->flag ? 2 : 1); l++) {
         if (layer >= 0 && l != layer) continue;
         uint16_t& d = ch->px[l][i];
-        if (d != v) { d = v; dirty_ = true; }
+        if (d != v) { d = v; dirty_ = true; changes_++; }
       }
     }
   }
@@ -111,7 +111,7 @@ void WorldMap::splitVariants(const std::vector<GameData::PaletteVariant>& vs) {
       // wash), not the place itself; it is drawn again when the place is next seen
       if (!on && !off) ch.px[0][i] = ch.px[1][i] = 0;
     }
-    dirty_ = true;
+    dirty_ = true; changes_++;
   }
   lastKey_ = 0xffffffff;
 }
@@ -120,7 +120,7 @@ void WorldMap::markKind(int mx0, int my0, int cols, int rows, bool indoor) {
     for (int cx = std::max(0, mx0) / kChunk; cx <= std::max(0, mx0 + cols - 1) / kChunk; cx++) {
       uint8_t& k = kind_[key(cx, cy)];
       uint8_t v = k | (indoor ? 1 : 2);
-      if (v != k) { k = v; dirty_ = true; }
+      if (v != k) { k = v; dirty_ = true; changes_++; }
     }
 }
 
@@ -210,7 +210,7 @@ bool WorldMap::load(const std::string& path) {
             }
           int r = v >> 11, g = (v >> 5) & 63, b = v & 31;
           if (!v || r != b || g / 2 != r || r < 8) continue;
-          if (flat) { for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) ch.px[0][(by + y) * kChunk + bx + x] = 0; dirty_ = true; }
+          if (flat) { for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) ch.px[0][(by + y) * kChunk + bx + x] = 0; dirty_ = true; changes_++; }
         }
     }
     chunks_[k] = std::move(ch);

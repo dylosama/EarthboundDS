@@ -233,6 +233,9 @@ class BottomUI {
   double mapCX_ = 0, mapCY_ = 0; // view centre in world pixels when not following
   std::string mapSel_;           // mission whose flag was tapped
   bool mapPop_ = false;          // its card is up over the map
+  uint32_t planChanges_ = 0, planBuilds_ = 0;
+  std::vector<uint32_t> mapCache_;            // the map area as last drawn, and what it showed
+  std::array<double, 10> mapCacheKey_{};   // the map's change count when the floor plan was last built
   bool mapStay_ = false;   // this fade is a door to another room of the same building: the map stays lit
   int fadeWas_ = 15;
   int mapDim_ = 0;                    // how dark the map is drawn (0..256): it fades with the top screen through doors

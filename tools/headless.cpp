@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 #include <map>
+#include <chrono>
 #include <zlib.h>
 #include "indoor.h"
 #include "engine.h"
@@ -455,6 +456,21 @@ int main(int argc, char** argv) {
       if (name != "-") { shot(name + "_t"); writePng(name, eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1); }
       int px = eng.game().posX(), py = eng.game().posY();
       printf("areashot %s want %d,%d pos %d,%d zone %02x area '%s'\n", name.c_str(), x, y, px, py, eng.game().sectorMusic(px, py) & 0xff, ebt::areaName(eng.game(), px, py).c_str());
+    }
+    else if (cmd == "mapchanges") printf("mapchanges %u\n", eng.worldMap().changes());
+    else if (cmd == "uiprof") {   // uiprof n: n frames; the companion's drawing time per frame, average and worst
+      int n; is >> n; double e, cp, u, sum = 0, mx = 0; int over1 = 0;
+      eng.takeTimes(e, cp, u);
+      for (int i = 0; i < n; i++) { frame(); eng.takeTimes(e, cp, u); sum += u; mx = std::max(mx, u); over1 += u > 1.0; }
+      printf("uiprof avg %.3f max %.2f ms, frames over 1 ms %d of %d\n", sum / n, mx, over1, n);
+    }
+    else if (cmd == "plantime") {   // plantime x y n: how long building the floor plan at world x,y takes (ms, average of n)
+      int x, y, n; is >> x >> y >> n;
+      ebt::IndoorPlan plan;
+      auto t0 = std::chrono::steady_clock::now();
+      for (int i = 0; i < n; i++) plan.build(eng.worldMap(), eng.game(), x, y);
+      double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n;
+      printf("plantime %d,%d rooms %d %.2f ms\n", x, y, plan.rooms(), ms);
     }
     else if (cmd == "walklum") {   // walklum x y DIR frames: stand at x,y, walk DIR on the Map tab; every 3 frames the position, the game's brightness and the map area's
       int x, y, n; std::string dir; is >> x >> y >> dir >> n;
@@ -964,6 +980,11 @@ int main(int argc, char** argv) {
             int w = 0; for (int xx = x + 1; xx < 32; xx++) { uint16_t u = T(xx, y); if (((u & 0x3ff) == 0x10 || (u & 0x3ff) == 0x13) && (u & 0x4000)) { w = xx - x + 1; break; } }
             if (w < 3) continue;
             vis[y * 100 + x + w * 10000] = true;
+          }
+          if (getenv("WINLOG")) {   // each change of the windows shown, with the button held
+            static std::string lastW; std::string s;
+            for (auto& v : vis) s += " [" + std::to_string(v.first % 100) + "," + std::to_string(v.first / 100 % 100) + " w" + std::to_string(v.first / 10000) + "]";
+            if (s != lastW) { printf("g%d f%d held %d menu %d:%s\n", g, f, held, eng.menuDebug().active ? (int)eng.menuDebug().items.size() : -1, s.c_str()); lastW = s; }
           }
           for (auto& r : run) if (!vis.count(r.first) && r.second > 0) {
             if (r.second <= 4) { flashes[r.first]++; if (flashes[r.first] <= 2) { char nm[64]; snprintf(nm, sizeof nm, "flash_g%d_%d_%d", g, r.first, flashes[r.first]); writePng(nm, first[r.first].data(), eng.topW(), eng.topH(), 1); } }

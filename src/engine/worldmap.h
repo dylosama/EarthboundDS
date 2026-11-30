@@ -43,6 +43,7 @@ class WorldMap {
   void markKind(int mx0, int my0, int cols, int rows, bool indoor);
   int kindAt(int mx, int my) const;
   bool dirty() const { return dirty_; }
+  uint32_t changes() const { return changes_; }   // counts every change to what is recorded
   bool save(const std::string& path, bool later = false);   // later: on the background writer
   bool load(const std::string& path);
 
@@ -55,6 +56,7 @@ class WorldMap {
   std::map<uint32_t, uint8_t> kind_;   // per chunk, see kindAt
   std::function<bool(int)> flag_;
   bool dirty_ = false, needsSplit_ = false;
+  uint32_t changes_ = 0;
   mutable uint32_t lastKey_ = 0xffffffff;          // one-chunk lookup cache for drawing
   mutable const uint16_t* lastPx_ = nullptr;
 };
