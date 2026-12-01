@@ -70,6 +70,17 @@ anything is loaded, so a wrong file never touches your saves.
   save and the game restarts at its file select; the save it replaces is kept as a
   backup).
 
+**Touch everywhere**
+- **Naming**: an EarthBound-styled touch keyboard replaces the game's own; OK keeps
+  the canon name.
+- **Battles**: enemies, rolling HP/PP for the party and big command buttons; the
+  game's command window is hidden on the top screen while the bottom one shows it.
+- **Menus**: every game menu (Goods, Equip, Who?, shops, battle Goods/PSI...) appears
+  as buttons in the game's own layout. A tap moves the game's cursor there and
+  confirms, so the game itself does everything as usual.
+- **Continue where you left off**: if the app is closed mid-game, the title screen
+  offers to resume from that exact moment.
+
 ## RetroAchievements
 
 Optional. Sign in under Settings > Achievements with your
@@ -84,17 +95,6 @@ achievement with its badge, newest unlocks first.
   network requests.
 - Achievements need the original EarthBound (USA) ROM; the site identifies the game by
   the ROM's hash.
-
-**Touch everywhere**
-- **Naming**: an EarthBound-styled touch keyboard replaces the game's own; OK keeps
-  the canon name.
-- **Battles**: enemies, rolling HP/PP for the party and big command buttons; the
-  game's command window is hidden on the top screen while the bottom one shows it.
-- **Menus**: every game menu (Goods, Equip, Who?, shops, battle Goods/PSI...) appears
-  as buttons in the game's own layout. A tap moves the game's cursor there and
-  confirms, so the game itself does everything as usual.
-- **Continue where you left off**: if the app is closed mid-game, the title screen
-  offers to resume from that exact moment.
 
 ## Controls
 
