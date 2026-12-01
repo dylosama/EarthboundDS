@@ -6,7 +6,9 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "album.h"
 #include "canvas.h"
+#include "journal.h"
 #include "gamedata.h"
 #include "guide.h"
 #include "tracker.h"
@@ -197,6 +199,13 @@ class BottomUI {
   // Mission unlocks/completions: pop-up when the player is on another tab, badge on Adventure.
   void notify(const std::vector<GuideEvent>& ev);
   void setWorldMap(const WorldMap* m) { wmap_ = m; }
+  void setAlbum(const Album* a) { album_ = a; }
+  Journal& journal() { return journal_; }
+  // Travel (Map tab): the Teleport destination the player picked (index into
+  // GameData::teleportDests), once; -1 = none.
+  int takeTravelRequest() { int r = travelReq_; travelReq_ = -1; return r; }
+  void requestTravel(int d) { travelReq_ = d; }   // tests: as picking it does
+  void setAdventurePage(int p) { tab_ = TabAdventure; advPage_ = p; }   // tests
   // Indoors or out, as read from the screen with the player at (x, y) (world pixels). It is
   // read only once a door's fade has finished, so it is stale for a while after a door.
   int mapKind() const { return mapKind_; }   // tests: last Map drawing, 0 held, 1 floor plan, 2 outdoor map
@@ -218,7 +227,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -347,6 +356,31 @@ class BottomUI {
   void tap(int x, int y);
   void drawParty(Canvas& c, uint64_t frame);
   void drawAdventure(Canvas& c);
+  // Adventure's pages: Missions, Album, Sound Stone, Journal
+  int advPage_ = 0;
+  void drawMissions(Canvas& c, int y);
+  void drawAlbum(Canvas& c, int y);
+  void drawMelodies(Canvas& c, int y);
+  void drawJournal(Canvas& c, int y);
+  const Album* album_ = nullptr;
+  int albumScroll_ = 0, albumMax_ = 0, photoOpen_ = -1;
+  std::vector<uint32_t> photoBig_;   // the open photo, as drawn
+  int photoBigOf_ = -1;
+  std::vector<uint32_t> mapPhoto(int spot, int w, int h, int scale) const;   // a spot seen on the explored map
+  Journal journal_;
+  int jPage_ = 0, jInk_ = 0;
+  uint64_t jClearArm_ = 0;
+  bool jDrawing_ = false;
+  int paperX_ = 0, paperY_ = 0, paperW_ = 0, paperH_ = 0;   // where the paper is drawn
+  std::vector<uint32_t> paper_;      // the page as drawn (rebuilt when it changes)
+  int paperOf_ = -1;
+  void paperStamp(int x0, int y0, int x1, int y1, int ink);
+  void paperRebuild();
+  void drawStorage(Canvas& c, int top);
+  int storageSel_ = -1;
+  bool travelOpen_ = false;
+  int travelReq_ = -1;
+  void drawTravel(Canvas& c);
   void drawGoods(Canvas& c, uint64_t frame);
   void drawControls(Canvas& c);
   int goodsSel_ = -1;        // selected inventory slot on the Goods tab

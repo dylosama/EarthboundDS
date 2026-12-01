@@ -208,6 +208,12 @@ int main(int argc, char** argv) {
       if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v; else if (k == "mapHintDone") st.mapHintDone = v; else if (k == "tourDone") st.tourDone = v;
       eng.ui().setSettings(st);
     }
+    else if (cmd == "drag") {   // drag x0 y0 x1 y1 steps: a finger moved across the bottom screen
+      int x0, y0, x1, y1, n = 8; is >> x0 >> y0 >> x1 >> y1 >> n;
+      eng.touch(x0, y0, 0);
+      for (int i = 1; i <= n; i++) eng.touch(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, 1);
+      eng.touch(x1, y1, 2);
+    }
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
     else if (cmd == "ui") { int a; is >> a; eng.uiAction((ebt::UiAction)a); }
     else if (cmd == "poke") { unsigned a, v; is >> std::hex >> a >> v; snes->ram[a & 0x1ffff] = v; }
@@ -696,6 +702,12 @@ int main(int argc, char** argv) {
           img[y * W + x] = edge ? 0xff0000 : v >= 0 ? (uint32_t)v : (((x >> 3) + (y >> 3)) & 1 ? 0x202020 : 0x303030);
         }
       writePng(name, img.data(), W, H, 1);
+    }
+    else if (cmd == "poke") { unsigned a, v; is >> std::hex >> a >> v >> std::dec; snes->ram[a & 0x1ffff] = (uint8_t)v; }   // poke addr value (hex)
+    else if (cmd == "setflag") {   // setflag N(hex) 0|1: an event flag, for testing later parts of the story
+      unsigned n; int v; is >> std::hex >> n >> std::dec >> v;
+      uint8_t& b = snes->ram[0x9C08 + ((n - 1) >> 3)];
+      if (v) b |= 1 << ((n - 1) & 7); else b &= ~(1 << ((n - 1) & 7));
     }
     else if (cmd == "maperase") {   // maperase x0 y0 x1 y1: forget a box of the explored map (world pixels)
       int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1;

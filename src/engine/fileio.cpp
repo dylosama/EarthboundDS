@@ -36,9 +36,10 @@ bool writeFileAtomic(const std::string& path, const void* data, size_t size) {
 }
 
 namespace {
-std::mutex gMu;
-std::condition_variable gCv;
-std::deque<std::pair<std::string, std::string>> gQueue;
+// Never destroyed: the detached writer thread still waits on these while the process exits.
+std::mutex& gMu = *new std::mutex;
+std::condition_variable& gCv = *new std::condition_variable;
+std::deque<std::pair<std::string, std::string>>& gQueue = *new std::deque<std::pair<std::string, std::string>>;
 bool gBusy = false, gStarted = false;
 
 void writer() {

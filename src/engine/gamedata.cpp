@@ -16,6 +16,8 @@ static const size_t kSpritePalettes = 0x030000;   // 8 * 16 colours
 // bank CF). Type 2 is a door to another place; its record holds the destination y
 // and x in 8-px tiles at +6 and +8.
 static const size_t kDoorAreas = 0x100000;
+static const size_t kPhotoTable = 0x212F8A;      // 32 * 62 bytes: flag, x and y in 8-px tiles, ...
+static const size_t kTeleportTable = 0x157880;   // 16 * 31 bytes: name[25], flag, x, y (8-px tiles)
 // WRAM
 static const int kCharStruct = 0x99CE, kCharSize = 95;
 static const int kMoney = 0x9831, kBank = 0x9835;
@@ -56,6 +58,17 @@ bool GameData::attach(const uint8_t* rom, size_t romSize, const uint8_t* ram) {
     enemyKind_[i] = i;
     for (int j = 1; j < i; j++) if (enemyKind_[j] == j && enemyNames_[j] == enemyNames_[i]) { enemyKind_[i] = j; break; }
     if (enemyKind_[i] == i) realEnemies_++;
+  }
+  photos_.clear();
+  for (int i = 0; i < 32; i++) {
+    const uint8_t* e = rom + kPhotoTable + 62 * i;
+    photos_.push_back({rd16(e), rd16(e + 2) * 8, rd16(e + 4) * 8});
+  }
+  teleports_.clear();
+  for (int i = 0; i < 16; i++) {
+    const uint8_t* e = rom + kTeleportTable + 31 * i;
+    std::string name = decodeText(e, 25);
+    if (!name.empty() && rd16(e + 25)) teleports_.push_back({name, rd16(e + 25), rd16(e + 27) * 8, rd16(e + 29) * 8});
   }
   memcpy(font_.width, rom + kFontWidths, 96);
   memcpy(font_.glyph, rom + kFontWidths + 96, 96 * 32);
@@ -138,7 +151,7 @@ std::vector<int> GameData::storage() const {   // Escargo Express: 36 item ids a
   return v;
 }
 
-std::string GameData::decodeScript(size_t off, int maxBytes) const {
+std::string GameData::decodeScript(size_t off, int maxBytes, bool trim) const {
   std::string s;
   for (int n = 0; n < maxBytes && off < romSize_; n++) {
     uint8_t b = rom_[off++];
@@ -164,13 +177,13 @@ std::string GameData::decodeScript(size_t off, int maxBytes) const {
     if ((b == 0x08 || b == 0x0A) && off + 4 <= romSize_) {  // call / jump to another script
       uint32_t ptr = rd32(rom_ + off);
       off += 4;
-      if (ptr >= 0xC00000 && maxBytes > 40) s += decodeScript(ptr - 0xC00000, maxBytes / 2);
+      if (ptr >= 0xC00000 && maxBytes > 40) s += decodeScript(ptr - 0xC00000, maxBytes / 2, false);   // keep its last space: "about " + "6"
       if (b == 0x0A) break;
       continue;
     }
     break;   // other control codes carry arguments we do not need here
   }
-  while (!s.empty() && s.back() == ' ') s.pop_back();
+  while (trim && !s.empty() && s.back() == ' ') s.pop_back();
   return s;
 }
 

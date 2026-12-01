@@ -113,6 +113,8 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   srmPath_ = saveDir + "/earthbound.srm";
   trkPath_ = saveDir + "/earthbound.ebt";
   mapPath_ = saveDir + "/earthbound.map";
+  albumPath_ = saveDir + "/earthbound.album";
+  journalPath_ = saveDir + "/journal.txt";
   saveDir_ = saveDir;
   refreshStateSlots();
   ui_.setResume(std::ifstream(saveDir_ + "/resume.st").good());
@@ -122,6 +124,9 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   tracker_ = Tracker();
   tracker_.load(trkPath_);
   map_.load(mapPath_);
+  album_.load(albumPath_);
+  ui_.setAlbum(&album_);
+  { auto j = readFile(journalPath_); ui_.journal().load(std::string(j.begin(), j.end())); }
   // Places with a day and a night look show the one the story is in now; a map from
   // before they were kept apart is sorted by palette once.
   map_.setFlagReader([this](int f) { return game_.eventFlag(f); });
@@ -394,6 +399,8 @@ MenuView Engine::readMenu() {
 // then close them, so the game makes the change itself. Each step waits for the menu it
 // needs; steps whose menu never appears (no "Who?" with one member) are skipped.
 void Engine::driveEquip() {
+  int travel = ui_.takeTravelRequest();
+  if (travel >= 0 && equipSteps_.empty()) startTravel(travel);
   EquipRequest r = ui_.takeEquipRequest();
   if (r.member && r.slot >= 0 && equipSteps_.empty()) {
     static const char* slots[4] = {"Weapon", "Body", "Arms", "Other"};
@@ -407,11 +414,15 @@ void Engine::driveEquip() {
   }
   ui_.setEquipBusy(!equipSteps_.empty());
   if (equipSteps_.empty()) return;
-  auto stop = [&] { equipSteps_.clear(); ui_.setEquipBusy(false); };
+  auto stop = [&] { equipSteps_.clear(); ui_.setEquipBusy(false); equipNoClose_ = false; };
   if (++equipTimer_ > 900) { stop(); return; }   // something else got in the way: leave it to the player
   if (!keyQ_.empty() || menuGoal_ >= 0) return;
   if (equipWait_ > 0) { equipWait_--; return; }
   const MenuView& m = menuNow_;
+  if (equipStep_ >= equipSteps_.size() && equipNoClose_) {   // the game closes its menus itself (Teleport runs)
+    if (++equipIdle_ > 20) stop();
+    return;
+  }
   if (equipStep_ >= equipSteps_.size()) {   // done: back out of the menus
     // Press B while any window is still up (the Who? step is a window but not a menu
     // the hook sees); stop once the field is clear, so B never reaches the field itself.
@@ -1269,6 +1280,65 @@ void Engine::trackControl() {
   if (controlGrace_ > 0) controlGrace_--;
 }
 
+// The photographer. After his "fuzzy pickles" every clean, lit frame is kept as the
+// picture until his flash (the screen fades to white) freezes it; the photo's flag
+// turning on then files it under that photo. Flags already on when watching starts
+// (a loaded game) are not news.
+void Engine::trackPhotos(bool printedNow) {
+  const auto& spots = game_.photoSpots();
+  if (printedNow && frame_ - photoCueAt_ > 600) {
+    const std::string& t = guide_.recentText();
+    size_t at = t.rfind("fuzzypickles");
+    if (at != std::string::npos && t.size() - at < 24) {
+      photoCueAt_ = frame_; photoArm_ = 60 * 20; photoFrozen_ = photoHave_ = false;
+    }
+  }
+  if (photoArm_ > 0) {
+    photoArm_--;
+    const Ppu* ppu = snes_->ppu;
+    if (!photoFrozen_) {
+      if (photoHave_ && fadeMix_ > 40) photoFrozen_ = true;   // the flash: keep the frame before it
+      else if (!ppu->forcedBlank && ppu->brightness == 15 && fadeMix_ < 8 && fieldVisible()) { photoCand_ = top_; photoHave_ = true; }
+    }
+  }
+  uint32_t mask = 0;
+  for (size_t i = 0; i < spots.size() && i < 32; i++) if (game_.eventFlag(spots[i].flag)) mask |= 1u << i;
+  if (photoMaskOk_) {
+    uint32_t fresh = mask & ~photoMask_;
+    for (int i = 0; i < 32 && fresh; i++)
+      if (fresh >> i & 1) {
+        if (photoHave_ && photoArm_ > 0) {
+          album_.put(i, photoCand_.data(), topW_, 224);
+          ui_.toast("New photo in your album", "The photographer's picture is in Adventure > Album.");
+        }
+        photoArm_ = 0; photoHave_ = false;
+      }
+  }
+  photoMask_ = mask; photoMaskOk_ = true;
+}
+
+// Travel (Map tab): PSI Teleport through the game's own menus: PSI, Ness, Teleport alpha,
+// the destination. The game then runs and teleports him, and closes its windows itself.
+void Engine::startTravel(int dest) {
+  const auto& ds = game_.teleportDests();
+  if (dest < 0 || dest >= (int)ds.size()) return;
+  int ness = -1;
+  for (int s = 0; s < kMaxParty; s++) if (game_.partyMember(s) == 1) ness = s;
+  if (ness < 0) { ui_.toast("Ness isn't in the party", "Only Ness can teleport the party."); return; }
+  if (!fieldIdle()) { ui_.toast("Not right now", "Teleport from the open field, with no window up."); return; }
+  equipSteps_ = {"PSI"};
+  equipWho_ = ness;
+  int users = 0;
+  for (int s = 0; s < kMaxParty; s++) { int id = game_.partyMember(s); users += id == 1 || id == 2 || id == 4; }
+  if (users > 1) equipSteps_.push_back("who");
+  std::string tele = game_.psiLabel(game_.teleportKnown() & 1 ? 51 : 52);   // Teleport alpha (else beta)
+  if (tele.rfind("PSI ", 0) == 0) tele.erase(0, 4);   // the field list names it without "PSI"
+  equipSteps_.push_back(tele);
+  equipSteps_.push_back(ds[dest].name);
+  equipNoClose_ = true;
+  equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false; equipPickedIn_ = -1;
+}
+
 void Engine::captureMap() {
   Ppu* ppu = snes_->ppu;
   if (!driven_) return;   // a cutscene's camera: the player hasn't been there
@@ -1557,6 +1627,7 @@ void Engine::runFrame(bool shown) {
     }
   }
   if (playing && frame_ % 10 == 0) noticeNewItems();
+  if (playing) trackPhotos(!printed.empty()); else photoMaskOk_ = false;
   if (playing) {
     tracker_.update(game_);
     if (frame_ % 30 == 0) {
@@ -1643,6 +1714,11 @@ void Engine::flush(bool all, bool later) {
   saveBattery(later);
   if (tracker_.dirty || frame_ % 600 == 0) tracker_.save(trkPath_, later);
   if (all && map_.dirty()) map_.save(mapPath_, later);
+  if (album_.dirty()) album_.save(albumPath_, later);
+  if (ui_.journal().dirty()) {
+    std::string j = ui_.journal().save();
+    if (later) writeFileAtomicLater(journalPath_, std::move(j)); else writeFileAtomic(journalPath_, j);
+  }
 }
 
 bool Engine::saveState(const std::string& path) {
@@ -1674,6 +1750,7 @@ int Engine::importSave(const uint8_t* d, size_t n) {
   std::remove(mapPath_.c_str());
   tracker_ = Tracker();
   map_ = WorldMap();
+  album_.clear(); std::remove(albumPath_.c_str());
   map_.setFlagReader([this](int f) { return game_.eventFlag(f); });
   for (int& lv : hapLevel_) lv = 0;
   // Back to the title, as a reset does, with the new save in the cartridge.
@@ -1700,6 +1777,7 @@ bool Engine::loadState(const std::string& path) {
     // a snapshot starts mid-game: no naming flow, no opening in progress
     startFlow_ = namingSeq_ = newGame_ = kbSigValid_ = false;
     driven_ = true; ctlX_ = -1;   // a snapshot: the party stands where the player left it
+    photoMaskOk_ = false; photoArm_ = 0;   // its photos were taken before: not news
     powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
     invKnown_ = false;   // its goods are where the count starts, not news
     lastFileSelects_ = patches_.fileSelectCount();

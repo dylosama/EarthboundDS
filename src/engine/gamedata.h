@@ -62,7 +62,7 @@ class GameData {
   // favourite food, favourite thing; choice 0 is the canon name.
   std::string defaultName(int prompt, int choice = 0) const;
   // Decodes a game text script (dictionary words expanded, control codes dropped).
-  std::string decodeScript(size_t fileOffset, int maxBytes = 400) const;
+  std::string decodeScript(size_t fileOffset, int maxBytes = 400, bool trim = true) const;
   int realItemCount() const { return realItems_; }
   int realEnemyCount() const { return realEnemies_; }
   // A PSI ability (the PSI table's index, as battle PSI menus store it) as the game names
@@ -109,6 +109,15 @@ class GameData {
   struct PaletteVariant { int flag; bool baseWhenSet; std::vector<uint16_t> base, alt; };
   const std::vector<PaletteVariant>& paletteVariants() const { return palVariants_; }
 
+  // The photographer's 32 spots, in the order of his photos: the event flag the game sets
+  // once that photo is taken, and where it is (world pixels).
+  struct PhotoSpot { int flag, x, y; };
+  const std::vector<PhotoSpot>& photoSpots() const { return photos_; }
+  // PSI Teleport's destinations: the name the game lists, the event flag that unlocks it
+  // (set on a visit), and where it leads (world pixels).
+  struct TeleportDest { std::string name; int flag, x, y; };
+  const std::vector<TeleportDest>& teleportDests() const { return teleports_; }
+
   // live RAM
   int partyCount() const;
   int partyMember(int slot) const;               // character/NPC id, 0 = empty
@@ -118,6 +127,8 @@ class GameData {
   int posX() const;
   int posY() const;
   bool eventFlag(int n) const;
+  // Teleport Ness has learned (the game state's party PSI bits, $9839): 1 = alpha, 2 = beta, 3 = both.
+  int teleportKnown() const { return ram_ ? (ram_[0x9839] & 1) | (ram_[0x9839] >> 2 & 2) : 0; }
   const uint8_t* ram() const { return ram_; }
 
  private:
@@ -126,6 +137,8 @@ class GameData {
   size_t romSize_ = 0;
   const uint8_t* ram_ = nullptr;
   std::vector<PaletteVariant> palVariants_;
+  std::vector<PhotoSpot> photos_;
+  std::vector<TeleportDest> teleports_;
   std::vector<std::string> itemNames_, enemyNames_;
   int realItems_ = 0, realEnemies_ = 0;
   std::vector<int> enemyKind_;

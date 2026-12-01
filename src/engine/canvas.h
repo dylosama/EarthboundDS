@@ -83,6 +83,18 @@ class Canvas {
     std::copy(top.begin(), top.end(), px_.end() - n * w_);
   }
   void fill(int x, int y, int w, int h, uint32_t c);
+  // A picture (0x00RRGGBB, w x h) at (x, y), each pixel scale x scale, inside the clip.
+  void picture(const uint32_t* src, int w, int h, int x, int y, int scale = 1) {
+    for (int j = 0; j < h * scale; j++) {
+      int yy = y + j;
+      if (yy < cy0_ || yy >= cy1_) continue;
+      const uint32_t* row = src + (size_t)(j / scale) * w;
+      for (int i = 0; i < w * scale; i++) {
+        int xx = x + i;
+        if (xx >= cx0_ && xx < cx1_) px_[(size_t)yy * w_ + xx] = row[i / scale] & 0xffffff;
+      }
+    }
+  }
   void frame(int x, int y, int w, int h, uint32_t c);            // 1px outline
   void panel(int x, int y, int w, int h, uint32_t bg, uint32_t border); // rounded window
   void roundFill(int x, int y, int w, int h, int r, uint32_t c);        // filled, round corners

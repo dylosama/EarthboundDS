@@ -1717,6 +1717,24 @@ std::string BottomUI::guestName(int id) const {
   return id >= 5 && id <= 17 ? g_.enemyName(enemyOf[id]) : std::string("Guest");
 }
 
+// What a condition a member carries on the field does, and how to get rid of it.
+static std::string conditionHelp(const CharInfo& ci) {
+  std::string who = ci.name;
+  switch (ci.status[0]) {
+    case 1: return who + " is knocked out and can't do anything until revived. A hospital brings them back.";
+    case 2: return who + " has been turned to diamond and can't act. A hospital can cure it.";
+    case 3: return who + " is numb and can't move in battle. Healing PSI or a hospital cures it.";
+    case 4: return who + " feels sick and may lose turns in battle. Healing PSI or a hospital cures it.";
+    case 5: return who + " is poisoned and loses HP over time. Healing PSI, medicine or a hospital cures it.";
+    case 6: return who + " has sunstroke from the heat and loses HP over time. Healing PSI or a hospital cures it.";
+    case 7: return who + " has a cold and loses HP now and then. Healing PSI, cold medicine or a hospital cures it.";
+  }
+  if (ci.status[1] == 1) return "A mushroom has sprouted on " + who + "'s head: it scrambles which way you walk and can turn them on friends. A healer in town can pluck it off.";
+  if (ci.status[1] == 2) return who + " is possessed: a ghost tags along and gets in the way in battle. A healer in town can drive it off.";
+  if (ci.status[5]) return who + " is homesick and sometimes loses a turn in battle thinking about home. Phone Mom to feel better.";
+  return "";
+}
+
 void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   int members[4], n = 0;
   std::vector<int> guests;
@@ -1819,7 +1837,13 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
     std::string t = nx < 0 ? std::string("(top level)") : fmt("(%d to next level)", nx);
     c.text(ex + 8, y0 + 4, t, 0x6aa8ff);
   }
-  c.text(10, y0 + 18, ci.maxPp > 0 ? fmt("HP %d/%d    PP %d/%d", ci.hp, ci.maxHp, ci.pp, ci.maxPp) : fmt("HP %d/%d", ci.hp, ci.maxHp), col::text);   // Jeff has no PP
+  int hx = c.text(10, y0 + 18, ci.maxPp > 0 ? fmt("HP %d/%d    PP %d/%d", ci.hp, ci.maxHp, ci.pp, ci.maxPp) : fmt("HP %d/%d", ci.hp, ci.maxHp), col::text);   // Jeff has no PP
+  {   // what is wrong with them now, as the battle screen marks it
+    BattlerStatus bs;
+    for (int k = 0; k < 7; k++) bs.aff[k] = ci.status[k];
+    bs.aff[2] = bs.aff[3] = bs.aff[4] = bs.aff[6] = 0;   // battle-only conditions
+    drawStatus(c, hx + 12, y0 + 18, c.w() - 12 - (hx + 12), bs, true);
+  }
   c.fill(8, y0 + 34, c.w() - 16, 1, col::dim);
   static const char* sn[7] = {"Offense", "Defense", "Speed", "Guts", "Vitality", "IQ", "Luck"};
   int sv[7] = {ci.offense, ci.defense, ci.speed, ci.guts, ci.vitality, ci.iq, ci.luck};
@@ -1852,6 +1876,16 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   guide_.counts(t_, md, mt, sd, st);
   const auto& chs = guide_.chapters();
   int cur = guide_.currentChapter(t_);
+  // A condition the selected member has on the field: what it does and how to cure it,
+  // in place of the current goal (which the Adventure tab always has).
+  std::string cond = conditionHelp(ci);
+  if (!cond.empty()) {
+    c.text(10, foot + 22, "Condition", col::hpLow);
+    c.setClip(0, 0, c.w() - 8, y0 + h - 2);
+    c.textWrap(10, foot + 36, c.w() - 24, cond, col::text);
+    c.resetClip();
+    return;
+  }
   c.text(10, foot + 22, "Now:", col::dim);
   c.text(40, foot + 22, guide_.chapterVisible(cur, t_) ? chs[cur].title : std::string("Your adventure"), col::accent);
   const Objective* nx = guide_.nextMain(t_);
@@ -1913,20 +1947,21 @@ void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
   int sy = kContentY + chH + 3;
   std::vector<int> toolbox;
   for (int id : g_.storage()) if (g_.itemInfo(id).broken()) toolbox.push_back(id);
-  int nv = settings_.cheatToolbox || !toolbox.empty() ? 3 : 2;
+  int nv = settings_.cheatToolbox || !toolbox.empty() ? 4 : 3;
   if (goodsView_ >= nv) goodsView_ = 0;
-  static const char* views[3] = {"Items", "Equip", "Toolbox"};
+  static const char* views[4] = {"Items", "Equip", "Escargo", "Toolbox"};
   int vw = (c.w() - 4 - (nv - 1) * 4) / nv;
   for (int i = 0; i < nv; i++) {
     int x = 2 + i * (vw + 4);
     bool sel = goodsView_ == i;
-    std::string label = i == 2 && !toolbox.empty() ? fmt("Toolbox (%d)", (int)toolbox.size()) : std::string(views[i]);
+    std::string label = i == 3 && !toolbox.empty() ? fmt("Toolbox (%d)", (int)toolbox.size()) : std::string(views[i]);
     c.panel(x, sy, vw, 20, sel ? col::panelHi : col::panel, sel ? col::accent : col::dim);
     c.text(x + (vw - c.textWidth(label)) / 2, sy + 2, label, sel ? col::accent : col::text);
     hit(x, sy, vw, 22, HGoodsView, i);
   }
   if (goodsView_ == 1) { drawEquip(c, frame, ci, members[selMember_], sy + 24); return; }
-  if (goodsView_ == 2) { drawToolbox(c, toolbox, sy + 24); return; }
+  if (goodsView_ == 2) { drawStorage(c, sy + 24); return; }
+  if (goodsView_ == 3) { drawToolbox(c, toolbox, sy + 24); return; }
   // slot grid, two columns of seven like the game's own Goods window
   const int gy = sy + 24, cellW = 202, cellH = 24;
   static const char* eqTag[4] = {"W", "B", "A", "O"};
@@ -2420,6 +2455,18 @@ void BottomUI::drawMapFooter(Canvas& c) {
     c.text(bx + (32 - c.textWidth(btn[i].l)) / 2, by + 3, btn[i].l, col::accent);
     hit(bx, by, 32, 22, btn[i].kind, btn[i].arg);
   }
+  // Travel: once Ness knows Teleport and a destination is open, a button at the map's top
+  // right lists them.
+  bool canTravel = false;
+  if (g_.teleportKnown())
+    for (auto& d : g_.teleportDests()) canTravel = canTravel || g_.eventFlag(d.flag);
+  if (canTravel && !mapPop_) {
+    int bw = c.textWidth("Travel") + 20, bx = w - bw - 6, by = top + 6;
+    c.panel(bx, by, bw, 22, travelOpen_ ? col::panelHi : col::panel, col::sideC);
+    c.text(bx + 10, by + 3, "Travel", col::sideC);
+    hit(bx - 4, by - 4, bw + 8, 30, HTravel, 1);
+  } else travelOpen_ = false;
+  if (travelOpen_) { drawTravel(c); return; }
   // A tapped flag's mission, as a card over the map (the choice pop-up's look): what it is
   // and what to do, nothing more. OK, or a tap anywhere on the map, puts it away.
   if (mapPop_ && selObj) {
@@ -2462,11 +2509,29 @@ void BottomUI::drawMapFooter(Canvas& c) {
   }
 }
 
+// Adventure: the missions first (the default page), then the photo album, the Sound
+// Stone's melodies and the player's own journal.
 void BottomUI::drawAdventure(Canvas& c) {
+  static const char* pages[4] = {"Missions", "Album", "Sound Stone", "Journal"};
+  if (advPage_ < 0 || advPage_ > 3) advPage_ = 0;
+  for (int i = 0; i < 4; i++) {
+    int w = (c.w() - 4) / 4 - 3, x = 2 + i * (w + 3), y = kContentY;
+    bool sel = i == advPage_;
+    c.panel(x, y, w, 20, sel ? col::panelHi : col::panel, sel ? col::accent : col::dim);
+    c.text(x + (w - c.textWidth(pages[i])) / 2, y + 2, pages[i], sel ? col::accent : col::text);
+    hit(x, y, w, 22, HAdvPage, i);
+  }
+  int y = kContentY + 24;
+  if (advPage_ == 1) drawAlbum(c, y);
+  else if (advPage_ == 2) drawMelodies(c, y);
+  else if (advPage_ == 3) drawJournal(c, y);
+  else drawMissions(c, y);
+}
+
+void BottomUI::drawMissions(Canvas& c, int y) {
   const auto& chs = guide_.chapters();
   int cur = guide_.currentChapter(t_);
   int ci = advChapter_ < 0 ? cur : std::min(advChapter_, cur);   // never page past the story so far
-  int y = kContentY;
   if (!guide_.chapterVisible(ci, t_)) {
     c.panel(30, 140, c.w() - 60, 54, col::panel, col::border);
     std::string a = "Your adventure hasn't begun yet.", b = "Missions appear here as the game gives them to you.";
@@ -2616,6 +2681,281 @@ void BottomUI::drawAdventure(Canvas& c) {
   advMax_ = std::max(0, oy + advScroll_ - bottom + 4);
   advScroll_ = std::clamp(advScroll_, 0, advMax_);
   c.resetClip();
+}
+
+// A photo spot as the explored map shows it (map pixels around it, each scale x scale):
+// for photos taken before the album kept them. Unseen map is near-black.
+std::vector<uint32_t> BottomUI::mapPhoto(int spot, int w, int h, int scale) const {
+  std::vector<uint32_t> out((size_t)w * scale * h * scale, 0x101018);
+  const auto& spots = g_.photoSpots();
+  if (!wmap_ || spot < 0 || spot >= (int)spots.size()) return out;
+  wmap_->newPass();
+  int mx0 = spots[spot].x / WorldMap::kScale - w / 2, my0 = spots[spot].y / WorldMap::kScale - h / 2;
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < w; i++) {
+      int32_t v = wmap_->at(mx0 + i, my0 + j);
+      uint32_t p = v >= 0 ? (uint32_t)v : 0x101018;
+      for (int b = 0; b < scale; b++)
+        for (int a = 0; a < scale; a++) out[(size_t)(j * scale + b) * w * scale + i * scale + a] = p;
+    }
+  return out;
+}
+
+static std::string spotName(const GameData& g, int x, int y) {
+  std::string n = areaName(g, x, y);
+  if (n.empty())   // a room: the place its building stands in
+    for (auto& p : g.entranceChain(x, y)) { n = areaName(g, p.first, p.second); if (!n.empty()) break; }
+  return n;
+}
+
+// Album: the photographer's 32 pictures. Each is the top screen the moment he took it;
+// photos from before the album existed show their spot from the explored map. Spots not
+// yet photographed stay blank, with nothing said about where they are.
+void BottomUI::drawAlbum(Canvas& c, int y) {
+  const auto& spots = g_.photoSpots();
+  auto taken = [&](int i) { return (album_ && album_->get(i)) || (i < (int)spots.size() && g_.eventFlag(spots[i].flag)); };
+  int n = 0;
+  for (int i = 0; i < 32; i++) n += taken(i);
+  c.panel(2, y, c.w() - 4, 30, col::panel, col::border);
+  c.text(10, y + 2, fmt("Photos  %d/32", n), col::accent);
+  c.text(10, y + 15, "The photographer's pictures, kept here as he takes them.", col::dim);
+  const int top = y + 34, bottom = c.h() - 2;
+  const int cw = (c.w() - 4 - 3 * 4) / 4, th = Album::kThumbH, rowH = th + 2 + 16;
+  c.setClip(0, top, c.w(), bottom);
+  int oy = top - albumScroll_;
+  for (int i = 0; i < 32; i++) {
+    int x = 2 + (i % 4) * (cw + 4), yy = oy + (i / 4) * rowH;
+    if (yy + rowH < top || yy > bottom) continue;
+    bool has = taken(i);
+    c.panel(x, yy, cw, th + 2, has ? 0xf4ecd8 : col::bg2, has ? 0xf4ecd8 : 0x3a3458);
+    int px = x + (cw - Album::kThumbW) / 2;
+    if (const Album::Photo* p = album_ ? album_->get(i) : nullptr) c.picture(p->thumb.data(), Album::kThumbW, th, px, yy + 1);
+    else if (has) {
+      auto m = mapPhoto(i, Album::kThumbW / 2, th / 2, 2);
+      c.picture(m.data(), Album::kThumbW, th, px, yy + 1);
+    } else {
+      std::string q = "?";
+      c.text(x + (cw - c.textWidth(q, 2)) / 2, yy + (th - 26) / 2, q, 0x4a4470, 2);
+    }
+    std::string cap = has ? fmt("%d  ", i + 1) + spotName(g_, spots[i].x, spots[i].y) : fmt("%d", i + 1);
+    c.setClip(x, std::max(top, yy), x + cw, std::min(bottom, yy + rowH));
+    c.text(x + 2, yy + th + 3, cap, has ? col::text : col::dim);
+    c.setClip(0, top, c.w(), bottom);
+    if (has) hit(x, std::max(top, yy), cw, rowH, HPhoto, i);
+  }
+  albumMax_ = std::max(0, 8 * rowH - (bottom - top));
+  albumScroll_ = std::clamp(albumScroll_, 0, albumMax_);
+  c.resetClip();
+  if (photoOpen_ < 0) return;
+  // one photo, large, over the page: a tap anywhere puts it away
+  int i = photoOpen_;
+  c.blendAll(0x000000, 170);
+  hit(0, 0, c.w(), c.h(), HPhotoClose, 0);
+  const Album::Photo* p = album_ ? album_->get(i) : nullptr;
+  int w = p ? p->w : 400, h = p ? p->h : 224;
+  int x0 = (c.w() - w) / 2, y0 = kContentY + 30;
+  c.fill(x0 - 4, y0 - 4, w + 8, h + 8, 0xf4ecd8);
+  if (p) {
+    if (photoBigOf_ != i) {
+      photoBig_.resize(p->px.size());
+      for (size_t k = 0; k < p->px.size(); k++) {
+        uint16_t v = p->px[k];
+        uint32_t r = v >> 11 & 31, g = v >> 5 & 63, b = v & 31;
+        photoBig_[k] = (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
+      }
+      photoBigOf_ = i;
+    }
+    c.picture(photoBig_.data(), w, h, x0, y0);
+  } else {
+    auto m = mapPhoto(i, 100, 56, 4);
+    c.picture(m.data(), 400, 224, x0, y0);
+  }
+  std::string cap = fmt("Photo %d  -  ", i + 1) + spotName(g_, spots[i].x, spots[i].y);
+  c.text((c.w() - c.textWidth(cap)) / 2, y0 + h + 8, cap, col::accent);
+  if (!p) {
+    std::string a = "Taken before your album began: this is the spot on your map.";
+    c.text((c.w() - c.textWidth(a)) / 2, y0 + h + 24, a, col::dim);
+  }
+}
+
+// The Sound Stone: its eight lights, lit for each sanctuary's melody recorded so far.
+// A sanctuary is named only once its melody is in the stone.
+void BottomUI::drawMelodies(Canvas& c, int y) {
+  static const struct { const char* key; const char* name; uint32_t col; } mel[8] = {
+      {"giantstep", "Giant Step", 0xf8a858},     {"lilliputsteps", "Lilliput Steps", 0x88d858},
+      {"milkywell", "Milky Well", 0xe8e8f8},     {"rainycircle", "Rainy Circle", 0x58a8f8},
+      {"magnethill", "Magnet Hill", 0xc878f0},   {"pinkcloud", "Pink Cloud", 0xf890c0},
+      {"luminehall", "Lumine Hall", 0xf8e858},   {"firespring", "Fire Spring", 0xf86048}};
+  bool got[8] = {};
+  int n = 0;
+  for (int k = 0; k < 8; k++) {
+    for (auto& p : t_.heard)
+      if (p.rfind("recordedthemelodyof", 0) == 0 && p.find(mel[k].key) != std::string::npos) got[k] = true;
+    n += got[k];
+  }
+  int stoneId = g_.findItem("Sound Stone");
+  bool stone = stoneId > 0 && t_.itemsHeld[stoneId];
+  c.panel(2, y, c.w() - 4, c.h() - y - 2, col::panel, col::border);
+  auto disc = [&](int cx, int cy, int r, uint32_t colr) {
+    for (int dy = -r; dy <= r; dy++) {
+      int dx = (int)std::sqrt((double)(r * r - dy * dy));
+      c.fill(cx - dx, cy + dy, 2 * dx + 1, 1, colr);
+    }
+  };
+  const int cx = c.w() / 2, cy = y + 78;
+  disc(cx, cy, 64, 0x101018);
+  disc(cx, cy, 61, 0x5a5878);
+  disc(cx, cy, 56, 0x3c3a58);
+  for (int k = 0; k < 8; k++) {   // the lights, clockwise from the top
+    double a = -M_PI / 2 + k * M_PI / 4;
+    int lx = cx + (int)std::lround(std::cos(a) * 40), ly = cy + (int)std::lround(std::sin(a) * 40);
+    disc(lx, ly, 10, 0x101018);
+    disc(lx, ly, 8, got[k] ? mel[k].col : 0x2a2840);
+    if (got[k]) disc(lx - 2, ly - 3, 2, 0xffffff);
+  }
+  std::string cnt = fmt("%d/8", n);
+  outlined(c, cx - c.textWidth(cnt, 2) / 2, cy - 12, cnt, 0xf7f7f7, 2);
+  int ly = cy + 74;
+  for (int k = 0; k < 8; k++) {
+    int x = k < 4 ? 20 : c.w() / 2 + 10, yy = ly + (k % 4) * 17;
+    disc(x + 4, yy + 7, 4, got[k] ? mel[k].col : 0x2a2840);
+    c.text(x + 14, yy, got[k] ? std::string(mel[k].name) : fmt("Melody %d", k + 1), got[k] ? col::text : col::dim);
+  }
+  std::string foot = !stone ? "You don't have the Sound Stone yet."
+                   : n == 8 ? "Every melody is in the stone."
+                            : "Each sanctuary you reach records its melody.";
+  c.text(std::max(10, (c.w() - c.textWidth(foot)) / 2), c.h() - 22, foot, col::dim);
+}
+
+// Journal paper: cream with faint rules and a margin line (what the eraser brings back).
+static uint32_t paperAt(int x, int y) {
+  if (x == 30 || x == 31) return 0xe8b8b0;
+  if (y % 22 == 21) return 0xd8cfb8;
+  return 0xf4ecd8;
+}
+static const uint32_t kInks[3] = {0x283048, 0x2860c8, 0xc83838};
+
+void BottomUI::paperStamp(int x0, int y0, int x1, int y1, int ink) {
+  if (paperW_ <= 0 || (int)paper_.size() != paperW_ * paperH_) return;
+  bool erase = ink == Journal::kEraser;
+  int r = erase ? 9 : 2;
+  int steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
+  for (int s = 0; s <= steps; s++) {
+    int x = steps ? x0 + (x1 - x0) * s / steps : x0, y = steps ? y0 + (y1 - y0) * s / steps : y0;
+    for (int dy = -r; dy <= r; dy++)
+      for (int dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy > r * r) continue;
+        int px = x + dx, py = y + dy;
+        if (px < 0 || py < 0 || px >= paperW_ || py >= paperH_) continue;
+        paper_[(size_t)py * paperW_ + px] = erase ? paperAt(px, py) : kInks[ink % 3];
+      }
+  }
+}
+
+void BottomUI::paperRebuild() {
+  paper_.resize((size_t)paperW_ * paperH_);
+  for (int y = 0; y < paperH_; y++)
+    for (int x = 0; x < paperW_; x++) paper_[(size_t)y * paperW_ + x] = paperAt(x, y);
+  for (const auto& s : journal_.page(jPage_))
+    for (size_t k = 0; k < s.pts.size(); k++) {
+      auto a = s.pts[k == 0 ? 0 : k - 1], b = s.pts[k];
+      paperStamp(a.first, a.second, b.first, b.second, s.ink);
+    }
+  paperOf_ = jPage_;
+}
+
+// Journal: eight pages to write or draw on with a finger (phone numbers, codes, maps).
+void BottomUI::drawJournal(Canvas& c, int y) {
+  // tools: page back / forward, three inks, eraser, undo, clear (tap twice)
+  auto button = [&](int x, int w, const std::string& l, bool on, int arg, uint32_t colr = 0) {
+    c.panel(x, y, w, 22, on ? col::panelHi : col::panel, on ? col::accent : col::dim);
+    if (colr) c.fill(x + 6, y + 6, w - 12, 10, colr);
+    else c.text(x + (w - c.textWidth(l)) / 2, y + 3, l, on ? col::accent : col::text);
+    hit(x, y, w, 24, HJTool, arg);
+  };
+  button(2, 26, " ", false, 0);
+  for (int i = 0; i < 6; i++) c.fill(11 + i, y + 11 - i, 1, 1 + 2 * i, jPage_ > 0 ? col::accent : col::dim);   // (the font has no angle brackets)
+  std::string pg = fmt("Page %d/%d", jPage_ + 1, Journal::kPages);
+  c.text(32 + (70 - c.textWidth(pg)) / 2, y + 3, pg, col::text);
+  button(104, 26, " ", false, 1);
+  for (int i = 0; i < 6; i++) c.fill(121 - i, y + 11 - i, 1, 1 + 2 * i, jPage_ < Journal::kPages - 1 ? col::accent : col::dim);
+  for (int k = 0; k < 3; k++) button(140 + k * 32, 28, "", jInk_ == k, 10 + k, kInks[k]);
+  button(240, 52, "Erase", jInk_ == 3, 13);
+  button(296, 50, "Undo", false, 20);
+  bool armed = now_ < jClearArm_;
+  button(350, c.w() - 352, armed ? "Sure?" : "Clear", armed, 21);
+  paperX_ = 2; paperY_ = y + 26; paperW_ = c.w() - 4; paperH_ = c.h() - paperY_ - 2;
+  if (paperOf_ != jPage_ || (int)paper_.size() != paperW_ * paperH_) paperRebuild();
+  c.picture(paper_.data(), paperW_, paperH_, paperX_, paperY_);
+  if (journal_.page(jPage_).empty()) {
+    std::string a = "Write or draw here with your finger:", b = "phone numbers, clues, little maps...";
+    c.text(paperX_ + (paperW_ - c.textWidth(a)) / 2, paperY_ + paperH_ / 2 - 16, a, 0xa89e86);
+    c.text(paperX_ + (paperW_ - c.textWidth(b)) / 2, paperY_ + paperH_ / 2, b, 0xa89e86);
+  }
+}
+
+// Escargo Express storage: what the delivery service is holding for the party.
+void BottomUI::drawStorage(Canvas& c, int top) {
+  std::vector<int> items = g_.storage();
+  c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
+  c.text(10, top + 4, "Escargo Express storage", col::accent);
+  std::string cap = fmt("%d/36 used", (int)items.size());
+  c.text(c.w() - 10 - c.textWidth(cap), top + 4, cap, items.size() >= 36 ? col::hpLow : col::dim);
+  c.text(10, top + 19, "Phone them to send things here or have them delivered.", col::dim);
+  if (storageSel_ >= (int)items.size()) storageSel_ = -1;
+  int ly = top + 36, detailH = storageSel_ >= 0 ? 58 : 0;
+  if (items.empty()) {
+    std::string m = "Nothing stored yet.";
+    c.text((c.w() - c.textWidth(m)) / 2, ly + 40, m, col::dim);
+    return;
+  }
+  const int cols = 3, cellW = (c.w() - 12 - (cols - 1) * 3) / cols, cellH = 20;
+  int rows = (c.h() - 6 - detailH - ly) / cellH, fit = rows * cols;
+  for (int i = 0; i < (int)items.size() && i < fit; i++) {
+    int x = 6 + (i % cols) * (cellW + 3), y = ly + (i / cols) * cellH;
+    if (i == fit - 1 && (int)items.size() > fit) { c.text(x + 8, y + 3, fmt("+%d more", (int)items.size() - fit + 1), col::dim); break; }
+    bool sel = i == storageSel_;
+    c.panel(x, y, cellW, cellH - 2, sel ? col::panelHi : col::bg2, sel ? col::accent : col::border);
+    c.blit(itemIcon(g_, items[i]), x + 2, y + 1);
+    c.setClip(x, y, x + cellW - 3, y + cellH);
+    c.text(x + 20, y + 2, g_.itemName(items[i]), col::text);
+    c.resetClip();
+    hit(x, y, cellW, cellH - 2, HStoreItem, i);
+  }
+  if (storageSel_ < 0) return;
+  int id = items[storageSel_], dy = c.h() - detailH - 4;
+  c.fill(8, dy, c.w() - 16, 1, col::dim);
+  c.blit(itemIcon(g_, id), 10, dy + 6, 2);
+  c.text(48, dy + 4, g_.itemName(id), col::accent);
+  std::string help = g_.itemHelp(id);
+  c.setClip(46, dy + 18, c.w() - 8, c.h() - 4);
+  c.textWrap(48, dy + 19, c.w() - 60, help.empty() ? std::string(itemKind(g_.itemInfo(id))) + "." : help, 0xd8d0f0, true, 12);
+  c.resetClip();
+}
+
+// Travel (Map tab): the Teleport destinations the party has unlocked; picking one has
+// Ness teleport there through the game's own PSI menu.
+void BottomUI::drawTravel(Canvas& c) {
+  std::vector<int> open;
+  const auto& ds = g_.teleportDests();
+  for (int i = 0; i < (int)ds.size(); i++) if (g_.eventFlag(ds[i].flag)) open.push_back(i);
+  c.blendAll(0x000000, 130);
+  hit(0, 0, c.w(), c.h(), HTravel, 0);   // a tap outside closes it
+  int rows = ((int)open.size() + 1) / 2;
+  int cw = c.w() - 40, ch = 54 + rows * 32 + 10;
+  int cx = 20, cy = kContentY + std::max(4, (c.h() - kContentY - ch) / 2);
+  c.panel(cx, cy, cw, ch, col::bg, col::accent);
+  hit(cx, cy, cw, ch, HTravelPick, -1);
+  c.text(cx + 12, cy + 8, "Teleport to...", col::accent);
+  c.text(cx + 12, cy + 24, "Ness runs, then the party lands there. Needs room to run.", col::dim);
+  int bw = (cw - 36) / 2;
+  for (size_t k = 0; k < open.size(); k++) {
+    int bx = cx + 12 + (int)(k % 2) * (bw + 12), by = cy + 46 + (int)(k / 2) * 32;
+    c.panel(bx, by, bw, 28, col::panel, col::sideC);
+    const std::string& nm = ds[open[k]].name;
+    c.text(bx + (bw - c.textWidth(nm)) / 2, by + 6, nm, col::text);
+    hit(bx, by, bw, 28, HTravelPick, open[k]);
+  }
 }
 
 // An enemy's look: its battle sprite, else its sprite on the field in its fullest frame (some, like the Antoids, are
@@ -2953,7 +3293,7 @@ void BottomUI::drawCheats(Canvas& c, int top) {
 }
 
 int* BottomUI::scrollVar() {
-  if (tab_ == TabAdventure) return &advScroll_;
+  if (tab_ == TabAdventure) return advPage_ == 0 ? &advScroll_ : advPage_ == 1 && photoOpen_ < 0 ? &albumScroll_ : nullptr;
   if (tab_ == TabStats && statsPage_ > 0 && statsPage_ < 3) return &listScroll_[statsPage_ - 1];
   return nullptr;
 }
@@ -2997,6 +3337,24 @@ void BottomUI::tap(int x, int y) {
       case HChapNext: advChapter_ = std::min(story, cur + 1); advScroll_ = 0; break;
       case HChapAuto: advChapter_ = -1; advScroll_ = 0; break;
       case HStatsPage: statsPage_ = h.arg; break;
+      case HAdvPage: advPage_ = h.arg; photoOpen_ = -1; break;
+      case HPhoto: photoOpen_ = h.arg; break;
+      case HPhotoClose: photoOpen_ = -1; break;
+      case HStoreItem: storageSel_ = storageSel_ == h.arg ? -1 : h.arg; break;
+      case HTravel: travelOpen_ = h.arg == 1 && !travelOpen_; break;
+      case HTravelPick: if (h.arg >= 0) { travelReq_ = h.arg; travelOpen_ = false; } break;
+      case HJTool: {
+        auto& pg = journal_.page(jPage_);
+        if (h.arg == 0) jPage_ = std::max(0, jPage_ - 1);
+        else if (h.arg == 1) jPage_ = std::min(Journal::kPages - 1, jPage_ + 1);
+        else if (h.arg >= 10 && h.arg <= 13) jInk_ = h.arg - 10;
+        else if (h.arg == 20 && !pg.empty()) { pg.pop_back(); journal_.touched(); paperOf_ = -1; }
+        else if (h.arg == 21) {
+          if (now_ < jClearArm_) { pg.clear(); journal_.touched(); paperOf_ = -1; jClearArm_ = 0; }
+          else jClearArm_ = now_ + 180;   // 3 s to confirm
+        }
+        break;
+      }
       case HSetPage: settingsPage_ = h.arg; importArmUntil_ = 0; break;
       case HImport:
         if (now_ < importArmUntil_) { importReq_ = true; importArmUntil_ = 0; }
@@ -3070,7 +3428,7 @@ void BottomUI::tap(int x, int y) {
         toastHold_ = 180;
         if (t.item) { tab_ = TabStats; statsPage_ = 1; itemSel_ = t.item; showSel_ = true; }   // Stats > Items
         else if (t.enemy) { tab_ = TabStats; statsPage_ = 2; enemySel_ = t.enemy; showSel_ = true; }
-        else { tab_ = TabAdventure; advChapter_ = -1; advScroll_ = 0; }
+        else { tab_ = TabAdventure; advPage_ = 0; advChapter_ = -1; advScroll_ = 0; }
         break;
       }
     }
@@ -3079,6 +3437,33 @@ void BottomUI::tap(int x, int y) {
 }
 
 void BottomUI::touch(int x, int y, int action) {
+  // Journal: a finger on the paper draws (in drawing coordinates: with the tabs at the
+  // bottom everything else is drawn a strip higher than it shows)
+  int dyDraw = settings_.tabsBottom ? 1 + kTabH : 0;
+  int px = x - paperX_, py = y + dyDraw - paperY_;
+  if (action == kTouchDown && screen_ == Screen::Companion && tab_ == TabAdventure && advPage_ == 3 &&
+      paperW_ > 0 && px >= 0 && py >= 0 && px < paperW_ && py < paperH_) {
+    Journal::Stroke s;
+    s.ink = jInk_ == 3 ? Journal::kEraser : jInk_;
+    s.pts.push_back({(int16_t)px, (int16_t)py});
+    journal_.page(jPage_).push_back(s);
+    paperStamp(px, py, px, py, s.ink);
+    jDrawing_ = true; down_ = false;
+    return;
+  }
+  if (jDrawing_) {
+    auto& pg = journal_.page(jPage_);
+    if (pg.empty()) { jDrawing_ = false; return; }
+    px = std::clamp(px, 0, paperW_ - 1); py = std::clamp(py, 0, paperH_ - 1);
+    auto& st = pg.back();
+    auto last = st.pts.back();
+    if (action == kTouchMove && (last.first != px || last.second != py)) {
+      st.pts.push_back({(int16_t)px, (int16_t)py});
+      paperStamp(last.first, last.second, px, py, st.ink);
+    }
+    if (action == kTouchUp) { jDrawing_ = false; journal_.touched(); }
+    return;
+  }
   if (action == kTouchDown) { down_ = true; dragging_ = false; downX_ = lastX_ = x; downY_ = lastY_ = y; }
   else if (action == kTouchMove && down_) {
     if (!dragging_ && (std::abs(y - downY_) > 6 || std::abs(x - downX_) > 6)) dragging_ = true;
@@ -3105,14 +3490,16 @@ void BottomUI::action(UiAction a) {
     case UiAction::PageLeft:
       if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 3) % 4; goodsSel_ = -1; }
       else if (tab_ == TabMap) mapZoom_ = std::max(0, mapZoom_ - 1);
-      else if (tab_ == TabAdventure) { if (guide_.chapterVisible(cur - 1, t_)) advChapter_ = cur - 1; advScroll_ = 0; }
+      else if (tab_ == TabAdventure && advPage_ == 3) jPage_ = std::max(0, jPage_ - 1);
+      else if (tab_ == TabAdventure) { if (advPage_ == 0 && guide_.chapterVisible(cur - 1, t_)) advChapter_ = cur - 1; advScroll_ = 0; }
       else if (tab_ == TabStats) statsPage_ = (statsPage_ + 2) % 3;
       else settingsPage_ = (settingsPage_ + setPages() - 1) % setPages();
       break;
     case UiAction::PageRight:
       if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 1) % 4; goodsSel_ = -1; }
       else if (tab_ == TabMap) mapZoom_ = std::min(3, mapZoom_ + 1);
-      else if (tab_ == TabAdventure) { advChapter_ = std::min(story, cur + 1); advScroll_ = 0; }
+      else if (tab_ == TabAdventure && advPage_ == 3) jPage_ = std::min(Journal::kPages - 1, jPage_ + 1);
+      else if (tab_ == TabAdventure) { if (advPage_ == 0) advChapter_ = std::min(story, cur + 1); advScroll_ = 0; }
       else if (tab_ == TabStats) statsPage_ = (statsPage_ + 1) % 3;
       else settingsPage_ = (settingsPage_ + 1) % setPages();
       break;

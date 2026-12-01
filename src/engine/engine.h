@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "album.h"
 #include "bottom_ui.h"
 #include "patches.h"
 #include "widebox.h"
@@ -78,6 +79,7 @@ class Engine {
   Guide& guide() { return guide_; }
   BottomUI& ui() { return ui_; }
   WorldMap& worldMap() { return map_; }
+  Album& album() { return album_; }
   // Worst time (ms) in each part of a frame since the last call: emulation, map capture, bottom screen.
   void takeTimes(double& emu, double& capture, double& ui) { emu = timeEmu_; capture = timeCapture_; ui = timeUi_; timeEmu_ = timeCapture_ = timeUi_ = 0; }
   bool loadState(const std::string& path);
@@ -225,7 +227,18 @@ class Engine {
   WorldMap map_;
   std::vector<uint32_t> mapBuf_;
   void captureMap();
-  std::string srmPath_, trkPath_, mapPath_, saveDir_;
+  // The photographer: his "fuzzy pickles" line arms a watch that keeps the last clean
+  // frame before his flash; the photo's own flag turning on puts that frame in the album.
+  Album album_;
+  void trackPhotos(bool printedNow);
+  int photoArm_ = 0;
+  bool photoFrozen_ = false, photoHave_ = false, photoMaskOk_ = false;
+  uint32_t photoMask_ = 0;
+  uint64_t photoCueAt_ = 0;
+  std::vector<uint32_t> photoCand_;
+  bool equipNoClose_ = false;   // menu automation that ends by itself (Teleport): no backing out
+  void startTravel(int dest);   // PSI Teleport to a destination, through the game's PSI menu
+  std::string srmPath_, trkPath_, mapPath_, albumPath_, journalPath_, saveDir_;
   std::string statePath(int slot) const;
   void refreshStateSlots();
   int heldFrames_[12] = {};
