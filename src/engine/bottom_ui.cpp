@@ -2161,7 +2161,11 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   // rebuild at once on either, then often while it settles, so the plan is right from the
   // first frame (never the raw region where the game packs every building's rooms).
   bool jumped = std::abs(ppx - indoorPX_) > 64 || std::abs(ppy - indoorPY_) > 64;
-  if (jumped) { mapJumpAt_ = frame; mapFollow_ = true; mapPop_ = false; }   // through a door: back on the player
+  // (A mission's Map button keeps its view: a door gone through while the map was not
+  // showing is old news, not a reason to snap back to the player.)
+  const bool aimed = mapAimed_;
+  mapAimed_ = false;
+  if (jumped) { mapJumpAt_ = frame; if (!aimed) { mapFollow_ = true; mapPop_ = false; } }   // through a door: back on the player
   // A place seen before is known to be indoors or out at once, so its map is ready while
   // the game is still dark and fades in with it. (A new place waits for the screen.)
   if (std::abs(ppx - sceneX_) > 96 || std::abs(ppy - sceneY_) > 96) {
@@ -2185,7 +2189,7 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   bool stale = std::abs(ppx - sceneX_) > 96 || std::abs(ppy - sceneY_) > 96;
   bool hold = (indoorScene_ && !inside) || (stale && frame - mapJumpAt_ < 300);
   mapKind_ = hold ? 0 : inside ? 1 : 2;
-  if (indoorScene_ != indoorSceneWas2_) { mapFollow_ = true; indoorSceneWas2_ = indoorScene_; }
+  if (indoorScene_ != indoorSceneWas2_) { if (!aimed) mapFollow_ = true; indoorSceneWas2_ = indoorScene_; }
   // While it settles, the last picture stays up (where the player just was) rather than a
   // blank: the new map replaces it in one step once it is ready.
   // The map fades with the top screen: down as the game fades out through a door, dark
@@ -2337,7 +2341,7 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
           double t = std::min((w / 2 - 12) / std::max(1e-6, std::fabs(ex)), (h / 2 - 12) / std::max(1e-6, std::fabs(ey)));
           int ax = midX + (int)(ex * t), ay = midY + (int)(ey * t);
           for (int i = 0; i < 9; i++)
-            for (int j = -i / 2; j <= i / 2; j++) {
+            for (int j = -(8 - i) / 2; j <= (8 - i) / 2; j++) {   // its point at the edge, toward the flag
               double bx = ex * (i - 8), by = ey * (i - 8);
               c.fill(ax + (int)std::lround(bx - ey * j), ay + (int)std::lround(by + ex * j), 2, 2, fc);
             }
@@ -2366,8 +2370,10 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   c.resetClip();
   // Where this is: indoors, whose building (or the cave or dungeon); outdoors, the town or
   // road the player is walking in (see areas.h). The area goes by the player's position
-  // alone, so it shows even while the map waits for a floor plan (dark caves).
+  // alone, so it shows even while the map waits for a floor plan (dark caves). Outdoors with
+  // the view moved away (dragged, or a mission's Map button), the place in the middle of it.
   std::string name = inside ? buildingName(indoor_) : std::string();
+  if (name.empty() && !inside && !mapFollow_) name = areaName(g_, (int)mapCX_, (int)mapCY_);
   if (name.empty()) name = areaName(g_, ppx, ppy);
   if (name.empty() && inside) name = "Indoors";
   if (!name.empty()) {
@@ -2983,7 +2989,7 @@ void BottomUI::tap(int x, int y) {
         const Objective& o = guide_.chapters()[cur].objs[h.arg];
         if (!o.at.empty()) {
           std::pair<int, int> best = o.at[0];
-          tab_ = TabMap; mapFollow_ = false; mapCX_ = best.first; mapCY_ = best.second; mapSel_ = o.id;
+          tab_ = TabMap; mapFollow_ = false; mapAimed_ = true; mapCX_ = best.first; mapCY_ = best.second; mapSel_ = o.id;
         }
         break;
       }

@@ -127,7 +127,7 @@ S|fs_mel|after:fs_sanct4|melodies:4|Collect half of the eight melodies.
 C|Summers and Dalaam|A seaside resort, and a kingdom in the clouds.
 M|su_stoic|text:You need to make a reservation by phone to go to the Stoic Club||Get into the Stoic Club. You need a reservation by phone.|A man in a house near the harbour knows the number. Inside the club, someone has a cake you should eat.|4432,2824
 M|da_poo|after:su_stoic|party:4|Follow the prince of Dalaam through his training.|Accept every trial, however strange it sounds. He joins you in Summers afterwards.|4560,3592
-M|su_museum|party:4|item:Hieroglyph copy|Visit the museum in Summers.|The guard loves jewellery: the prince is carrying a small gem. Ask for a copy of what you read on the wall.|4432,2824
+M|su_museum|party:4|item:Hieroglyph copy|Visit the museum in Summers.|The guard loves jewellery: the prince is carrying a small gem. Ask for a copy of what you read on the wall.|6000,2712
 M|fs_venus|text:It's me, Mr. Spoon from the Fourside Museum||The man from the Fourside museum wants something from you.|He is a fan of the singer at the Topolla Theater. Watch her show, then go backstage.|3040,4040
 T|fs_v_ticket||item:Show ticket|Get a ticket for the singer's show.|Buy one at the Topolla Theater.
 T|fs_v_banana||item:Signed banana|Get the singer's autograph.|Watch the show, then visit her through the left door.

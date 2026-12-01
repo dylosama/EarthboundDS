@@ -233,6 +233,7 @@ class BottomUI {
   int indoorPX_ = -9999, indoorPY_ = -9999;
   int mapZoom_ = 2;              // index into the zoom levels
   bool mapFollow_ = true;        // keep the player centred until the view is dragged
+  bool mapAimed_ = false;        // a mission's Map button set the view: the next drawing keeps it
   double mapCX_ = 0, mapCY_ = 0; // view centre in world pixels when not following
   std::string mapSel_;           // mission whose flag was tapped
   bool mapPop_ = false;          // its card is up over the map

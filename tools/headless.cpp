@@ -696,6 +696,7 @@ int main(int argc, char** argv) {
         }
       writePng(name, img.data(), W, H, 1);
     }
+    else if (cmd == "pos") printf("pos %d %d\n", eng.game().posX(), eng.game().posY());   // the leader's position
     else if (cmd == "area") { int x, y; is >> x >> y; printf("area %d,%d zone %02x '%s'\n", x, y, eng.game().sectorMusic(x, y) & 0xff, ebt::areaName(eng.game(), x, y).c_str()); }
     else if (cmd == "door2") {   // door2 sx sy DIR tx ty [frames]: walk through the door at sx,sy, sent where the door at tx,ty leads, and stay (trailer shots: the party comes along)
       int sx, sy, tx, ty, nf = 120; std::string dir; is >> sx >> sy >> dir >> tx >> ty >> nf;
