@@ -629,6 +629,15 @@ int main(int argc, char** argv) {
       for (auto& kv : noNameAt) printf("noname zone %02x at %d,%d (%d spots)\n", kv.first, kv.second.first, kv.second.second, noName[kv.first]);
       fflush(stdout);
     }
+    else if (cmd == "where") {   // where x y: the place a world point belongs to (interiors: through their doors)
+      int x, y;
+      is >> x >> y;
+      std::string nm;
+      std::string via;
+      for (auto& p : eng.game().entranceChain(x, y)) { via += " " + std::to_string(p.first) + "," + std::to_string(p.second); nm = ebt::areaName(eng.game(), p.first, p.second); if (!nm.empty()) break; }
+      printf("where %d,%d %s\n", x, y, (nm.empty() ? "? via" + via : nm).c_str());
+      fflush(stdout);
+    }
     else if (cmd == "tp") {   // tp x y n: the game's own teleport to x,y, then n frames (trailer shots)
       int x, y, n = 120; is >> x >> y >> n;
       uint8_t* rom = snes->cart->rom;

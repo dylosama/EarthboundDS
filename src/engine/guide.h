@@ -13,6 +13,9 @@ namespace ebt {
 // One condition; a mission's unlock/done lists are "any of".
 //   start | after:<id> | open:<id> | text:<phrase> | item:<name> | party:<id>
 //   beat:<enemy name> | met:<enemy name> | level:<n> | defeated:<n> | found:<n> | melodies:<n>
+//   flags:<hex>,<hex>,...  (every one of these game flags set: presents opened, photos taken)
+//   photos:<n>             (the photographer has taken n pictures)
+//   items:<name>,<name>,... (has held every one of these items)
 struct Cond {
   std::string kind, arg;   // for text, arg is the normalised phrase (lowercase letters/digits)
 };
@@ -56,10 +59,14 @@ class Guide {
   // The steps of a main mission, in order, and the one it is on (unlocked, not done).
   std::vector<const Objective*> steps(const std::string& mainId) const;
   const Objective* currentStep(const std::string& mainId, const Tracker& t) const;
+  // How far a counting mission is (level, defeated, found, melodies, flags, photos): have/need,
+  // or need 0 when it is not that kind.
+  std::pair<int, int> progress(const Objective& o, const GameData& g, const Tracker& t) const;
   const std::string& recentText() const { return recent_; }        // debugging: normalised printed text
 
  private:
   bool holds(const Cond& c, const GameData& g, const Tracker& t) const;
+  std::pair<int, int> count(const Cond& c, const GameData& g, const Tracker& t) const;
   std::vector<Chapter> ch_;
   std::vector<std::string> phrases_;   // every text trigger, normalised
   std::string recent_;                 // rolling normalised text the game printed

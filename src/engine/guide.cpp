@@ -1,4 +1,5 @@
 #include "guide.h"
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <sstream>
@@ -47,6 +48,8 @@ S|on_escargo|after:on_home|text:this is Escargo Express|Find out how to have you
 S|on_comp1|open:on_meteor|defeated:5|Start your enemy compendium: defeat 5 different kinds of enemies.|Every new kind you beat is added in Stats > Enemies.
 S|on_lv5|open:on_meteor|level:5|Grow stronger: reach level 5.|The enemies around Onett are good practice.
 S|on_items1|after:on_home|found:10|Fill your bag: hold 10 different items.|Shops, presents and things enemies drop all count. See Stats > Items.
+S|on_gifts|after:on_home|flags:320,322,325,326,3ca|Open every present around here.|Onett (your own room too) and the cave at Giant Step. Trash cans do not count.
+S|on_photos|photos:1|flags:2ba,2bb|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 1-2. One needs you to own a house on the hill first. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
 C|Twoson|The next town over, where a girl has gone missing.
 M|tw_paula|after:on_road;text:I know you have telepathy||People in Twoson are worried about a missing girl. Find out what happened to her.|She was taken from the preschool. Follow the trail east.|1408,6560
 T|tw_p_ever||beat:Everdred|The boss of Burglin Park knows something. Pay him a visit.|In the park in the middle of town.|1368,6872
@@ -72,6 +75,8 @@ S|tw_ribbon|party:2|item:Ribbon;item:Red ribbon|Find a ribbon for your new frien
 S|tw_comp|open:tw_paula|defeated:15|Grow your compendium: defeat 15 different kinds of enemies.|See Stats > Enemies.
 S|tw_lv10|open:tw_paula|level:10|Grow stronger: reach level 10.
 S|tw_items|open:tw_band|found:25|Fill your bag: hold 25 different items.
+S|tw_gifts|open:tw_paula|flags:329,32a,32e,32f,330,331,332,333,334,335,336,35c,35d|Open every present around here.|Twoson, Peaceful Rest Valley, Happy Happy Village and the Lilliput Steps. Trash cans do not count.
+S|tw_photos|open:tw_paula|flags:2bc,2bd,2be,2bf|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 3-6. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
 C|Threed and Winters|A gloomy town past a haunted tunnel, and a cold school far to the north.
 M|th_town|after:tw_band||Look around Threed. Something is very wrong with this town.|Things will not go to plan at the hotel. When the story moves somewhere else, follow it there.|5536,9008
 M|wi_jeff|text:Hi, it's me--Tony||A boy far to the north has heard the call. Help him on his way.|Raid the school lockers, then head south across the lake.|496,2312
@@ -98,6 +103,9 @@ S|th_comp|open:th_zombies|defeated:30|Grow your compendium: defeat 30 different 
 S|th_lv18|open:th_zombies|level:18|Grow stronger: reach level 18.
 S|th_items|open:th_saturn|found:40|Fill your bag: hold 40 different items.
 S|th_mel|after:th_sanct3|melodies:3|Collect three of the eight melodies.|Check the Sound Stone in your Goods to hear them.
+S|th_gifts|open:th_town|flags:33b,33c,32d,33d,33e,33f,340,341,342,343,344,345,346,347,348,349,34a,34b,34c,35e,35f|Open every present around here.|Threed (two caskets under the graveyard), the school dorm in Winters, the maze cave past the lake, Saturn Valley and the Milky Well. Trash cans do not count.
+S|th_photos|open:th_town|flags:2c0,2c1,2c2,2c3,2c4,2c5|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 7-12. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
+S|th_truffle|item:Insignificant item|item:Magic truffle|You found something that seems worthless. Maybe someone would want it anyway.|A patient upstairs in the Twoson hospital.
 C|The desert and Fourside|A long, hot road to the big city.
 M|de_road|after:th_sanct3||Head for the big city of Fourside.|Take the bus from Threed. When it gets stuck in traffic, walk on through the desert.|3040,4040
 S|de_lens|text:I lost a pair of contact lenses here in the Dusty Dunes Desert|item:Contact lens|Someone lost a contact lens in the desert sand.|It glints near a buried Double Burger in the west. The owner waits at the Fourside bakery, second floor.|2960,9040
@@ -124,6 +132,8 @@ S|fs_comp|open:fs_diamond|defeated:45|Grow your compendium: defeat 45 different 
 S|fs_lv25|open:fs_diamond|level:25|Grow stronger: reach level 25.
 S|fs_items|open:fs_store|found:55|Fill your bag: hold 55 different items.
 S|fs_mel|after:fs_sanct4|melodies:4|Collect half of the eight melodies.
+S|fs_gifts|open:de_road|flags:372,373,374,375,376,377,378,379,37a,37c,37d,37f,380,381,382,383,384,385,386,387,37b,37e,38b,38c,38d,38e,38f,389,38a,363,365,367,368,369,36a,36b,36c,36d,36e,36f,370,371,35b|Open every present around here.|The desert, the gold mine, the Monotoli building, the strange town behind the cafe, the monkey caves and the Rainy Circle. Trash cans do not count.
+S|fs_photos|open:de_road|flags:2c6,2c7,2c8,2c9,2ca,2cb,2cc|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 13-19. One needs a lost seed returned, another the mine cleared. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
 C|Summers and Dalaam|A seaside resort, and a kingdom in the clouds.
 M|su_stoic|text:You need to make a reservation by phone to go to the Stoic Club||Get into the Stoic Club. You need a reservation by phone.|A man in a house near the harbour knows the number. Inside the club, someone has a cake you should eat.|4432,2824
 M|da_poo|after:su_stoic|party:4|Follow the prince of Dalaam through his training.|Accept every trial, however strange it sounds. He joins you in Summers afterwards.|4560,3592
@@ -143,6 +153,8 @@ S|su_comp|open:su_stoic|defeated:60|Grow your compendium: defeat 60 different ki
 S|su_lv35|open:da_poo|level:35|Grow stronger: reach level 35.
 S|su_items|open:su_museum|found:70|Fill your bag: hold 70 different items.
 S|su_mel|after:su_sanct6|melodies:6|Collect six of the eight melodies.
+S|su_gifts|open:su_stoic|flags:39b,39c,39d,39e,39f,3a0,3a1,3a2,3a3,3a4,3a5,3a6,388,3a7,3a8,3a9,3aa,3ac,3ae,3af,3b0|Open every present around here.|Inside the Dungeon Man, the chest by Magnet Hill, the palace of Dalaam and Pink Cloud. Trash cans do not count.
+S|su_photos|open:su_stoic|flags:2cd,2ce,2d0,2d1,2d2,2d3|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 20, 21 and 23-26. Some need the prince with you. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
 C|Scaraba and Deep Darkness|Across the sea to the desert kingdom, and into the swamp.
 M|sc_sail|after:su_sanct6|beat:Kraken|Find a way across the sea to Scaraba.|Ships leave from the Summers harbour; the fare is per person. Something big waits at sea.|4432,2824
 M|sc_pyramid|text:You need to be able to read hieroglyphs to solve the mystery of the Pyramid||Solve the mystery of the Pyramid.|The copy from the museum shows the way: step on the stones in front of the sphinx in its order.|1784,4888
@@ -161,6 +173,8 @@ S|sc_sword|after:sc_sail|item:Sword of kings|Rumour says the star warriors carry
 S|sc_comp|open:sc_pyramid|defeated:80|Grow your compendium: defeat 80 different kinds of enemies.
 S|sc_lv45|open:sc_pyramid|level:45|Grow stronger: reach level 45.
 S|sc_items|open:dd_swamp|found:90|Fill your bag: hold 90 different items.
+S|sc_gifts|open:sc_sail|flags:395,396,397,398,399,39a,3b1,3b2,3b3,3b4,3b5,3b6|Open every present around here.|The stone guards inside the Pyramid, and Deep Darkness.
+S|sc_photos|open:sc_sail|flags:2d4,2d5,2d6,2d7|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 27-30. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
 C|Tenda Village and the Underworld|A shy people, and a land of giants beneath them.
 M|te_book|text:To correct shyness, you should let that person read a self-help book;text:Please use the book to help the shy Tenda tribe|item:Shyness book|The Tenda are too shy to help. They need a self-help book.|Your inventor friend had it. Things to do in Winters come first: a new eraser machine, and the base under the stone circle.|4512,7112
 T|te_b_eraser||item:Eraser eraser|Get the new machine from the laboratory in Winters.|A mouse by the table has it.
@@ -183,6 +197,13 @@ S|te_comp|open:te_book|defeated:100|Grow your compendium: defeat 100 different k
 S|te_lv55|open:te_sanct7|level:55|Grow stronger: reach level 55.
 S|te_items|open:te_sanct8|found:110|Fill your bag: hold 110 different items.
 S|te_mel|after:te_sanct8|melodies:8|Collect all eight melodies.
+S|te_gifts|open:te_book|flags:3b7,3b8,3b9,3ba,3bb,3bc,3bd,3be,3bf,3c1,3c2,3c3,3c4,3c5,3c6,3c7,3c8,3c9,328,34d,34e,34f,350,351,352,353,354,32c|Open every present around here.|The base under the stone circle, Lumine Hall, the Lost Underworld and the Fire Spring.
+S|te_photos|open:te_book|flags:2cf,2d8|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 22 and 31. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
+S|te_saturn|after:te_b_base|item:Saturn ribbon|A friend you rescued under the stone circle has a gift for whoever saved him.|Talk to the Mr. Saturn where the captives were, after their leader falls and before you leave. It is easy to miss.
+S|te_gaia|open:te_l_spec|item:Gaia beam|Your inventor friend's strongest gun starts as a broken part.|A floating sphere in Lumine Hall very rarely drops a broken antenna. Jeff can fix it once his IQ is high enough.
+S|te_star|open:te_f_dog|item:Star pendant|Find the best pendant of all: it guards against everything.|The psychic soldiers in the Fire Spring drop it, very rarely.
+S|te_holypan|after:te_sanct7|item:Holy fry pan|Get your friend the best frying pan.|Somewhere in the land of giants sells it.
+S|te_kings|open:te_sanct7|items:Sword of kings,Bracer of kings,Diadem of kings,Cloak of kings|Gather all four royal treasures for the prince.|Pink Cloud, Lumine Hall, the land of giants, and a rare drop under the stone circle (gone once that base falls).
 C|The final journey|Everything leads to one place.
 M|fi_magicant|text:This is the realm of Magicant||Explore the realm of your own mind.|Its far end is the Sea of Eden.|6016,4512
 S|fi_mbat|open:fi_magicant|item:Magicant bat|Find the bat hidden in the realm of your mind.|At the top of the path. Do not miss it.
@@ -196,6 +217,12 @@ S|fi_gutsy|open:fi_end|item:Gutsy bat|A rare, powerful bat is carried by the mec
 S|fi_comp|open:fi_magicant|defeated:130|Grow your compendium: defeat 130 different kinds of enemies.
 S|fi_lv70|open:fi_magicant|level:70|Grow stronger: reach level 70.
 S|fi_items|open:fi_magicant|found:130|Fill your bag: hold 130 different items.
+S|fi_gifts|open:fi_magicant|flags:3cb,3cc,3cd,3ce,3cf,3ab,3ad,3d0|Open every present around here.|Magicant (once you leave it, you cannot go back) and the Cave of the Past.
+S|fi_allgifts|open:fi_magicant|flags:320,322,325,326,3ca,329,32a,32e,32f,330,331,332,333,334,335,336,35c,35d,33b,33c,32d,33d,33e,33f,340,341,342,343,344,345,346,347,348,349,34a,34b,34c,35e,35f,372,373,374,375,376,377,378,379,37a,37c,37d,37f,380,381,382,383,384,385,386,387,37b,37e,38b,38c,38d,38e,38f,389,38a,363,365,367,368,369,36a,36b,36c,36d,36e,36f,370,371,35b,39b,39c,39d,39e,39f,3a0,3a1,3a2,3a3,3a4,3a5,3a6,388,3a7,3a8,3a9,3aa,3ac,3ae,3af,3b0,395,396,397,398,399,39a,3b1,3b2,3b3,3b4,3b5,3b6,3b7,3b8,3b9,3ba,3bb,3bc,3bd,3be,3bf,3c1,3c2,3c3,3c4,3c5,3c6,3c7,3c8,3c9,328,34d,34e,34f,350,351,352,353,354,32c,3cb,3cc,3cd,3ce,3cf,3ab,3ad,3d0|Open every present in the world.|Each chapter's gift hunt lists its places. Magicant's cannot be opened later.
+S|fi_album|open:fi_magicant|photos:32|Fill the photo album: all 32 of the photographer's pictures.|Adventure > Album shows which numbers are missing. The last one comes by itself at the very end.
+S|fi_earth|open:fi_magicant|item:Earth pendant|A shop in the realm of your mind sells a pendant found nowhere else.|Buy it before you leave: you cannot come back.
+S|fi_ribbon|open:fi_end|item:Goddess ribbon|The ghosts of star warriors carry the best ribbon there is.|They haunt the Cave of the Past (and Onett, near the end). It drops very rarely.
+S|fi_pendants|open:fi_magicant|items:Flame pendant,Rain pendant,Night pendant,Sea pendant,Earth pendant,Star pendant|Collect every kind of pendant.|The monkey caves, the Pyramid, the strange town, the land of giants, Magicant's shop and a rare drop in the Fire Spring. After Magicant, a Saturn Valley vendor sells three of them.
 )GUIDE";
 
 static std::string norm(const std::string& s) {
@@ -324,6 +351,32 @@ fi_gutsy|Prize of the Deep
 fi_comp|The Complete Record
 fi_lv70|At the Peak
 fi_items|Everything and More
+on_gifts|Gift Hunt: Onett
+on_photos|Photo Op: Onett
+tw_gifts|Gift Hunt: Twoson
+tw_photos|Photo Op: Twoson
+th_gifts|Gift Hunt: Threed and Winters
+th_photos|Photo Op: Threed and Winters
+fs_gifts|Gift Hunt: Desert and Fourside
+fs_photos|Photo Op: Desert and Fourside
+su_gifts|Gift Hunt: Summers and Dalaam
+su_photos|Photo Op: Summers and Dalaam
+sc_gifts|Gift Hunt: Scaraba
+sc_photos|Photo Op: Scaraba
+te_gifts|Gift Hunt: Tenda and Below
+te_photos|Photo Op: Stone Circle and Tenda
+fi_gifts|Gift Hunt: The Final Journey
+fi_allgifts|Treasure Hunter
+fi_album|The Complete Album
+th_truffle|One Man's Junk
+te_saturn|A Gift from Mr. Saturn
+te_gaia|Spare Parts
+te_star|Star of the Show
+te_holypan|Holy Cookware
+te_kings|Royal Regalia
+fi_earth|Last Chance Shopping
+fi_ribbon|A Ghostly Gift
+fi_pendants|Pendant Collector
 )TITLES";
 
 Guide::Guide() {
@@ -385,8 +438,50 @@ void Guide::onTextChar(uint8_t code, Tracker& t) {
       t.dirty = true;
 }
 
+// A counting condition: how much of it there is so far, and how much it needs (0: not counting).
+std::pair<int, int> Guide::count(const Cond& c, const GameData& g, const Tracker& t) const {
+  int need = std::atoi(c.arg.c_str());
+  if (c.kind == "level") return {t.maxLevel, need};
+  if (c.kind == "defeated") return {t.enemiesSeenCount(g), need};
+  if (c.kind == "found") return {t.itemsHeldCount(g), need};
+  if (c.kind == "melodies") {
+    int n = 0;
+    for (auto& p : t.heard) n += p.rfind("recordedthemelodyof", 0) == 0;
+    return {n, need};
+  }
+  if (c.kind == "flags") {
+    int have = 0, all = 0;
+    std::stringstream ss(c.arg);
+    std::string f;
+    while (std::getline(ss, f, ',')) { all++; have += g.eventFlag((int)std::strtol(f.c_str(), nullptr, 16)); }
+    return {have, all};
+  }
+  if (c.kind == "items") {
+    int have = 0, all = 0;
+    std::stringstream ss(c.arg);
+    std::string nm;
+    while (std::getline(ss, nm, ',')) { all++; int id = g.findItem(nm); have += id > 0 && t.itemsHeld[id]; }
+    return {have, all};
+  }
+  if (c.kind == "photos") {
+    int n = 0;
+    for (auto& p : g.photoSpots()) n += g.eventFlag(p.flag);
+    return {n, need};
+  }
+  return {0, 0};
+}
+
+std::pair<int, int> Guide::progress(const Objective& o, const GameData& g, const Tracker& t) const {
+  for (auto& c : o.done) {
+    auto p = count(c, g, t);
+    if (p.second > 0) return {std::min(p.first, p.second), p.second};
+  }
+  return {0, 0};
+}
+
 bool Guide::holds(const Cond& c, const GameData& g, const Tracker& t) const {
   if (c.kind == "start") return true;
+  if (c.kind == "flags" || c.kind == "photos" || c.kind == "items") { auto p = count(c, g, t); return p.second > 0 && p.first >= p.second; }
   if (c.kind == "after") return t.done.count(c.arg) > 0;
   if (c.kind == "text") return t.heard.count(c.arg) > 0;
   if (c.kind == "item") { int id = g.findItem(c.arg); return id > 0 && t.itemsHeld[id]; }
@@ -512,6 +607,11 @@ std::vector<std::string> Guide::unknownItems(const GameData& g) const {
       for (auto* list : {&o.unlock, &o.done})
         for (auto& cd : *list)
           if (cd.kind == "item" && g.findItem(cd.arg) < 0) bad.push_back(cd.arg);
+          else if (cd.kind == "items") {
+            std::stringstream ss(cd.arg);
+            std::string nm;
+            while (std::getline(ss, nm, ',')) if (g.findItem(nm) < 0) bad.push_back(nm);
+          }
   return bad;
 }
 

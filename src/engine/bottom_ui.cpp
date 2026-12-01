@@ -2606,6 +2606,9 @@ void BottomUI::drawMissions(Canvas& c, int y) {
         if (!o.at.empty()) right -= c.textWidth("Map") + 18;
       }
       const char* badge = fresh ? "NEW" : next ? "NEXT" : nullptr;
+      auto prog = done ? std::make_pair(0, 0) : guide_.progress(o, g_, t_);   // "3/8" for counting missions
+      std::string progS = prog.second > 1 ? fmt("%d/%d", prog.first, prog.second) : std::string();
+      if (!progS.empty()) { right -= c.textWidth(progS) + 8; c.text(right + 4, oy + 2, progS, col::sideC); }
       if (!o.title.empty()) {
         int room = right - (ex + 8) - (badge ? c.textWidth(badge) + 8 : 0);
         std::string t = o.title;
