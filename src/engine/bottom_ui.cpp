@@ -3338,21 +3338,31 @@ void BottomUI::drawAchievements(Canvas& c, int top) {
   c.text(12, y, fmt("%d of %d unlocked   %d of %d points", ach_->unlocked(), ach_->total(), ach_->pointsUnlocked(), ach_->pointsTotal()), col::accent);
   y += 17;
   const auto& l = ach_->list();
-  const int rowH = 30, bottom = c.h() - 4, listTop = y;
+  const int rowH = 38, bottom = c.h() - 4, listTop = y;
+  // a tick, drawn: 11 x 8, two pixels thick
+  auto tick = [&](int x, int y0, uint32_t col) {
+    for (int k = 0; k < 4; k++) c.fill(x + k, y0 + 3 + k, 2, 2, col);
+    for (int k = 0; k < 7; k++) c.fill(x + 4 + k, y0 + 6 - k, 2, 2, col);
+  };
   c.setClip(0, listTop, c.w(), bottom);
   int oy = listTop - raScroll_;
   for (int i = 0; i < (int)l.size(); i++) {
     int yy = oy + i * rowH;
     if (yy + rowH < listTop || yy > bottom) continue;
     const auto& e = l[i];
-    c.panel(6, yy, c.w() - 12, rowH - 2, col::bg2, e.unlocked ? col::ok : 0x3a3458);
+    c.panel(6, yy, c.w() - 12, rowH - 2, e.unlocked ? 0x1f2a3a : col::bg2, e.unlocked ? col::ok : 0x3a3458);
+    // the badge (grey until earned); a plain square while it downloads
+    if (const uint32_t* b = ach_->badge(e.id, !e.unlocked)) c.picture(b, 32, 32, 9, yy + 2);
+    else { c.fill(9, yy + 2, 32, 32, 0x15122a); c.frame(9, yy + 2, 32, 32, 0x3a3458); }
     std::string pts = fmt("%d", e.points);
     int pw = c.textWidth(pts);
-    c.text(c.w() - 14 - pw, yy + 1, pts, e.unlocked ? col::accent : col::dim);
-    c.setClip(12, std::max(listTop, yy), c.w() - 20 - pw, std::min(bottom, yy + rowH));
-    c.text(12, yy + 1, (e.unlocked ? "* " : "") + e.title, e.unlocked ? col::ok : col::text);
+    int rx = c.w() - 14 - pw;
+    c.text(rx, yy + 3, pts, e.unlocked ? col::accent : col::dim);
+    if (e.unlocked) tick(rx + (pw - 12) / 2, yy + 21, col::ok);
+    c.setClip(48, std::max(listTop, yy), rx - 8, std::min(bottom, yy + rowH));
+    c.text(48, yy + 3, e.title, e.unlocked ? col::ok : col::text);
     std::string d = e.progress.empty() || e.unlocked ? e.desc : e.desc + "  (" + e.progress + ")";
-    c.text(12, yy + 14, d, col::dim);
+    c.text(48, yy + 18, d, col::dim);
     c.setClip(0, listTop, c.w(), bottom);
   }
   raMax_ = std::max(0, (int)l.size() * rowH - (bottom - listTop));

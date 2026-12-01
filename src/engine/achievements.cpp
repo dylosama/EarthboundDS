@@ -1,5 +1,6 @@
 #include "achievements.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -159,6 +160,9 @@ void Achievements::refreshList() {
     for (uint32_t i = 0; i < l->buckets[b].num_achievements; i++) {
       const rc_client_achievement_t* ach = l->buckets[b].achievements[i];
       Entry e;
+      e.id = ach->id;
+      e.when = (long long)ach->unlock_time;
+      e.badgeUrl = ach->badge_url ? ach->badge_url : "";
       e.title = ach->title ? ach->title : "";
       e.desc = ach->description ? ach->description : "";
       e.points = (int)ach->points;
@@ -169,18 +173,26 @@ void Achievements::refreshList() {
       list_.push_back(e);
     }
   rc_client_destroy_achievement_list(l);
+  std::stable_sort(list_.begin(), list_.end(), [](const Entry& a, const Entry& b) {
+    if (a.unlocked != b.unlocked) return a.unlocked;
+    return a.unlocked && a.when > b.when;
+  });
+  for (const Entry& e : list_) requestBadge(e.id, e.badgeUrl);
 }
 
 void Achievements::event(const rc_client_event_t* e, rc_client_t* c) {
   Achievements* a = self(c);
   char sub[64];
   switch (e->type) {
-    case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED:
+    case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED: {
+      size_t n0 = a->popups_.size();
       std::snprintf(sub, sizeof sub, "+%u point%s", e->achievement->points, e->achievement->points == 1 ? "" : "s");
       a->notify("Achievement unlocked", e->achievement->title ? e->achievement->title : "", sub,
-                e->achievement->badge_url ? e->achievement->badge_url : "");
+                a->badge(e->achievement->id, false) ? "" : e->achievement->badge_url ? e->achievement->badge_url : "");
+      if (const uint32_t* b = a->badge(e->achievement->id, false); b && n0 < a->popups_.size()) a->popups_.back().badge.assign(b, b + 32 * 32);
       a->refreshList();
       break;
+    }
     case RC_CLIENT_EVENT_GAME_COMPLETED:
       a->notify("Set complete!", a->gameTitle_, "Every achievement unlocked");
       break;
@@ -215,9 +227,30 @@ void Achievements::reset() {
 
 bool Achievements::takeRequest(Request& out) {
   if (queue_.empty()) return false;
-  out = queue_.front();
-  queue_.pop_front();
+  // the site's own calls (an unlock) before pictures
+  auto it = std::find_if(queue_.begin(), queue_.end(), [](const Request& r) { return !r.image; });
+  if (it == queue_.end()) it = queue_.begin();
+  out = *it;
+  queue_.erase(it);
   return true;
+}
+
+void Achievements::requestBadge(uint32_t id, const std::string& url) {
+  if (url.empty() || badges_.count(id)) return;
+  badges_[id];
+  Request r;
+  r.id = nextId_++;
+  r.url = url;
+  r.userAgent = agent_;
+  r.image = true;
+  badgeReqs_[r.id] = id;
+  queue_.push_back(r);
+}
+
+const uint32_t* Achievements::badge(uint32_t id, bool locked) const {
+  auto it = badges_.find(id);
+  if (it == badges_.end() || it->second.color.empty()) return nullptr;
+  return locked ? it->second.grey.data() : it->second.color.data();
 }
 
 void Achievements::requestDone(int id, int status, const std::string& body) {
@@ -250,6 +283,24 @@ void Achievements::notify(const std::string& head, const std::string& title, con
 }
 
 void Achievements::imageDone(int id, int w, int h, const uint32_t* argb) {
+  auto br = badgeReqs_.find(id);
+  if (br != badgeReqs_.end()) {
+    uint32_t ach = br->second;
+    badgeReqs_.erase(br);
+    if (w <= 0 || h <= 0 || !argb) { badges_.erase(ach); return; }   // asked again next time the list is made
+    Badge& b = badges_[ach];
+    b.color.resize(32 * 32);
+    b.grey.resize(32 * 32);
+    for (int y = 0; y < 32; y++)
+      for (int x = 0; x < 32; x++) {
+        uint32_t p = argb[(size_t)(y * h / 32) * w + x * w / 32] & 0xffffff;
+        b.color[y * 32 + x] = p;
+        uint32_t l = ((p >> 16 & 255) * 77 + (p >> 8 & 255) * 150 + (p & 255) * 29) >> 8;
+        l = l * 5 / 10 + 20;   // grey, and darker: not earned yet
+        b.grey[y * 32 + x] = l << 16 | l << 8 | l;
+      }
+    return;
+  }
   for (Popup& p : popups_) {
     if (p.badgeReq != id) continue;
     p.badgeReq = 0;

@@ -67,7 +67,11 @@ static void raServe() {
   while (eng.achievements().takeRequest(q)) {
     if (q.image) {
       std::vector<uint32_t> px(64 * 64);
-      for (int i = 0; i < 64 * 64; i++) px[i] = ((i % 64) / 8 + (i / 512)) & 1 ? 0xf8cf4a : 0x6aa8f8;
+      // a different little picture per address: a coloured disc with a ring, on a tinted ground
+      uint32_t hsh = 2166136261u; for (char ch : q.url) hsh = (hsh ^ (uint8_t)ch) * 16777619u;
+      uint32_t fg = 0x404040 | (hsh & 0xbfbfbf), bg = (hsh >> 3 & 0x3f3f3f) | 0x101010;
+      int cx = 24 + (hsh >> 8) % 16, cy = 24 + (hsh >> 12) % 16, rr = 14 + (hsh >> 16) % 10;
+      for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) { int d = (x - cx) * (x - cx) + (y - cy) * (y - cy); px[y * 64 + x] = d < rr * rr ? (d > (rr - 5) * (rr - 5) ? 0xffffff : fg) : bg; }
       printf("ra image %d %s\n", q.id, q.url.c_str());
       eng.achievements().imageDone(q.id, 64, 64, px.data());
       continue;

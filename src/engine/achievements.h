@@ -54,7 +54,10 @@ class Achievements {
   void askLogin() { loginReq_ = true; }
   std::string hash() const { return hash_; }
 
-  struct Entry { std::string title, desc; int points = 0; bool unlocked = false; std::string progress; };
+  // Unlocked first, the newest on top; then the locked ones in the set's order.
+  struct Entry { uint32_t id = 0; std::string title, desc; int points = 0; bool unlocked = false; long long when = 0; std::string progress, badgeUrl; };
+  // An achievement's badge, 32 x 32 (locked: in grey), or null until it has arrived.
+  const uint32_t* badge(uint32_t id, bool locked) const;
   const std::vector<Entry>& list() const { return list_; }
   int unlocked() const { return numUnlocked_; }
   int total() const { return (int)list_.size(); }
@@ -91,6 +94,10 @@ class Achievements {
   int nextId_ = 1;
   std::deque<Popup> popups_;
   std::vector<Entry> list_;
+  struct Badge { std::vector<uint32_t> color, grey; };
+  std::map<uint32_t, Badge> badges_;   // by achievement id (empty: asked for, not here yet)
+  std::map<int, uint32_t> badgeReqs_;  // request id -> achievement id
+  void requestBadge(uint32_t id, const std::string& url);
   int numUnlocked_ = 0, ptsUnlocked_ = 0, ptsTotal_ = 0;
 };
 
