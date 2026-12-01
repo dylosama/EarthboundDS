@@ -5,6 +5,7 @@
 #include <android/log.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -247,6 +248,7 @@ void renderLoop() {
 // A sparse grid of the top picture is compared frame to frame.
 std::atomic<int64_t> gLastMotionMs{0};
 std::atomic<int> gHaptic{0};   // vibration waiting for the app (ebt::Haptic), 0 = none
+std::atomic<bool> gRaLoginReq{false};   // the player tapped Sign in (Settings > Achievements)
 std::atomic<bool> gImportReq{false};   // the player asked to import a save: the app opens its file chooser
 int64_t nowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -387,6 +389,7 @@ void loop() {
         while (h > c && !gHaptic.compare_exchange_weak(c, h)) {}
       }
       if (gEngine->ui().takeImportRequest()) gImportReq = true;
+      if (gEngine->achievements().loginWanted()) gRaLoginReq = true;
       { std::string j = gEngine->takeJudderNote(); if (!j.empty()) LOGI("%s", j.c_str()); }
       frameMs = frameMs * 0.8 + ms(f0) * 0.2;
       gEngine->audio(samples.data(), n);
@@ -543,6 +546,64 @@ JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_importSave(JNIEnv* env, jclass
   gEngine->ui().setImportResult(code);
   LOGI("importSave: %d", code);
   return code;
+}
+
+// RetroAchievements: the engine queues its web requests; the app sends them and answers.
+// A request as {id, url, post data, content type, user agent, "1" for a picture}, or null.
+JNIEXPORT jobjectArray JNICALL Java_com_ebthor_app_Native_takeHttpRequest(JNIEnv* env, jclass) {
+  ebt::Achievements::Request r;
+  {
+    std::lock_guard<std::mutex> g(gLock);
+    if (!gEngine || !gEngine->achievements().takeRequest(r)) return nullptr;
+  }
+  jobjectArray out = env->NewObjectArray(6, env->FindClass("java/lang/String"), nullptr);
+  std::string f[6] = {std::to_string(r.id), r.url, r.post, r.contentType, r.userAgent, r.image ? "1" : "0"};
+  for (int i = 0; i < 6; i++) {
+    jstring s = env->NewStringUTF(f[i].c_str());
+    env->SetObjectArrayElement(out, i, s);
+    env->DeleteLocalRef(s);
+  }
+  return out;
+}
+
+// status < 0: no connection. body: the response (null when there is none).
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_httpDone(JNIEnv* env, jclass, jint id, jint status, jbyteArray body) {
+  std::string b;
+  if (body) {
+    jsize n = env->GetArrayLength(body);
+    b.resize((size_t)n);
+    env->GetByteArrayRegion(body, 0, n, (jbyte*)&b[0]);
+  }
+  std::lock_guard<std::mutex> g(gLock);
+  if (gEngine) gEngine->achievements().requestDone(id, status, b);
+}
+
+// A badge picture, decoded by the app (w = 0: it could not be fetched).
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_httpImage(JNIEnv* env, jclass, jint id, jint w, jint h, jintArray argb) {
+  std::vector<uint32_t> px;
+  if (argb && w > 0 && h > 0 && env->GetArrayLength(argb) >= w * h) {
+    px.resize((size_t)w * h);
+    env->GetIntArrayRegion(argb, 0, w * h, (jint*)px.data());
+  } else w = h = 0;
+  std::lock_guard<std::mutex> g(gLock);
+  if (gEngine) gEngine->achievements().imageDone(id, w, h, px.empty() ? nullptr : px.data());
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_takeLoginRequest(JNIEnv*, jclass) { return gRaLoginReq.exchange(false); }
+
+// The player's own account, typed into the app's sign-in dialog. The password is passed on
+// to the site once and not kept.
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_raLogin(JNIEnv* env, jclass, jstring juser, jstring jpass) {
+  const char* u = env->GetStringUTFChars(juser, nullptr);
+  const char* p = env->GetStringUTFChars(jpass, nullptr);
+  std::string user(u), pass(p);
+  env->ReleaseStringUTFChars(juser, u);
+  env->ReleaseStringUTFChars(jpass, p);
+  {
+    std::lock_guard<std::mutex> g(gLock);
+    if (gEngine) gEngine->achievements().login(user, pass);
+  }
+  std::fill(pass.begin(), pass.end(), '\0');
 }
 
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_stillSeconds(JNIEnv*, jclass) {

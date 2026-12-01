@@ -92,6 +92,7 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   wideExtra_ = ui_.settings().wide ? 72 : 0;
   topW_ = 256 + 2 * wideExtra_;
   rom_.assign(data, data + size);
+  std::vector<uint8_t> romOrig(data, data + size);   // hashed below, before anything can touch it
   if (snes_) snes_free(snes_);
   snes_ = snes_init();
   if (!snes_loadRom(snes_, rom_.data(), (int)rom_.size())) return false;
@@ -127,6 +128,8 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   map_.load(mapPath_);
   album_.load(albumPath_);
   ui_.setAlbum(&album_);
+  ach_.attach(snes_, romOrig.data(), romOrig.size(), saveDir_);
+  ui_.setAchievements(&ach_);
   { auto j = readFile(journalPath_); ui_.journal().load(std::string(j.begin(), j.end())); }
   // Places with a day and a night look show the one the story is in now; a map from
   // before they were kept apart is sorted by palette once.
@@ -1506,7 +1509,7 @@ void Engine::runFrame(bool shown) {
   int req = ui_.takeStateRequest();   // between frames, never mid-frame
   if (req > 0) { saveState(statePath(req)); refreshStateSlots(); }
   if (req == -BottomUI::kResetSlot) { flush(); snes_reset(snes_, true); patches_.setInGame(false); powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
-    std::remove((saveDir_ + "/resume.st").c_str()); ui_.setResume(false); startFlow_ = namingSeq_ = newGame_ = false; }
+    std::remove((saveDir_ + "/resume.st").c_str()); ui_.setResume(false); startFlow_ = namingSeq_ = newGame_ = false; ach_.reset(); }
   if (req == -BottomUI::kResumeSlot) { if (loadState(saveDir_ + "/resume.st")) ui_.setResume(false); }
   else if (req < 0) loadState(statePath(-req));
   for (int b = 0; b < 12; b++)   // timed holds from the debug interface
@@ -1521,6 +1524,8 @@ void Engine::runFrame(bool shown) {
   snes_->ppu->skipRender = !shown;   // fast-forward frames nobody sees: no drawing
   snes_runFrame(snes_);
   snes_->ppu->skipRender = false;
+  ach_.frame();
+  ach_.tickPopup();
   auto t1 = std::chrono::steady_clock::now();
   frame_++;
   if (!shown) {   // keep the game state and companion data current, skip all drawing
@@ -1673,6 +1678,47 @@ void Engine::runFrame(bool shown) {
     std::string path = saveDir_ + "/resume.st";
     writeFileAtomicLater(path, std::string(st->begin(), st->end()));
   }
+  drawAchievement();   // last: nothing after it reads the picture
+}
+
+// A RetroAchievements pop-up: slides in at the top right of the top screen, holds about
+// four seconds, slides back out. Drawn over the finished picture and kept out of the
+// smooth-scroll offset, like the game's own windows.
+void Engine::drawAchievement() {
+  Achievements::Popup* p = ach_.popup();
+  if (!p) return;
+  const Font& f = game_.font();
+  Canvas probe(1, 1);
+  probe.setFont(&f);
+  int textW = std::max({probe.textWidth(p->head), probe.textWidth(p->title), probe.textWidth(p->sub)});
+  int w = std::min(topW_ - 8, std::max(150, 46 + textW + 6)), h = 42;
+  Canvas c(w, h);
+  c.setFont(&f);
+  const uint32_t key = 0xff00ff;
+  c.clear(key);
+  c.panel(0, 0, w, h, 0x261f44, 0xf8cf4a);
+  if (!p->badge.empty()) c.picture(p->badge.data(), 32, 32, 5, 5);
+  else { c.fill(5, 5, 32, 32, 0x15122a); c.frame(5, 5, 32, 32, 0x8f88ad); c.text(15, 13, "RA", 0x8f88ad); }
+  c.setClip(42, 0, w - 4, h);
+  c.text(43, 1, p->head, 0xf8cf4a);
+  c.text(43, 14, p->title, 0xf2f0ea);
+  c.text(43, 27, p->sub, 0x8f88ad);
+  c.resetClip();
+  int t = p->t, slide = 0;
+  const int in = Achievements::kPopupIn, hold = Achievements::kPopupHold, out = Achievements::kPopupOut;
+  if (t < in) slide = (w + 8) * (in - t) * (in - t) / (in * in);
+  else if (t >= in + hold) slide = (w + 8) * (t - in - hold) * (t - in - hold) / (out * out);
+  int x0 = topW_ - w - 4 + slide, y0 = 4;
+  const uint32_t* src = c.data();
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      int tx = x0 + x;
+      if (tx < 0 || tx >= topW_) continue;
+      uint32_t px = src[y * w + x];
+      if (px == key) continue;
+      top_[(y0 + y) * topW_ + tx] = px;
+      topFixed_[(y0 + y) * topW_ + tx] = 1;
+    }
 }
 
 void Engine::audio(int16_t* out, int frames) {
@@ -1769,6 +1815,7 @@ int Engine::importSave(const uint8_t* d, size_t n) {
   startFlow_ = namingSeq_ = newGame_ = false;
   creditsPhase_ = 0; preBattle_ = prePhase_ = 0; ui_.setPreBattle(0);
   invKnown_ = false;
+  ach_.reset();
   return 0;
 }
 
@@ -1788,6 +1835,7 @@ bool Engine::loadState(const std::string& path) {
     powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
     invKnown_ = false;   // its goods are where the count starts, not news
     lastFileSelects_ = patches_.fileSelectCount();
+    ach_.reset();
   }
   return ok;
 }

@@ -110,6 +110,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             Native.vsync(t);
             int h = Native.takeHaptic();
             if (h != 0) playHaptic(h);
+            pumpAchievements();
             if (Native.takeImportRequest()) {   // Import a save file: the player picks it here
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -120,6 +121,92 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             android.view.Choreographer.getInstance().postFrameCallback(this);
         }
     };
+
+    // RetroAchievements: the engine's web requests go out on a small background pool and
+    // their answers come back to it. Badge pictures are decoded here, at 32 x 32.
+    private final java.util.concurrent.ExecutorService raPool = java.util.concurrent.Executors.newFixedThreadPool(2);
+    private void pumpAchievements() {
+        for (int k = 0; k < 8; k++) {
+            final String[] r = Native.takeHttpRequest();
+            if (r == null) break;
+            raPool.execute(() -> sendRequest(r));
+        }
+        if (Native.takeLoginRequest()) showLoginDialog();
+    }
+    private static void sendRequest(String[] r) {
+        int id = Integer.parseInt(r[0]);
+        boolean image = "1".equals(r[5]);
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(r[1]).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", r[4]);
+            if (!r[2].isEmpty()) {
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", r[3].isEmpty() ? "application/x-www-form-urlencoded" : r[3]);
+                byte[] post = r[2].getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                c.setFixedLengthStreamingMode(post.length);
+                try (OutputStream os = c.getOutputStream()) { os.write(post); }
+            }
+            int code = c.getResponseCode();
+            InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+            if (in != null) try (InputStream is = in) { byte[] b = new byte[16384]; int n; while ((n = is.read(b)) > 0) body.write(b, 0, n); }
+            if (image) {
+                android.graphics.Bitmap bm = code < 400 ? android.graphics.BitmapFactory.decodeByteArray(body.toByteArray(), 0, body.size()) : null;
+                if (bm == null) { Native.httpImage(id, 0, 0, null); return; }
+                android.graphics.Bitmap s = android.graphics.Bitmap.createScaledBitmap(bm, 32, 32, true);
+                int[] px = new int[32 * 32];
+                s.getPixels(px, 0, 32, 0, 0, 32, 32);
+                Native.httpImage(id, 32, 32, px);
+            } else {
+                Native.httpDone(id, code, body.toByteArray());
+            }
+        } catch (Exception e) {   // no connection (or the site could not be reached)
+            if (image) Native.httpImage(id, 0, 0, null);
+            else Native.httpDone(id, -1, null);
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+    // The player's own RetroAchievements account. The password goes to the site once, through
+    // the engine, and is not kept: the site's sign-in token is what stays on the device.
+    private android.app.AlertDialog loginDialog;
+    private void showLoginDialog() {
+        if (loginDialog != null && loginDialog.isShowing()) return;
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad / 2, pad, 0);
+        final android.widget.EditText user = new android.widget.EditText(this);
+        user.setHint("Username");
+        user.setSingleLine(true);
+        user.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        final android.widget.EditText pass = new android.widget.EditText(this);
+        pass.setHint("Password");
+        pass.setSingleLine(true);
+        pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        TextView note = new TextView(this);
+        note.setText("Use your retroachievements.org account. Your password is sent to the site once to sign in and is never saved.");
+        note.setPadding(0, pad / 2, 0, 0);
+        box.addView(user);
+        box.addView(pass);
+        box.addView(note);
+        loginDialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Sign in to RetroAchievements")
+                .setView(box)
+                .setPositiveButton("Sign in", (d, w) -> {
+                    String u = user.getText().toString().trim(), p = pass.getText().toString();
+                    pass.setText("");
+                    if (!u.isEmpty() && !p.isEmpty()) Native.raLogin(u, p);
+                })
+                .setNegativeButton("Cancel", (d, w) -> pass.setText(""))
+                .create();
+        loginDialog.show();
+        user.requestFocus();
+    }
 
     // Vibrations, numbered as ebt::Haptic: taps on the lower screen and the game's big moments.
     private android.os.Vibrator vibrator;
@@ -418,6 +505,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         }
     }
     @Override protected void onDestroy() {
+        raPool.shutdownNow();
         if (presentation != null) presentation.dismiss();
         hidePickerBottom();
         if (running) displays.unregisterDisplayListener(this);

@@ -18,6 +18,12 @@ final class Native {
     static native void setBottomDim(boolean on);   // idle dimming for the lower panel
     static native boolean takeImportRequest();   // the player tapped Import a save file
     static native int importSave(byte[] data);   // null = could not be read; 0 = imported
+    // RetroAchievements (see MainActivity.pumpAchievements)
+    static native String[] takeHttpRequest();   // {id, url, post, content type, user agent, "1" = picture}, or null
+    static native void httpDone(int id, int status, byte[] body);   // status < 0: no connection
+    static native void httpImage(int id, int w, int h, int[] argb);  // w = 0: failed
+    static native boolean takeLoginRequest();    // the player tapped Sign in
+    static native void raLogin(String user, String password);
     static native int takeHaptic();     // vibration the game asked for (MainActivity.playHaptic), 0 = none
     static native int stillSeconds();   // how long the game picture has stayed nearly still
     static native int topWidth();

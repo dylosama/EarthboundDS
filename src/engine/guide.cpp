@@ -215,6 +215,7 @@ T|fi_e_cave||beat:Ultimate Octobot;beat:Final Starman|Fight your way through the
 T|fi_e_last||met:Giygas|Face what waits at the end.|If nothing seems to work, remember what your friend does best.
 S|fi_gutsy|open:fi_end|item:Gutsy bat|A rare, powerful bat is carried by the mechanical sea monsters of the Cave of the Past.|They drop it, very rarely.
 S|fi_comp|open:fi_magicant|defeated:130|Grow your compendium: defeat 130 different kinds of enemies.
+S|fi_bestiary|open:fi_magicant|compendium:|Complete the enemy compendium.|Stats > Enemies shows who is left. An enemy that can vanish counts once you have met it; one that vanished before you met it is no longer listed.
 S|fi_lv70|open:fi_magicant|level:70|Grow stronger: reach level 70.
 S|fi_items|open:fi_magicant|found:130|Fill your bag: hold 130 different items.
 S|fi_gifts|open:fi_magicant|flags:3cb,3cc,3cd,3ce,3cf,3ab,3ad,3d0|Open every present around here.|Magicant (once you leave it, you cannot go back) and the Cave of the Past.
@@ -368,6 +369,7 @@ te_photos|Photo Op: Stone Circle and Tenda
 fi_gifts|Gift Hunt: The Final Journey
 fi_allgifts|Treasure Hunter
 fi_album|The Complete Album
+fi_bestiary|Know Them All
 th_truffle|One Man's Junk
 te_saturn|A Gift from Mr. Saturn
 te_gaia|Spare Parts
@@ -442,7 +444,7 @@ void Guide::onTextChar(uint8_t code, Tracker& t) {
 std::pair<int, int> Guide::count(const Cond& c, const GameData& g, const Tracker& t) const {
   int need = std::atoi(c.arg.c_str());
   if (c.kind == "level") return {t.maxLevel, need};
-  if (c.kind == "defeated") return {t.enemiesSeenCount(g), need};
+  if (c.kind == "defeated") { int d, n; t.compendium(g, d, n); return {d, need}; }
   if (c.kind == "found") return {t.itemsHeldCount(g), need};
   if (c.kind == "melodies") {
     int n = 0;
@@ -456,6 +458,7 @@ std::pair<int, int> Guide::count(const Cond& c, const GameData& g, const Tracker
     while (std::getline(ss, f, ',')) { all++; have += g.eventFlag((int)std::strtol(f.c_str(), nullptr, 16)); }
     return {have, all};
   }
+  if (c.kind == "compendium") { int d, n; t.compendium(g, d, n); return {d, n}; }
   if (c.kind == "items") {
     int have = 0, all = 0;
     std::stringstream ss(c.arg);
@@ -481,7 +484,7 @@ std::pair<int, int> Guide::progress(const Objective& o, const GameData& g, const
 
 bool Guide::holds(const Cond& c, const GameData& g, const Tracker& t) const {
   if (c.kind == "start") return true;
-  if (c.kind == "flags" || c.kind == "photos" || c.kind == "items") { auto p = count(c, g, t); return p.second > 0 && p.first >= p.second; }
+  if (c.kind == "flags" || c.kind == "photos" || c.kind == "items" || c.kind == "compendium") { auto p = count(c, g, t); return p.second > 0 && p.first >= p.second; }
   if (c.kind == "after") return t.done.count(c.arg) > 0;
   if (c.kind == "text") return t.heard.count(c.arg) > 0;
   if (c.kind == "item") { int id = g.findItem(c.arg); return id > 0 && t.itemsHeld[id]; }
@@ -495,7 +498,7 @@ bool Guide::holds(const Cond& c, const GameData& g, const Tracker& t) const {
     return false;
   }
   if (c.kind == "level") return t.maxLevel >= std::atoi(c.arg.c_str());
-  if (c.kind == "defeated") return t.enemiesSeenCount(g) >= std::atoi(c.arg.c_str());
+  if (c.kind == "defeated") { int d, n; t.compendium(g, d, n); return d >= std::atoi(c.arg.c_str()); }
   if (c.kind == "found") return t.itemsHeldCount(g) >= std::atoi(c.arg.c_str());
   if (c.kind == "melodies") {
     int n = 0;

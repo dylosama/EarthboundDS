@@ -30,7 +30,12 @@ struct Tracker {
   bool save(const std::string& path, bool later = false);   // later: on the background writer
   int itemsHeldCount(const GameData& g) const;
   int enemiesSeenCount(const GameData& g) const;
-  bool kindSeen(const GameData& g, int id) const;   // this enemy, or another entry for it, beaten
+  bool kindSeen(const GameData& g, int id) const;
+  // The compendium: an entry is done when beaten (or, for an enemy that can vanish, met);
+  // it is listed while done or still possible to meet. done/total over the listed ones.
+  bool kindDone(const GameData& g, int id) const;
+  bool kindListed(const GameData& g, int id) const;
+  void compendium(const GameData& g, int& done, int& total) const;   // this enemy, or another entry for it, beaten
 };
 
 }  // namespace ebt

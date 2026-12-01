@@ -6,6 +6,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "achievements.h"
 #include "album.h"
 #include "canvas.h"
 #include "journal.h"
@@ -201,6 +202,7 @@ class BottomUI {
   void notify(const std::vector<GuideEvent>& ev);
   void setWorldMap(const WorldMap* m) { wmap_ = m; }
   void setAlbum(const Album* a) { album_ = a; }
+  void setAchievements(Achievements* a) { ach_ = a; }
   Journal& journal() { return journal_; }
   // Travel (Map tab): the Teleport destination the player picked (index into
   // GameData::teleportDests), once; -1 = none.
@@ -228,7 +230,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -290,7 +292,7 @@ class BottomUI {
   uint64_t now_ = 0, importArmUntil_ = 0, importMsgUntil_ = 0;   // frames
   std::string importMsg_;
   void drawImport(Canvas& c, int x, int y, int w, uint32_t textCol);
-  int setPages() const { return debugTools_ ? 5 : 4; }
+  int setPages() const { return debugTools_ ? 6 : 5; }
   // A battle box's name, as large as fits without touching the boxes in avoid (x0, y0, x1, y1).
   struct Area { int x0, y0, x1, y1; };
   void fitName(Canvas& c, int x, int maxW, const std::string& s, uint32_t col, std::initializer_list<Area> avoid);
@@ -345,6 +347,7 @@ class BottomUI {
   const Image& enemyLook(int id);
   void drawSettings(Canvas& c);
   void drawCheats(Canvas& c, int top);
+  void drawAchievements(Canvas& c, int top);
   void drawToolbox(Canvas& c, const std::vector<int>& items, int top);
   Screen screen_ = Screen::Ambient;
   uint32_t ambient_ = 0;
@@ -364,6 +367,9 @@ class BottomUI {
   void drawMelodies(Canvas& c, int y);
   void drawJournal(Canvas& c, int y);
   const Album* album_ = nullptr;
+  Achievements* ach_ = nullptr;
+  int raScroll_ = 0, raMax_ = 0;
+  uint64_t raOutArmUntil_ = 0;
   int albumScroll_ = 0, albumMax_ = 0, photoOpen_ = -1;
   std::vector<uint32_t> photoBig_;   // the open photo, as drawn
   int photoBigOf_ = -1;

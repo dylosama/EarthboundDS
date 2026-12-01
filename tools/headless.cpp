@@ -58,6 +58,32 @@ static void recordFrame() {
   gzwrite(recF, eng.bottomPixels(), eng.bottomW() * eng.bottomH() * 4);
   gzwrite(recF, audio, sizeof audio);
 }
+// A stand-in RetroAchievements server (raserve dir): each web request is answered with
+// dir/<r>.json (r = the request's "r" parameter) and every picture with a test pattern.
+static std::string raDir;
+static void raServe() {
+  if (raDir.empty()) return;
+  ebt::Achievements::Request q;
+  while (eng.achievements().takeRequest(q)) {
+    if (q.image) {
+      std::vector<uint32_t> px(64 * 64);
+      for (int i = 0; i < 64 * 64; i++) px[i] = ((i % 64) / 8 + (i / 512)) & 1 ? 0xf8cf4a : 0x6aa8f8;
+      printf("ra image %d %s\n", q.id, q.url.c_str());
+      eng.achievements().imageDone(q.id, 64, 64, px.data());
+      continue;
+    }
+    std::string all = q.url + "&" + q.post, r;
+    size_t at = all.find("r=");
+    while (at != std::string::npos && at > 0 && all[at - 1] != '&' && all[at - 1] != '?') at = all.find("r=", at + 1);
+    if (at != std::string::npos) r = all.substr(at + 2, all.find('&', at) - at - 2);
+    std::string post = q.post;
+    for (const char* k : {"p=", "t="}) { size_t a = post.find(k); if (a != std::string::npos && (a == 0 || post[a - 1] == '&')) post.replace(a + 2, post.find('&', a) == std::string::npos ? std::string::npos : post.find('&', a) - a - 2, "*"); }
+    std::ifstream f(raDir + "/" + r + ".json");
+    std::string body((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    printf("ra request %d r=%s ua=[%s] post=[%s] -> %s\n", q.id, r.c_str(), q.userAgent.c_str(), post.c_str(), body.empty() ? "no answer" : "answered");
+    eng.achievements().requestDone(q.id, body.empty() ? 404 : 200, body);
+  }
+}
 static void frame() {
   static const bool god = getenv("GOD") != nullptr;   // tests: the party's HP kept full
   if (god) {
@@ -70,6 +96,7 @@ static void frame() {
     for (int id = 0; id < 4; id++) { uint32_t c = 0x99CE + 95 * id; w16(c + 69, 900); w16(c + 71, 900); for (int k = 0; k < 7; k++) r[c + 14 + k] = 0; }
   }
   eng.runFrame();
+  raServe();
   static const bool hapLog = getenv("HAPLOG") != nullptr;   // tests: each vibration the app would play
   if (int h = eng.ui().takeHaptic(); h && hapLog) printf("haptic %d at frame %d\n", h, (int)snes->frames);
   eng.audio(audio, 800);
@@ -195,6 +222,28 @@ int main(int argc, char** argv) {
         cv.text(x + 2, y + 40, std::to_string(gi), 0xffffff);
       }
       writePng(n, cv.data(), cv.w(), cv.h(), 2);
+    }
+    else if (cmd == "raserve") { is >> raDir; raServe(); }
+    else if (cmd == "ralogin") { std::string u, p; is >> u >> p; eng.achievements().login(u, p); raServe(); }
+    else if (cmd == "ralogout") eng.achievements().logout();
+    else if (cmd == "rafake") {   // rafake head|title|sub: a pop-up, as an unlock shows one
+      std::string rest; std::getline(is, rest); while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+      size_t a = rest.find('|'), b = rest.find('|', a + 1);
+      eng.achievements().notify(rest.substr(0, a), rest.substr(a + 1, b - a - 1), rest.substr(b + 1), "https://example.invalid/badge.png");
+      raServe();
+    }
+    else if (cmd == "compendium") {   // compendium: done/total, and each entry still listed but not done
+      auto& g = eng.game(); auto& t = eng.tracker();
+      int d, n; t.compendium(g, d, n);
+      printf("compendium %d/%d\n", d, n);
+      for (int i = 1; i < ebt::kNumEnemies; i++)
+        if (g.enemyIsReal(i) && g.enemyKind(i) == i && t.kindListed(g, i) && !t.kindDone(g, i))
+          printf("compendium missing %d %s%s\n", i, g.enemyName(i).c_str(), g.enemyMissable(i) ? " (missable)" : "");
+    }
+    else if (cmd == "rastatus") {
+      auto& a = eng.achievements();
+      printf("ra hash %s state %d user [%s] game %d [%s] unlocked %d/%d points %d/%d msg [%s] wantLogin %d\n", a.hash().c_str(), (int)a.state(), a.user().c_str(), a.gameLoaded(), a.gameTitle().c_str(), a.unlocked(), a.total(), a.pointsUnlocked(), a.pointsTotal(), a.message().c_str(), a.loginWanted());
+      for (auto& e : a.list()) printf("ra  %s %d [%s] %s\n", e.unlocked ? "+" : "-", e.points, e.title.c_str(), e.desc.c_str());
     }
     else if (cmd == "tab") { int t; is >> t; eng.ui().setTab(t); }
     else if (cmd == "importsave") {   // importsave file: as the app does with a chosen save file

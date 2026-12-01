@@ -80,6 +80,11 @@ class GameData {
   bool itemIsReal(int id) const { return id > 0 && id < kNumItems && !itemNames_[id].empty() && itemNames_[id] != "Null"; }
   bool enemyIsReal(int id) const { return id > 0 && id < kNumEnemies && !enemyNames_[id].empty(); }
   bool enemyIsBoss(int id) const;
+  // The compendium: an enemy (any entry of its name) the game lets you fight at all (not a
+  // party ally or an unused entry), and one whose every chance has passed for good.
+  bool enemyInGame(int id) const;
+  bool enemyMissable(int id) const;   // can vanish (then meeting it is enough)
+  bool enemyGone(int id) const;       // vanished, as things stand now
   // The same enemy listed more than once shares one kind: the id of its first entry (0 if none).
   int enemyKind(int id) const { return id > 0 && id < (int)enemyKind_.size() ? enemyKind_[id] : 0; }   // the enemy table's boss flag (no running away)
   const Font& font() const { return font_; }

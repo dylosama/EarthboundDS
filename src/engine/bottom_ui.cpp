@@ -3059,13 +3059,13 @@ void BottomUI::drawList(Canvas& c, bool items) {
     }
     int n = 0;
     for (int i = 1; i < total; i++) {
-      bool real = items ? g_.itemIsReal(i) : g_.enemyIsReal(i) && (int)g_.enemyIsBoss(i) == pass && rep[i] == i;
+      bool real = items ? g_.itemIsReal(i) : g_.enemyIsReal(i) && (int)g_.enemyIsBoss(i) == pass && rep[i] == i && t_.kindListed(g_, i);
       if (!real) continue;
       int x = 6 + (n % cols) * tw, y = top + 4 + cy + (n / cols) * th - sc;
       if (i == sel) { selY = cy + (n / cols) * th; selH = th; }
       n++;
       if (y + th <= top || y >= bottom) continue;
-      bool have = items ? (bool)t_.itemsHeld[i] : (bool)t_.enemiesSeen[i];
+      bool have = items ? (bool)t_.itemsHeld[i] : t_.kindDone(g_, i);   // (met counts for one that can vanish)
       bool shadow = !items && !have && met(i);
       bool on = i == sel;
       c.panel(x + 1, y + 1, tw - 2, th - 2, have || shadow ? 0x2c2846 : 0x1a1730, on ? kCursor : have ? 0x5a547a : 0x34304a);
@@ -3126,12 +3126,14 @@ void BottomUI::drawStats(Canvas& c) {
   guide_.counts(t_, md, mt, sd, st);
   int sanct = 0;
   for (auto& p : t_.heard) sanct += p.rfind("recordedthemelodyof", 0) == 0;   // the game's own melody lines
+  int compDone, compTotal;
+  t_.compendium(g_, compDone, compTotal);
   struct Row { const char* label; int v, m; uint32_t colr; } rows[] = {
       {"Story", md, mt, col::mainC},
       {"Side quests", sd, st, col::sideC},
       {"Melodies", sanct, 8, col::accent},
       {"Items found", t_.itemsHeldCount(g_), g_.realItemCount(), col::ok},
-      {"Enemies met", t_.enemiesSeenCount(g_), g_.realEnemyCount(), col::hpLow},
+      {"Enemies", compDone, compTotal, col::hpLow},
   };
   int totV = 0, totM = 0;
   for (auto& r : rows) {
@@ -3163,7 +3165,7 @@ void BottomUI::drawStats(Canvas& c) {
 }
 
 void BottomUI::drawSettings(Canvas& c) {
-  static const char* pages[5] = {"Options", "Controls", "Cheats", "Save file", "Testing"};
+  static const char* pages[6] = {"Options", "Controls", "Cheats", "Achievements", "Save file", "Testing"};
   int np = setPages();
   if (settingsPage_ >= np) settingsPage_ = 0;
   for (int i = 0; i < np; i++) {
@@ -3176,7 +3178,8 @@ void BottomUI::drawSettings(Canvas& c) {
   int top = kContentY + 24;
   if (settingsPage_ == 1) { drawControls(c); return; }
   if (settingsPage_ == 2) { drawCheats(c, top); return; }
-  if (settingsPage_ == 3) {   // bring in a save from another playthrough
+  if (settingsPage_ == 3) { drawAchievements(c, top); return; }
+  if (settingsPage_ == 4) {   // bring in a save from another playthrough
     c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
     c.text(12, top + 8, "Import a save file", col::accent);
     int lines = c.textWrap(12, top + 26, c.w() - 24,
@@ -3187,7 +3190,7 @@ void BottomUI::drawSettings(Canvas& c) {
     drawImport(c, 40, top + 26 + lines * 13 + 14, c.w() - 80, col::text);
     return;
   }
-  if (settingsPage_ == 4) {   // development builds only
+  if (settingsPage_ == 5) {   // development builds only
     c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
     c.text(12, top + 8, "Test save states", col::accent);
     c.textWrap(12, top + 26, c.w() - 24, "Snapshots of the whole game for testing. Load one from here, or from the title screen to skip the opening. They do not replace your real save.", col::dim);
@@ -3296,7 +3299,69 @@ void BottomUI::drawCheats(Canvas& c, int top) {
   }
 }
 
+// Settings > Achievements: RetroAchievements sign-in and this game's set.
+void BottomUI::drawAchievements(Canvas& c, int top) {
+  c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
+  c.text(12, top + 6, "RetroAchievements", col::accent);
+  if (!ach_) return;
+  using St = Achievements::State;
+  St st = ach_->state();
+  // the button on the right of the heading: sign in, or sign out (tap twice)
+  bool signedIn = st == St::SignedIn;
+  std::string bl = st == St::SigningIn ? "" : !signedIn ? "Sign in" : now_ < raOutArmUntil_ ? "Tap to confirm" : "Sign out";
+  if (!bl.empty()) {
+    int bw = c.textWidth(bl) + 24, bx = c.w() - 12 - bw;
+    c.panel(bx, top + 4, bw, 22, signedIn ? col::bg2 : col::panelHi, signedIn ? col::dim : col::accent);
+    c.text(bx + 12, top + 8, bl, signedIn && now_ >= raOutArmUntil_ ? col::text : col::accent);
+    hit(bx, top + 2, bw, 26, HRa, signedIn ? 1 : 0);
+  }
+  int y = top + 30;
+  if (st == St::Off || st == St::Failed) {
+    if (st == St::Failed) {
+      c.textWrap(12, y, c.w() - 24, "Couldn't sign in: " + ach_->message(), col::hpLow);
+      y += 30;
+    }
+    y += 13 * c.textWrap(12, y, c.w() - 24,
+        "Earn this game's achievements from retroachievements.org as you play. Sign in with your own "
+        "account (it's free to make one on their site). Only the sign-in token the site gives back is "
+        "kept on this device, never your password.", col::text);
+    c.textWrap(12, y + 10, c.w() - 24,
+        "Softcore mode: save states and cheats are allowed, so unlocks count as softcore on the site. "
+        "Unlocks need an internet connection; any made offline are sent once you're back online.", col::dim);
+    return;
+  }
+  if (st == St::SigningIn) { c.text(12, y, "Signing in as " + ach_->user() + "...", col::dim); return; }
+  c.text(12, y, "Signed in as " + ach_->user() + " (softcore)", col::text);
+  y += 15;
+  if (!ach_->message().empty()) { y += 13 * c.textWrap(12, y, c.w() - 24, ach_->message(), col::hpLow); y += 2; }
+  if (!ach_->gameLoaded()) { c.text(12, y, ach_->message().empty() ? "Loading this game's achievements..." : "", col::dim); return; }
+  c.text(12, y, fmt("%d of %d unlocked   %d of %d points", ach_->unlocked(), ach_->total(), ach_->pointsUnlocked(), ach_->pointsTotal()), col::accent);
+  y += 17;
+  const auto& l = ach_->list();
+  const int rowH = 30, bottom = c.h() - 4, listTop = y;
+  c.setClip(0, listTop, c.w(), bottom);
+  int oy = listTop - raScroll_;
+  for (int i = 0; i < (int)l.size(); i++) {
+    int yy = oy + i * rowH;
+    if (yy + rowH < listTop || yy > bottom) continue;
+    const auto& e = l[i];
+    c.panel(6, yy, c.w() - 12, rowH - 2, col::bg2, e.unlocked ? col::ok : 0x3a3458);
+    std::string pts = fmt("%d", e.points);
+    int pw = c.textWidth(pts);
+    c.text(c.w() - 14 - pw, yy + 1, pts, e.unlocked ? col::accent : col::dim);
+    c.setClip(12, std::max(listTop, yy), c.w() - 20 - pw, std::min(bottom, yy + rowH));
+    c.text(12, yy + 1, (e.unlocked ? "* " : "") + e.title, e.unlocked ? col::ok : col::text);
+    std::string d = e.progress.empty() || e.unlocked ? e.desc : e.desc + "  (" + e.progress + ")";
+    c.text(12, yy + 14, d, col::dim);
+    c.setClip(0, listTop, c.w(), bottom);
+  }
+  raMax_ = std::max(0, (int)l.size() * rowH - (bottom - listTop));
+  raScroll_ = std::clamp(raScroll_, 0, raMax_);
+  c.resetClip();
+}
+
 int* BottomUI::scrollVar() {
+  if (tab_ == TabSettings && settingsPage_ == 3) return &raScroll_;
   if (tab_ == TabAdventure) return advPage_ == 0 ? &advScroll_ : advPage_ == 1 && photoOpen_ < 0 ? &albumScroll_ : nullptr;
   if (tab_ == TabStats && statsPage_ > 0 && statsPage_ < 3) return &listScroll_[statsPage_ - 1];
   return nullptr;
@@ -3359,7 +3424,13 @@ void BottomUI::tap(int x, int y) {
         }
         break;
       }
-      case HSetPage: settingsPage_ = h.arg; importArmUntil_ = 0; break;
+      case HSetPage: settingsPage_ = h.arg; importArmUntil_ = raOutArmUntil_ = 0; break;
+      case HRa:
+        if (!ach_) break;
+        if (h.arg == 0) ach_->askLogin();
+        else if (now_ < raOutArmUntil_) { ach_->logout(); raOutArmUntil_ = 0; }
+        else raOutArmUntil_ = now_ + 240;   // 4 s to confirm
+        break;
       case HImport:
         if (now_ < importArmUntil_) { importReq_ = true; importArmUntil_ = 0; }
         else { importArmUntil_ = now_ + 240; importMsgUntil_ = 0; }   // 4 s to confirm

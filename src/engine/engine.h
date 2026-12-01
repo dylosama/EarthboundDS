@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "achievements.h"
 #include "album.h"
 #include "bottom_ui.h"
 #include "patches.h"
@@ -80,6 +81,7 @@ class Engine {
   BottomUI& ui() { return ui_; }
   WorldMap& worldMap() { return map_; }
   Album& album() { return album_; }
+  Achievements& achievements() { return ach_; }
   // Worst time (ms) in each part of a frame since the last call: emulation, map capture, bottom screen.
   void takeTimes(double& emu, double& capture, double& ui) { emu = timeEmu_; capture = timeCapture_; ui = timeUi_; timeEmu_ = timeCapture_ = timeUi_ = 0; }
   bool loadState(const std::string& path);
@@ -230,6 +232,8 @@ class Engine {
   // The photographer: his "fuzzy pickles" line arms a watch that keeps the last clean
   // frame before his flash; the photo's own flag turning on puts that frame in the album.
   Album album_;
+  Achievements ach_;
+  void drawAchievement();   // the RetroAchievements pop-up, top right of the top screen
   void trackPhotos(bool printedNow);
   int photoArm_ = 0;
   bool photoFrozen_ = false, photoHave_ = false, photoMaskOk_ = false;

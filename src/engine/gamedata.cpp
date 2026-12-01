@@ -298,6 +298,55 @@ uint32_t GameData::money() const { return rd32(ram_ + kMoney); }
 uint32_t GameData::bank() const { return rd32(ram_ + kBank); }
 int GameData::posX() const { return rd16(ram_ + kPosX); }
 int GameData::posY() const { return rd16(ram_ + kPosY); }
+// Every enemy entry some battle can bring: the map's spawn groups and the scripted battles
+// (text code 1F 23), worked out from the game's placement and battle-group tables.
+static const uint8_t kFightable[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 195, 209, 210, 211, 212, 214, 216, 218, 222, 223, 224, 225, 226, 227, 228};
+// Enemies that spawn only while an event flag is clear (the map switches its spawn list once
+// it is set) or only in a place you cannot go back to. Flag -1: Magicant (gone once Ness has
+// Teleport beta, learned as it ends); 75: Moonside (gone once Mani Mani falls).
+struct GoneRule { int id, flag; };
+static const GoneRule kGone[] = {
+    {13, 126}, {85, 126},                                  // the base under the stone circle
+    {30, 71}, {76, 71}, {77, 71}, {78, 71}, {98, 71}, {108, 71}, {122, 71}, {157, 71}, {158, 71},   // Threed's night
+    {38, 282}, {56, 282},                                  // the gold mine
+    {48, 17}, {72, 17},                                    // the Pyramid
+    {124, 75},                                             // Moonside
+    {17, -1}, {44, -1}, {97, -1}, {115, -1}, {138, -1}, {195, -1},   // Magicant
+};
+
+bool GameData::enemyInGame(int id) const {
+  int k = enemyKind(id);
+  if (!k) return false;
+  for (uint8_t f : kFightable) if (enemyKind(f) == k) return true;
+  return false;
+}
+
+static const GoneRule* goneRule(int id) {
+  for (auto& r : kGone) if (r.id == id) return &r;
+  return nullptr;
+}
+
+bool GameData::enemyMissable(int id) const {
+  int k = enemyKind(id);
+  for (uint8_t f : kFightable) if (enemyKind(f) == k && goneRule(f)) return true;
+  return false;
+}
+
+bool GameData::enemyGone(int id) const {
+  int k = enemyKind(id);
+  if (!k || !ram_) return false;
+  bool any = false;
+  for (uint8_t f : kFightable) {
+    if (enemyKind(f) != k) continue;
+    any = true;
+    const GoneRule* r = goneRule(f);
+    if (!r) return false;   // some entry of it can still be met
+    bool gone = r->flag < 0 ? (teleportKnown() & 2) != 0 : eventFlag(r->flag);
+    if (!gone) return false;
+  }
+  return any;
+}
+
 bool GameData::eventFlag(int n) const { return n > 0 && (ram_[kEventFlags + ((n - 1) >> 3)] >> ((n - 1) & 7)) & 1; }
 
 CharInfo GameData::character(int id) const {

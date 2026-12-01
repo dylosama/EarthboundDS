@@ -11,10 +11,23 @@ add_library(lakesnes STATIC ${LAKESNES})
 target_include_directories(lakesnes PUBLIC third_party/lakesnes)
 target_compile_options(lakesnes PRIVATE -w)
 
+# RetroAchievements (rcheevos, MIT): the runtime, the web API and ROM hashing (cartridge
+# games only: no disc, zip or encrypted formats).
+file(GLOB RCHEEVOS CONFIGURE_DEPENDS third_party/rcheevos/src/rapi/*.c third_party/rcheevos/src/rcheevos/*.c)
+list(APPEND RCHEEVOS
+  third_party/rcheevos/src/rc_client.c third_party/rcheevos/src/rc_compat.c
+  third_party/rcheevos/src/rc_util.c third_party/rcheevos/src/rc_version.c
+  third_party/rcheevos/src/rhash/hash.c third_party/rcheevos/src/rhash/hash_rom.c
+  third_party/rcheevos/src/rhash/md5.c)
+add_library(rcheevos STATIC ${RCHEEVOS})
+target_include_directories(rcheevos PUBLIC third_party/rcheevos/include)
+target_compile_definitions(rcheevos PUBLIC RC_DISABLE_LUA RC_HASH_NO_DISC RC_HASH_NO_ZIP RC_HASH_NO_ENCRYPTED)
+target_compile_options(rcheevos PRIVATE -w)
+
 file(GLOB ENGINE CONFIGURE_DEPENDS src/engine/*.cpp)
 add_library(ebengine STATIC ${ENGINE})
 target_include_directories(ebengine PUBLIC src/engine)
-target_link_libraries(ebengine PUBLIC lakesnes)
+target_link_libraries(ebengine PUBLIC lakesnes rcheevos)
 
 # Dev tools also build for Android (EBT_TOOLS=ON) so they can run on the device over adb.
 option(EBT_TOOLS "Build the dev tools on Android" OFF)

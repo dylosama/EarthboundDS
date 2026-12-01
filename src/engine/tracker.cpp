@@ -31,6 +31,28 @@ bool Tracker::kindSeen(const GameData& g, int id) const {
   return false;
 }
 
+bool Tracker::kindDone(const GameData& g, int id) const {
+  if (kindSeen(g, id)) return true;
+  if (!g.enemyMissable(id)) return false;
+  int k = g.enemyKind(id);
+  for (auto& p : fought) if (p.second > 0 && g.enemyKind(p.first) == k) return true;
+  return false;
+}
+
+bool Tracker::kindListed(const GameData& g, int id) const {
+  return kindDone(g, id) || (g.enemyInGame(id) && !g.enemyGone(id));
+}
+
+void Tracker::compendium(const GameData& g, int& done, int& total) const {
+  done = total = 0;
+  for (int i = 1; i < kNumEnemies; i++) {
+    if (!g.enemyIsReal(i) || g.enemyKind(i) != i) continue;   // one per name
+    if (!kindListed(g, i)) continue;
+    total++;
+    done += kindDone(g, i);
+  }
+}
+
 int Tracker::enemiesSeenCount(const GameData& g) const {
   int n = 0;
   std::bitset<kNumEnemies> kinds;   // an enemy the table lists twice counts once

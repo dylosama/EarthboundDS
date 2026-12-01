@@ -16,6 +16,7 @@ namespace ebt {
 //   flags:<hex>,<hex>,...  (every one of these game flags set: presents opened, photos taken)
 //   photos:<n>             (the photographer has taken n pictures)
 //   items:<name>,<name>,... (has held every one of these items)
+//   compendium:            (every enemy still listed in the compendium beaten or met)
 struct Cond {
   std::string kind, arg;   // for text, arg is the normalised phrase (lowercase letters/digits)
 };
