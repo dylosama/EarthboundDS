@@ -11,11 +11,11 @@ game is a patch applied in memory only.
 Status: **beta 0.1**.
 
 [<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png"
-      alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/dylosama/Earthbound-DS)
+      alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/dylosama/EarthboundDS)
 
 Add it to [Obtainium](https://github.com/ImranR98/Obtainium) on the Thor and new
 versions arrive as updates: tap the badge there, or add
-`https://github.com/dylosama/Earthbound-DS` in Obtainium by hand.
+`https://github.com/dylosama/EarthboundDS` in Obtainium by hand.
 
 ## What it does
 
