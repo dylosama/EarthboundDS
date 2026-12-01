@@ -73,7 +73,15 @@ static void ppu_prepareLine(Ppu* ppu, int y);
 static void ppu_evaluateSprites(Ppu* ppu, int line);
 static uint16_t ppu_getVramRemap(Ppu* ppu);
 
+// Bit 7-i of a byte in byte i (see ppu_getPixelForBgLayer). Filled once, by ppu_init.
+static uint64_t planeSpread[256];
+
 Ppu* ppu_init(Snes* snes) {
+  for(int v = 0; v < 256; v++) {
+    uint64_t s = 0;
+    for(int i = 0; i < 8; i++) s |= (uint64_t)((v >> (7 - i)) & 1) << (8 * i);
+    planeSpread[v] = s;
+  }
   Ppu* ppu = malloc(sizeof(Ppu));
   ppu->snes = snes;
   ppu->wideExtra = 0;
@@ -427,16 +435,14 @@ static void ppu_handlePixel(Ppu* ppu, int x, int y) {
 // Same result as ppu_getPixel for lines ppu_prepareLine fully covered (lineFast): every
 // enabled BG layer comes from its line buffer, so each layer test is a couple of lookups.
 static int ppu_getPixelFast(Ppu* ppu, int x, bool sub, int* r, int* g, int* b) {
-  int actMode = ppu->mode == 1 && ppu->bg3priority ? 8 : ppu->mode;
   int xi = x + PPU_WIDE_MAX;
   int layer = 5, pixel = 0;
-  int n = layerCountPerMode[actMode];
+  int s = sub ? 1 : 0;
+  int n = ppu->fastN[s];
   for(int i = 0; i < n; i++) {
-    int curLayer = layersPerMode[actMode][i];
-    Layer* ly = &ppu->layer[curLayer];
-    if(!(sub ? ly->subScreenEnabled : ly->mainScreenEnabled)) continue;
-    if((sub ? ly->subScreenWindowed : ly->mainScreenWindowed) && ppu->winAny[curLayer] && ppu->winLine[curLayer][xi]) continue;
-    int curPriority = prioritysPerMode[actMode][i];
+    int curLayer = ppu->fastLayer[s][i];
+    if(ppu->fastWin[s][i] && ppu->winLine[curLayer][xi]) continue;
+    int curPriority = ppu->fastPrio[s][i];
     int v;
     if(curLayer < 4) {
       v = ppu->bgLine[curLayer][xi];
@@ -448,7 +454,7 @@ static int ppu_getPixelFast(Ppu* ppu, int x, bool sub, int* r, int* g, int* b) {
     }
     if(v > 0) { pixel = v; layer = curLayer; break; }
   }
-  if(ppu->directColor && layer < 4 && bitDepthsPerMode[actMode][layer] == 8) {
+  if(ppu->fastDirect && layer < 4 && bitDepthsPerMode[ppu->mode == 1 && ppu->bg3priority ? 8 : ppu->mode][layer] == 8) {
     *r = ((pixel & 0x7) << 2) | ((pixel & 0x100) >> 7);
     *g = ((pixel & 0x38) >> 1) | ((pixel & 0x200) >> 8);
     *b = ((pixel & 0xc0) >> 3) | ((pixel & 0x400) >> 8);
@@ -635,13 +641,17 @@ static int ppu_getPixelForBgLayer(Ppu* ppu, int x, int y, int layer, bool priori
     uint16_t p3 = bitDepth > 4 ? ppu->vram[(base + 16) & 0x7fff] : 0;
     uint16_t p4 = bitDepth > 4 ? ppu->vram[(base + 24) & 0x7fff] : 0;
     int paletteSize = bitDepth > 4 ? 256 : bitDepth > 2 ? 16 : 4;
+    // Planar to one byte per pixel, eight at a time: planeSpread[v] puts bit 7-i of v in
+    // byte i (the leftmost pixel first); a flipped tile reads its bytes backwards.
+    uint64_t px8 = planeSpread[p1 & 0xff] | planeSpread[p1 >> 8] << 1
+                 | planeSpread[p2 & 0xff] << 2 | planeSpread[p2 >> 8] << 3
+                 | planeSpread[p3 & 0xff] << 4 | planeSpread[p3 >> 8] << 5
+                 | planeSpread[p4 & 0xff] << 6 | planeSpread[p4 >> 8] << 7;
+    if(hflip) px8 = __builtin_bswap64(px8);
+    int palBase = paletteSize * paletteNum;
     for(int i = 0; i < 8; i++) {
-      int col = hflip ? i : 7 - i;
-      int pixel = ((p1 >> col) & 1) | (((p1 >> (8 + col)) & 1) << 1)
-                | (((p2 >> col) & 1) << 2) | (((p2 >> (8 + col)) & 1) << 3)
-                | (((p3 >> col) & 1) << 4) | (((p3 >> (8 + col)) & 1) << 5)
-                | (((p4 >> col) & 1) << 6) | (((p4 >> (8 + col)) & 1) << 7);
-      bc->pix[i] = pixel == 0 ? 0 : paletteSize * paletteNum + pixel;
+      int pixel = (int)((px8 >> (8 * i)) & 0xff);
+      bc->pix[i] = pixel == 0 ? 0 : palBase + pixel;
     }
   }
   if(bc->prio != (priority ? 1 : 0)) return 0;
@@ -761,6 +771,23 @@ static void ppu_prepareLine(Ppu* ppu, int y) {
   bool simpleMode = m == 0 || m == 1 || m == 3;
   int layers = m == 0 ? 4 : m == 1 ? 3 : 2;
   ppu->lineFast = simpleMode;
+  if(simpleMode) {   // the layer lists ppu_getPixelFast walks (registers hold still for the whole line)
+    int actMode = m == 1 && ppu->bg3priority ? 8 : m;
+    for(int s = 0; s < 2; s++) {
+      int k = 0;
+      for(int i = 0; i < layerCountPerMode[actMode]; i++) {
+        int cl = layersPerMode[actMode][i];
+        Layer* lr = &ppu->layer[cl];
+        if(!(s ? lr->subScreenEnabled : lr->mainScreenEnabled)) continue;
+        ppu->fastLayer[s][k] = cl;
+        ppu->fastPrio[s][k] = prioritysPerMode[actMode][i];
+        ppu->fastWin[s][k] = (s ? lr->subScreenWindowed : lr->mainScreenWindowed) && ppu->winAny[cl];
+        k++;
+      }
+      ppu->fastN[s] = k;
+    }
+    ppu->fastDirect = ppu->directColor;
+  }
   for(int l = 0; l < 4; l++) {
     BgLayer* bl = &ppu->bgLayer[l];
     ppu->bgLineOk[l] = simpleMode && l < layers && !(bl->mosaicEnabled && ppu->mosaicSize > 1) &&

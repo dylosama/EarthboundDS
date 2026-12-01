@@ -249,9 +249,7 @@ void BottomUI::drawScreen(Canvas& c, uint64_t frame) {
   if (screen_ == Screen::PowerOff) { drawPowerOff(c); return; }
   if (screen_ == Screen::Defeated) { drawDefeated(c, frame); return; }
   // checkerboard backdrop
-  c.clear(col::bg);
-  for (int y = 0; y < c.h(); y += 12)
-    for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, col::bg2);
+  c.checker(col::bg, col::bg2, 12);
 
   static const char* names[TabCount] = {"Party", "Goods", "Map", "Adventure", "Stats", "Settings"};
   for (int i = 0; i < TabCount; i++) {
@@ -613,9 +611,7 @@ void BottomUI::drawSwirl(Canvas& c, double reveal) {
 // gained and the stats that went up. It fills in as the game hands them out.
 void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
   const BattleView& b = battle_;
-  c.clear(0x0e0b1c);
-  for (int y = 0; y < c.h(); y += 12)
-    for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
+  c.checker(0x0e0b1c, 0x161130, 12);
   // the game's own YOU WON! (its blue letters, as it types them), else the same words in its blue
   int bob = (int)((frame / 20) % 2);
   if (winImg_.w && winImg_.h) {
@@ -1012,9 +1008,7 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
   if (preBattle_ == 2) { swirlT_--; drawSwirl(c, 0); c.blendAll(0, 150); return; }
   trackDefeats(b);
   if (b.won) { drawVictory(c, frame); drawDefeats(c, true); return; }
-  c.clear(0x0e0b1c);
-  for (int y = 0; y < c.h(); y += 12)
-    for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
+  c.checker(0x0e0b1c, 0x161130, 12);
   if (pressedTimer_ > 0) pressedTimer_--;
 
   int members[4], m = 0;
@@ -1458,9 +1452,7 @@ void BottomUI::drawItemCard(Canvas& c, int x, int y, int w, int h, int id) {
 }
 
 void BottomUI::drawMenuScreen(Canvas& c, uint64_t frame) {
-  c.clear(0x0e0b1c);
-  for (int y = 0; y < c.h(); y += 12)
-    for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
+  c.checker(0x0e0b1c, 0x161130, 12);
   if (pressedTimer_ > 0) pressedTimer_--;
   // Just the choices: tap one to pick it (the Thor's own buttons still move and cancel).
   if (menu_.goods) {
@@ -1621,9 +1613,7 @@ void BottomUI::drawChoicePopup(Canvas& c, uint64_t frame) {
 
 // After "End" on the phone: the original wants the console switched off. Offer the reset.
 void BottomUI::drawPowerOff(Canvas& c) {
-  c.clear(0x0e0b1c);
-  for (int y = 0; y < c.h(); y += 12)
-    for (int x = ((y / 12) & 1) * 12; x < c.w(); x += 24) c.fill(x, y, 12, 12, 0x161130);
+  c.checker(0x0e0b1c, 0x161130, 12);
   std::string a = powerOffSaved_ ? "Your game is saved." : "The game is waiting.";
   std::string b = "The original game waits here for the power switch.";
   c.text((c.w() - c.textWidth(a, 2)) / 2, 70, a, kCursor, 2);

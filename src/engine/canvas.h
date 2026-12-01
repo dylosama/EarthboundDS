@@ -43,6 +43,8 @@ class Canvas {
   void resetClip() { cx0_ = 0; cy0_ = 0; cx1_ = w_; cy1_ = h_; }
 
   void clear(uint32_t c);
+  // The whole canvas as a checkerboard of cell-sized squares, b on a (a in the top-left).
+  void checker(uint32_t a, uint32_t b, int cell);
   void blendAll(uint32_t c, int a256) {   // mix every pixel towards c (a256 = 0..256)
     for (uint32_t& p : px_) {
       uint32_t r = ((p >> 16 & 255) * (256 - a256) + (c >> 16 & 255) * a256) >> 8;

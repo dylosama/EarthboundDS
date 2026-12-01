@@ -165,6 +165,10 @@ struct Ppu {
   uint8_t winEdges[2][3][240];       // [2] = the line had that window in use and not empty
   uint8_t winEdgesPrev[2][3][240];
   bool lineFast;
+  // for lineFast lines: the layers main [0] and sub [1] screen can show, in priority order
+  int fastN[2];
+  uint8_t fastLayer[2][12], fastPrio[2][12], fastWin[2][12];
+  bool fastDirect;
   bool skipRender;   // draw nothing (frames that are never shown)
   uint8_t briLut[32];
   int briLutFor;

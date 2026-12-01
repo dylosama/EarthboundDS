@@ -6,11 +6,28 @@ namespace ebt {
 
 void Canvas::clear(uint32_t c) { std::fill(px_.begin(), px_.end(), c); if (audit_) std::fill(audit_->owner.begin(), audit_->owner.end(), -1); }
 
+// Same picture as clear(a) and a fill(x, y, cell, cell, b) per square, in one pass: each
+// band's first row is drawn and the rest of the band copies it.
+void Canvas::checker(uint32_t a, uint32_t b, int cell) {
+  clear(a);
+  if (cx0_ > 0 || cy0_ > 0 || cx1_ < w_ || cy1_ < h_ || cell <= 0) {
+    for (int y = 0; y < h_; y += cell)
+      for (int x = ((y / cell) & 1) * cell; x < w_; x += 2 * cell) fill(x, y, cell, cell, b);
+    return;
+  }
+  for (int y = 0; y < h_; y++) {
+    uint32_t* row = px_.data() + (size_t)y * w_;
+    if (y % cell) { std::copy(row - w_, row, row); continue; }
+    for (int x = ((y / cell) & 1) * cell; x < w_; x += 2 * cell)
+      std::fill(row + x, row + std::min(x + cell, w_), b);
+  }
+}
+
 void Canvas::fill(int x, int y, int w, int h, uint32_t c) {
   int x0 = std::max({x, cx0_, 0}), y0 = std::max({y, cy0_, 0});
   int x1 = std::min({x + w, cx1_, w_}), y1 = std::min({y + h, cy1_, h_});
-  for (int yy = y0; yy < y1; yy++)
-    for (int xx = x0; xx < x1; xx++) px_[yy * w_ + xx] = c;
+  if (x1 > x0)
+    for (int yy = y0; yy < y1; yy++) std::fill_n(px_.data() + (size_t)yy * w_ + x0, x1 - x0, c);
   // tests: what is painted over is hidden (a pop-up over a tab), not text on text
   if (audit_ && !inText_ && w * h > 4)
     for (int yy = y0; yy < y1; yy++)
