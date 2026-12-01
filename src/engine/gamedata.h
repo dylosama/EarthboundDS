@@ -64,6 +64,11 @@ class GameData {
   // Decodes a game text script (dictionary words expanded, control codes dropped).
   std::string decodeScript(size_t fileOffset, int maxBytes = 400, bool trim = true) const;
   int realItemCount() const { return realItems_; }
+  // Items Stats > Items counts: one entry per name (the six Lucky sandwiches are one), and only
+  // ones a playthrough can give (shops, presents, drops, gifts); the rest join once held.
+  int itemRep(int id) const { return id > 0 && id < kNumItems ? itemRep_[id] : 0; }
+  bool itemObtainable(int id) const;
+  bool itemGroupObtainable(int rep) const { return rep > 0 && rep < kNumItems && groupObtainable_[rep]; }
   int realEnemyCount() const { return realEnemies_; }
   // A PSI ability (the PSI table's index, as battle PSI menus store it) as the game names
   // it with its level letter, e.g. "PSI Fire [" (the font draws [ \ ] ^ _ as alpha..omega).
@@ -146,6 +151,8 @@ class GameData {
   std::vector<TeleportDest> teleports_;
   std::vector<std::string> itemNames_, enemyNames_;
   int realItems_ = 0, realEnemies_ = 0;
+  int itemRep_[kNumItems] = {};
+  bool groupObtainable_[kNumItems] = {};
   std::vector<int> enemyKind_;
   Font font_;
   struct Door { int sx, sy, dx, dy; };   // world pixels: where the door is, where it leads

@@ -37,6 +37,7 @@ struct Settings {
   bool cheatWater = false;     // full walking speed in water
   bool cheatToolbox = false;   // broken items go to a toolbox (Escargo Express storage)
   bool cheatNoDadCall = false; // Dad never calls to suggest a break
+  bool cheatTeleport = false;  // Travel spins like Teleport beta: no long run needed
   bool mapHintDone = false;    // the Map tab's "Flags show where to go" line was dismissed
   bool tourDone = false;       // the first-start cards on what this screen offers were shown
 };
@@ -369,11 +370,13 @@ class BottomUI {
   const Album* album_ = nullptr;
   Achievements* ach_ = nullptr;
   int raScroll_ = 0, raMax_ = 0;
+  int cheatScroll_ = 0, cheatMax_ = 0;
   uint64_t raOutArmUntil_ = 0;
   int albumScroll_ = 0, albumMax_ = 0, photoOpen_ = -1;
   std::vector<uint32_t> photoBig_;   // the open photo, as drawn
   int photoBigOf_ = -1;
-  std::vector<uint32_t> mapPhoto(int spot, int w, int h, int scale) const;   // a spot seen on the explored map
+  std::vector<uint32_t> mapPhoto(int spot, int w, int h, int scale, int* seenPct = nullptr) const;
+  int photoSeen_ = 0;   // a spot seen on the explored map
   Journal journal_;
   int jPage_ = 0, jInk_ = 0;
   uint64_t jClearArm_ = 0;

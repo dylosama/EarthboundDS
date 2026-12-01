@@ -28,7 +28,10 @@ struct Tracker {
   void update(const GameData& g);    // call once per game frame
   bool load(const std::string& path);
   bool save(const std::string& path, bool later = false);   // later: on the background writer
-  int itemsHeldCount(const GameData& g) const;
+  int itemsHeldCount(const GameData& g) const;   // per name (see GameData::itemRep)
+  int itemsTotal(const GameData& g) const;       // what 100% means: obtainable, or already held
+  bool itemGroupHeld(const GameData& g, int id) const;
+  bool itemListed(const GameData& g, int id) const;   // one Stats > Items square per name
   int enemiesSeenCount(const GameData& g) const;
   bool kindSeen(const GameData& g, int id) const;
   // The compendium: an entry is done when beaten (or, for an enemy that can vanish, met);

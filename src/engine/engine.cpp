@@ -51,6 +51,7 @@ static Settings readSettings(const std::string& path) {
     else if (k == "cheatWater") s.cheatWater = v;
     else if (k == "cheatToolbox") s.cheatToolbox = v;
     else if (k == "cheatNoDadCall") s.cheatNoDadCall = v;
+    else if (k == "cheatTeleport") s.cheatTeleport = v;
     else if (k == "mapHintDone") s.mapHintDone = v;
     else if (k == "tourDone") s.tourDone = v;
   }
@@ -61,7 +62,7 @@ static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
     << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom
-    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\ncheatNoDadCall " << s.cheatNoDadCall << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
+    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\ncheatNoDadCall " << s.cheatNoDadCall << "\ncheatTeleport " << s.cheatTeleport << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
   writeFileAtomicLater(path, f.str());
 }
 
@@ -403,6 +404,13 @@ MenuView Engine::readMenu() {
 // then close them, so the game makes the change itself. Each step waits for the menu it
 // needs; steps whose menu never appears (no "Who?" with one member) are skipped.
 void Engine::driveEquip() {
+  // The cheat's borrowed Teleport beta: the game reads it all through the spin, so it is
+  // given back only once the party has landed somewhere else (or after 15 s, whatever happened).
+  if (tempBeta_ && equipSteps_.empty() &&
+      ((std::abs(game_.posX() - betaFromX_) + std::abs(game_.posY() - betaFromY_) > 256 && fieldIdle()) || frame_ - betaAt_ > 900)) {
+    snes_->ram[0x9839] &= ~8;
+    tempBeta_ = false;
+  }
   int travel = ui_.takeTravelRequest();
   if (travel >= 0 && equipSteps_.empty()) startTravel(travel);
   EquipRequest r = ui_.takeEquipRequest();
@@ -1319,6 +1327,19 @@ void Engine::trackPhotos(bool printedNow) {
       }
   }
   photoMask_ = mask; photoMaskOk_ = true;
+  // A photo taken before the album kept them (an imported or older save) has no picture: the
+  // next time the party stands at its spot, free on the field, that scene is filed instead.
+  if (photoArm_ == 0 && (frame_ & 15) == 0 && mask) {
+    int px = game_.posX(), py = game_.posY();
+    for (int i = 0; i < 32 && i < (int)spots.size(); i++)
+      if ((mask >> i & 1) && !album_.get(i) && std::abs(px - spots[i].x) < 40 && std::abs(py - spots[i].y) < 40) {
+        const Ppu* ppu = snes_->ppu;
+        if (ppu->forcedBlank || ppu->brightness < 15 || fadeMix_ > 8 || !fieldIdle()) break;
+        album_.put(i, top_.data(), topW_, 224);
+        ui_.toast("Photo filled in", "An old photo from before your album now shows this spot in the album.");
+        break;
+      }
+  }
 }
 
 // Travel (Map tab): PSI Teleport through the game's own menus: PSI, Ness, Teleport alpha,
@@ -1335,7 +1356,15 @@ void Engine::startTravel(int dest) {
   int users = 0;
   for (int s = 0; s < kMaxParty; s++) { int id = game_.partyMember(s); users += id == 1 || id == 2 || id == 4; }
   if (users > 1) equipSteps_.push_back("who");
-  std::string tele = game_.psiLabel(game_.teleportKnown() & 1 ? 51 : 52);   // Teleport alpha (else beta)
+  // Cheat "Easy teleport": Teleport alpha needs a long, clear run and crashes into whatever is
+  // in the way. With it on, Ness uses beta's spin instead, which needs only a little room: its "known" bit is set
+  // just while the game's PSI menu is driven, and cleared again once the choice is made.
+  bool beta = !(game_.teleportKnown() & 1);
+  if (ui_.settings().cheatTeleport && !(game_.teleportKnown() & 2)) {
+    snes_->ram[0x9839] |= 8; tempBeta_ = beta = true;
+    betaAt_ = frame_; betaFromX_ = game_.posX(); betaFromY_ = game_.posY();
+  }
+  std::string tele = game_.psiLabel(beta ? 52 : 51);   // Teleport alpha (else beta)
   if (tele.rfind("PSI ", 0) == 0) tele.erase(0, 4);   // the field list names it without "PSI"
   equipSteps_.push_back(tele);
   equipSteps_.push_back(ds[dest].name);
@@ -1823,6 +1852,7 @@ bool Engine::loadState(const std::string& path) {
   auto st = readFile(path);
   bool ok = !st.empty() && snes_loadState(snes_, st.data(), (int)st.size());
   if (ok) {
+    tempBeta_ = false;   // the loaded game has its own PSI flags
     patches_.setInGame(game_.partyMember(0) != 0);
     patches_.forgetFrames();
     creditsPhase_ = 0;

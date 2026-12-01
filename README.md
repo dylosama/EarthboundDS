@@ -95,6 +95,28 @@ everything else behave as in the original.
 | Right stick | Scroll |
 | L3 / R3 | Previous / next member, chapter, page; map zoom |
 | Back | Press twice to quit |
+## Safe on your device
+
+Earthbound DS is an ordinary Android app. It runs in its own sandbox like any app from a
+store and does not need root, an unlocked bootloader or any system changes.
+
+- **Permissions:** vibration (haptics) and internet (only for the optional
+  RetroAchievements sign-in). No storage, location, camera, microphone or contacts access;
+  files you import are picked through Android's own file picker.
+- **No system tweaks:** it never changes CPU or GPU clocks, fan curves, the Thor's
+  performance mode or any system setting. The emulator uses about two-thirds of one CPU
+  core in play, and nothing at all in the background.
+- **Screen care:** both OLED pictures shift by up to two pixels, a step every 3 minutes;
+  they dim after 5 minutes without input on a still picture and let the device sleep after
+  15 (10 and 30 minutes regardless of motion), so a paused game does not burn in.
+- **Your saves:** the game's battery save is written the way the cartridge writes it, and
+  importing a save keeps the one it replaces as a backup.
+
+The app has been tested at length on the AYN Thor. Like all free software, it is provided
+"as is", without warranty (see the [licence](LICENSE)). It cannot damage working hardware
+on its own; problems such as overheating, battery wear or screen burn-in come from the
+device, its settings or how it is used, not from an app running within Android's limits.
+
 ## Building
 
 Android (the AYN Thor runs it on its top display and drives the lower display with

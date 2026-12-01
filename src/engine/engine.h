@@ -241,6 +241,9 @@ class Engine {
   uint64_t photoCueAt_ = 0;
   std::vector<uint32_t> photoCand_;
   bool equipNoClose_ = false;   // menu automation that ends by itself (Teleport): no backing out
+  bool tempBeta_ = false;   // cheat: Teleport beta lent for one Travel
+  uint64_t betaAt_ = 0;
+  int betaFromX_ = 0, betaFromY_ = 0;
   void startTravel(int dest);   // PSI Teleport to a destination, through the game's PSI menu
   std::string srmPath_, trkPath_, mapPath_, albumPath_, journalPath_, saveDir_;
   std::string statePath(int slot) const;

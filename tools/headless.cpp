@@ -146,6 +146,16 @@ int main(int argc, char** argv) {
     std::string cmd; is >> cmd;
     if (cmd.empty() || cmd[0] == '#') continue;
     if (cmd == "wait") { int n; is >> n; while (n--) frame(); }
+    else if (cmd == "waitmove") {   // waitmove [max]: frames until Ness moves
+      int n = 400, k = 0; is >> n; int x = eng.game().posX(), y = eng.game().posY();
+      while (k < n && eng.game().posX() == x && eng.game().posY() == y) { frame(); k++; }
+      printf("waitmove %d frames, now %d,%d\n", k, eng.game().posX(), eng.game().posY());
+    }
+    else if (cmd == "trace") {   // trace N every: real frames, printing position and screen
+      int n = 100, ev = 5; is >> n >> ev;
+      for (int f = 1; f <= n; f++) { frame(); if (f % ev == 0) printf("t%d %d,%d/%d ", f, eng.game().posX(), eng.game().posY(), snes->ppu->forcedBlank ? -1 : snes->ppu->brightness); }
+      printf("\n");
+    }
     else if (cmd == "hidetop") { int v; is >> v; auto st = eng.ui().settings(); st.battleHideTop = v != 0; eng.ui().setSettings(st); }
     else if (cmd == "menulog") {   // menulog N: N frames, the open menu on each
       int n; is >> n;
@@ -247,6 +257,22 @@ int main(int argc, char** argv) {
       eng.achievements().notify(rest.substr(0, a), rest.substr(a + 1, b - a - 1), rest.substr(b + 1), "https://example.invalid/badge.png");
       raServe();
     }
+    else if (cmd == "alphasim") {   // alphasim frames every: from here, hold each of the 8 ways; print where Ness is and the screen's brightness
+      int fr = 150, ev = 10; is >> fr >> ev;
+      static const int W[8][2] = {{4, -1}, {4, 7}, {7, -1}, {5, 7}, {5, -1}, {5, 6}, {6, -1}, {4, 6}};
+      std::vector<uint8_t> base(4 << 20); int n = snes_saveState(snes, base.data()); base.resize(n);
+      for (int d = 0; d < 8; d++) {
+        snes_loadState(snes, base.data(), n);
+        for (int b = 4; b <= 7; b++) snes_setButtonState(snes, 1, b, false);
+        for (int b : W[d]) if (b >= 0) snes_setButtonState(snes, 1, b, true);
+        printf("way %d:", d);
+        for (int f = 1; f <= fr; f++) { snes->ppu->skipRender = true; snes_runFrame(snes); snes->ppu->skipRender = false;
+          if (f % ev == 0) printf(" %d,%d/%d", eng.game().posX(), eng.game().posY(), snes->ppu->forcedBlank ? -1 : snes->ppu->brightness); }
+        printf("\n");
+      }
+      for (int b = 4; b <= 7; b++) snes_setButtonState(snes, 1, b, false);
+      snes_loadState(snes, base.data(), n);
+    }
     else if (cmd == "teleports") { for (auto& d : eng.game().teleportDests()) printf("teleport %s flag %x %s\n", d.name.c_str(), d.flag, eng.game().eventFlag(d.flag) ? "open" : "closed"); }
     else if (cmd == "compendium") {   // compendium: done/total, and each entry still listed but not done
       auto& g = eng.game(); auto& t = eng.tracker();
@@ -270,7 +296,7 @@ int main(int argc, char** argv) {
     }
     else if (cmd == "setopt") {   // setopt tabsBottom 1 (only the options tests need)
       std::string k; int v; is >> k >> v; auto st = eng.ui().settings();
-      if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v; else if (k == "mapHintDone") st.mapHintDone = v; else if (k == "tourDone") st.tourDone = v; else if (k == "cheatNoDadCall") st.cheatNoDadCall = v; else if (k == "modernControls") st.modernControls = v;
+      if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v; else if (k == "mapHintDone") st.mapHintDone = v; else if (k == "tourDone") st.tourDone = v; else if (k == "cheatNoDadCall") st.cheatNoDadCall = v; else if (k == "cheatTeleport") st.cheatTeleport = v; else if (k == "modernControls") st.modernControls = v;
       eng.ui().setSettings(st);
     }
     else if (cmd == "drag") {   // drag x0 y0 x1 y1 steps: a finger moved across the bottom screen

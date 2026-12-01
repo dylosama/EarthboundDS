@@ -20,9 +20,23 @@ void Tracker::update(const GameData& g) {
   }
 }
 
+bool Tracker::itemGroupHeld(const GameData& g, int id) const {
+  int r = g.itemRep(id);
+  for (int i = 1; r && i < kNumItems; i++) if (itemsHeld[i] && g.itemIsReal(i) && g.itemRep(i) == r) return true;
+  return false;
+}
+bool Tracker::itemListed(const GameData& g, int id) const {
+  if (!g.itemIsReal(id) || g.itemRep(id) != id) return false;
+  return g.itemGroupObtainable(id) || itemGroupHeld(g, id);
+}
 int Tracker::itemsHeldCount(const GameData& g) const {
   int n = 0;
-  for (int i = 1; i < kNumItems; i++) if (itemsHeld[i] && g.itemIsReal(i)) n++;
+  for (int i = 1; i < kNumItems; i++) if (g.itemIsReal(i) && g.itemRep(i) == i && itemGroupHeld(g, i)) n++;
+  return n;
+}
+int Tracker::itemsTotal(const GameData& g) const {
+  int n = 0;
+  for (int i = 1; i < kNumItems; i++) n += itemListed(g, i);
   return n;
 }
 bool Tracker::kindSeen(const GameData& g, int id) const {

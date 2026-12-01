@@ -2787,19 +2787,23 @@ void BottomUI::drawMissions(Canvas& c, int y) {
 
 // A photo spot as the explored map shows it (map pixels around it, each scale x scale):
 // for photos taken before the album kept them. Unseen map is near-black.
-std::vector<uint32_t> BottomUI::mapPhoto(int spot, int w, int h, int scale) const {
+std::vector<uint32_t> BottomUI::mapPhoto(int spot, int w, int h, int scale, int* seenPct) const {
   std::vector<uint32_t> out((size_t)w * scale * h * scale, 0x101018);
   const auto& spots = g_.photoSpots();
+  if (seenPct) *seenPct = 0;
   if (!wmap_ || spot < 0 || spot >= (int)spots.size()) return out;
+  int seen = 0;
   wmap_->newPass();
   int mx0 = spots[spot].x / WorldMap::kScale - w / 2, my0 = spots[spot].y / WorldMap::kScale - h / 2;
   for (int j = 0; j < h; j++)
     for (int i = 0; i < w; i++) {
       int32_t v = wmap_->at(mx0 + i, my0 + j);
       uint32_t p = v >= 0 ? (uint32_t)v : 0x101018;
+      seen += v >= 0;
       for (int b = 0; b < scale; b++)
         for (int a = 0; a < scale; a++) out[(size_t)(j * scale + b) * w * scale + i * scale + a] = p;
     }
+  if (seenPct) *seenPct = seen * 100 / (w * h);
   return out;
 }
 
@@ -2833,8 +2837,15 @@ void BottomUI::drawAlbum(Canvas& c, int y) {
     int px = x + (cw - Album::kThumbW) / 2;
     if (const Album::Photo* p = album_ ? album_->get(i) : nullptr) c.picture(p->thumb.data(), Album::kThumbW, th, px, yy + 1);
     else if (has) {
-      auto m = mapPhoto(i, Album::kThumbW / 2, th / 2, 2);
-      c.picture(m.data(), Album::kThumbW, th, px, yy + 1);
+      int seen = 0;
+      auto m = mapPhoto(i, Album::kThumbW / 2, th / 2, 2, &seen);
+      if (seen >= 50) c.picture(m.data(), Album::kThumbW, th, px, yy + 1);
+      else {   // nothing on the map there yet: an undeveloped print until the party passes by
+        c.panel(px, yy + 1, Album::kThumbW, th, 0xd8ccb0, 0xd8ccb0);
+        c.panel(px + 6, yy + 7, Album::kThumbW - 12, th - 12, 0xc4b694, 0xb0a07c);
+        std::string q = "Pass by";
+        c.text(px + (Album::kThumbW - c.textWidth(q)) / 2, yy + th / 2 - 6, q, 0x5a4c34);
+      }
     } else {
       std::string q = "?";
       c.text(x + (cw - c.textWidth(q, 2)) / 2, yy + (th - 26) / 2, q, 0x4a4470, 2);
@@ -2869,13 +2880,17 @@ void BottomUI::drawAlbum(Canvas& c, int y) {
     }
     c.picture(photoBig_.data(), w, h, x0, y0);
   } else {
-    auto m = mapPhoto(i, 100, 56, 4);
-    c.picture(m.data(), 400, 224, x0, y0);
+    int seen = 0;
+    auto m = mapPhoto(i, 100, 56, 4, &seen);
+    if (seen >= 50) c.picture(m.data(), 400, 224, x0, y0);
+    else c.fill(x0, y0, w, h, 0xc4b694);
+    photoSeen_ = seen;
   }
   std::string cap = fmt("Photo %d  -  ", i + 1) + spotName(g_, spots[i].x, spots[i].y);
   c.text((c.w() - c.textWidth(cap)) / 2, y0 + h + 8, cap, col::accent);
   if (!p) {
-    std::string a = "Taken before your album began: this is the spot on your map.";
+    std::string a = photoSeen_ >= 50 ? "Taken before your album began: the spot on your map, until you pass by again."
+                                     : "Taken before your album began. Pass by this spot and it fills in.";
     c.text((c.w() - c.textWidth(a)) / 2, y0 + h + 24, a, col::dim);
   }
 }
@@ -3049,7 +3064,8 @@ void BottomUI::drawTravel(Canvas& c) {
   c.panel(cx, cy, cw, ch, col::bg, col::accent);
   hit(cx, cy, cw, ch, HTravelPick, -1);
   c.text(cx + 12, cy + 8, "Teleport to...", col::accent);
-  c.text(cx + 12, cy + 24, "Ness runs, then the party lands there. Needs room to run.", col::dim);
+  bool spin = settings_.cheatTeleport || !(g_.teleportKnown() & 1);
+  c.text(cx + 12, cy + 24, spin ? "Ness spins, then the party lands there. Needs a little room." : "Ness runs, then the party lands there. Needs room to run.", col::dim);
   int bw = (cw - 36) / 2;
   for (size_t k = 0; k < open.size(); k++) {
     int bx = cx + 12 + (int)(k % 2) * (bw + 12), by = cy + 46 + (int)(k / 2) * 32;
@@ -3092,7 +3108,7 @@ void BottomUI::drawList(Canvas& c, bool items) {
   int top = kContentY + 24, bottom = c.h() - 2;
   auto met = [&](int id) { auto f = t_.fought.find(id); return f != t_.fought.end() && f->second > 0; };
   int sel = items ? itemSel_ : enemySel_;
-  if (items && sel > 0 && !t_.itemsHeld[sel]) sel = itemSel_ = 0;
+  if (items && sel > 0 && !t_.itemGroupHeld(g_, sel)) sel = itemSel_ = 0;
   if (!items && sel > 0 && !t_.enemiesSeen[sel] && !met(sel)) sel = enemySel_ = 0;
   if (sel > 0) {
     int ch = items ? 112 : 92, cy = bottom - ch;
@@ -3158,13 +3174,13 @@ void BottomUI::drawList(Canvas& c, bool items) {
     }
     int n = 0;
     for (int i = 1; i < total; i++) {
-      bool real = items ? g_.itemIsReal(i) : g_.enemyIsReal(i) && (int)g_.enemyIsBoss(i) == pass && rep[i] == i && t_.kindListed(g_, i);
+      bool real = items ? t_.itemListed(g_, i) : g_.enemyIsReal(i) && (int)g_.enemyIsBoss(i) == pass && rep[i] == i && t_.kindListed(g_, i);
       if (!real) continue;
       int x = 6 + (n % cols) * tw, y = top + 4 + cy + (n / cols) * th - sc;
       if (i == sel) { selY = cy + (n / cols) * th; selH = th; }
       n++;
       if (y + th <= top || y >= bottom) continue;
-      bool have = items ? (bool)t_.itemsHeld[i] : t_.kindDone(g_, i);   // (met counts for one that can vanish)
+      bool have = items ? t_.itemGroupHeld(g_, i) : t_.kindDone(g_, i);   // (met counts for one that can vanish)
       bool shadow = !items && !have && met(i);
       bool on = i == sel;
       c.panel(x + 1, y + 1, tw - 2, th - 2, have || shadow ? 0x2c2846 : 0x1a1730, on ? kCursor : have ? 0x5a547a : 0x34304a);
@@ -3231,7 +3247,7 @@ void BottomUI::drawStats(Canvas& c) {
       {"Story", md, mt, col::mainC},
       {"Side quests", sd, st, col::sideC},
       {"Melodies", sanct, 8, col::accent},
-      {"Items found", t_.itemsHeldCount(g_), g_.realItemCount(), col::ok},
+      {"Items found", t_.itemsHeldCount(g_), t_.itemsTotal(g_), col::ok},
       {"Enemies", compDone, compTotal, col::hpLow},
   };
   int totV = 0, totM = 0;
@@ -3380,12 +3396,16 @@ void BottomUI::drawCheats(Canvas& c, int top) {
       {&settings_.cheatWater, "Wade at full speed", "Walk through water as fast as on land."},
       {&settings_.cheatToolbox, "Jeff's toolbox", "Broken items go to a toolbox (Escargo Express storage) instead of Goods; Jeff fixes them overnight too. See Goods."},
       {&settings_.cheatNoDadCall, "No break calls from Dad", "Dad no longer phones every two hours or so to suggest a break. Calling him to save still works."},
+      {&settings_.cheatTeleport, "Easy teleport", "Travel on the Map tab uses Teleport beta's spin even before Ness learns it: a little room around him, not a long, clear run."},
   };
-  int y = top + 36;
-  for (int i = 0; i < 5; i++) {
+  const int listTop = top + 34, bottom = c.h() - 4;
+  c.setClip(0, listTop, c.w(), bottom);
+  int y = listTop + 2 - cheatScroll_;
+  for (int i = 0; i < (int)(sizeof opts / sizeof opts[0]); i++) {
     const Opt& o = opts[i];
     int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
     int h = 22 + lines * 13;
+    if (y + h < listTop || y > bottom) { y += h + 4; continue; }
     c.panel(6, y, c.w() - 12, h, col::bg2, *o.v ? col::ok : col::dim);
     c.text(14, y + 3, o.name, *o.v ? col::ok : col::text);
     c.textWrap(14, y + 18, c.w() - 110, o.desc, col::dim);
@@ -3393,9 +3413,13 @@ void BottomUI::drawCheats(Canvas& c, int top) {
     c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
     c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
     c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
-    hit(6, y, c.w() - 12, h, HCheat, i);
+    int hy = std::max(y, listTop);
+    if (std::min(y + h, bottom) > hy) hit(6, hy, c.w() - 12, std::min(y + h, bottom) - hy, HCheat, i);
     y += h + 4;
   }
+  c.resetClip();
+  cheatMax_ = std::max(0, y + cheatScroll_ - bottom);
+  cheatScroll_ = std::clamp(cheatScroll_, 0, cheatMax_);
 }
 
 // Settings > Achievements: RetroAchievements sign-in and this game's set.
@@ -3471,6 +3495,7 @@ void BottomUI::drawAchievements(Canvas& c, int top) {
 
 int* BottomUI::scrollVar() {
   if (tab_ == TabSettings && settingsPage_ == 3) return &raScroll_;
+  if (tab_ == TabSettings && settingsPage_ == 2) return &cheatScroll_;
   if (tab_ == TabAdventure) return advPage_ == 0 ? &advScroll_ : advPage_ == 1 && photoOpen_ < 0 ? &albumScroll_ : nullptr;
   if (tab_ == TabStats && statsPage_ > 0 && statsPage_ < 3) return &listScroll_[statsPage_ - 1];
   return nullptr;
@@ -3570,8 +3595,8 @@ void BottomUI::tap(int x, int y) {
         break;
       }
       case HCheat: {
-        bool* v[5] = {&settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater, &settings_.cheatToolbox, &settings_.cheatNoDadCall};
-        if (h.arg >= 0 && h.arg < 5) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        bool* v[6] = {&settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater, &settings_.cheatToolbox, &settings_.cheatNoDadCall, &settings_.cheatTeleport};
+        if (h.arg >= 0 && h.arg < 6) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
         break;
       }
       case HStateSave: stateReq_ = h.arg; break;
