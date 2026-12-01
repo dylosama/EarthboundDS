@@ -45,6 +45,7 @@ class WorldMap {
   // Forget a box of map pixels (tools: cleaning up a stray patch in an old save).
   void erase(int mx0, int my0, int mx1, int my1);
   bool dirty() const { return dirty_; }
+  void touched() { dirty_ = true; }
   uint32_t changes() const { return changes_; }   // counts every change to what is recorded
   bool save(const std::string& path, bool later = false);   // later: on the background writer
   bool load(const std::string& path);

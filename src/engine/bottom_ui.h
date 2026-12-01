@@ -258,6 +258,8 @@ class BottomUI {
   int mapDim_ = 0;                    // how dark the map is drawn (0..256): it fades with the top screen through doors
   std::vector<uint32_t> mapFrozen_;   // the map's last picture, shown while a door settles
   void drawMapFooter(Canvas& c);
+  const Objective* mapSelObj() const;
+  int fighters() const;
   int mapFoot() const;   // the Map tab's footer strip: 0 when only the corner buttons show
   std::vector<std::string> pinIds_;
   std::vector<std::pair<int, int>> pinPos_;

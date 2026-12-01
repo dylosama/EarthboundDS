@@ -354,6 +354,17 @@ void loop() {
     gFrameCv.notify_one();
     auto t0 = clock::now();
     int n = kFramesPerTick;
+    // Headphones unplugged or a Bluetooth headset gone: the stream is disconnected for good,
+    // so open a new one (on whatever plays sound now); also retries one that never opened.
+    static clock::time_point audioTry = clock::now();
+    if (!gPaused && (!gAudio || AAudioStream_getState(gAudio) == AAUDIO_STREAM_STATE_DISCONNECTED) &&
+        clock::now() - audioTry > std::chrono::seconds(1)) {
+      audioTry = clock::now();
+      std::lock_guard<std::mutex> g(gLock);
+      if (gAudio) { AAudioStream_close(gAudio); gAudio = nullptr; }
+      openAudio();
+      if (gAudio) LOGI("audio stream reopened");
+    }
     aaudio_stream_state_t st = gAudio ? AAudioStream_getState(gAudio) : AAUDIO_STREAM_STATE_UNINITIALIZED;
     bool audioOn = st == AAUDIO_STREAM_STATE_STARTING || st == AAUDIO_STREAM_STATE_STARTED;
     if (audioOn) {
@@ -426,6 +437,9 @@ void loop() {
 extern "C" {
 
 JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_start(JNIEnv* env, jclass, jstring jrom, jstring jdir) {
+  // Already running (the activity was made again, say after a system font or language
+  // change): the game carries on as it is, never rebooted to the title.
+  if (gRun) { LOGI("start: already running"); return true; }
   const char* rom = env->GetStringUTFChars(jrom, nullptr);
   const char* dir = env->GetStringUTFChars(jdir, nullptr);
   std::ifstream f(rom, std::ios::binary);

@@ -122,8 +122,11 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   refreshStateSlots();
   ui_.setResume(std::ifstream(saveDir_ + "/resume.st").good());
   lastSram_ = readFile(srmPath_);
-  if (lastSram_.empty()) lastSram_ = readFile(srmPath_ + ".new");   // an older version stopped mid-swap
-  if (!lastSram_.empty()) snes_loadBattery(snes_, lastSram_.data(), (int)lastSram_.size());
+  if (!lastSram_.empty() && !snes_loadBattery(snes_, lastSram_.data(), (int)lastSram_.size())) {
+    // not this game's save size (from another emulator, say): kept aside, never written over
+    writeFileAtomic(srmPath_ + ".unused", lastSram_.data(), lastSram_.size());
+    lastSram_.clear();
+  }
   tracker_ = Tracker();
   tracker_.load(trkPath_);
   map_.load(mapPath_);
@@ -1793,7 +1796,12 @@ void Engine::suspend() {
 void Engine::flush(bool all, bool later) {
   if (!snes_) return;
   if (!later) waitForWrites();   // nothing queued may land after these
+  // a background write that failed (storage full, say) is written again
+  if (takeWriteFailed(srmPath_)) lastSram_.clear();
   saveBattery(later);
+  if (takeWriteFailed(trkPath_)) tracker_.dirty = true;
+  if (takeWriteFailed(mapPath_)) map_.touched();
+  if (takeWriteFailed(albumPath_)) album_.touched();
   if (tracker_.dirty || frame_ % 600 == 0) tracker_.save(trkPath_, later);
   if (all && map_.dirty()) map_.save(mapPath_, later);
   if (album_.dirty()) album_.save(albumPath_, later);
@@ -1850,7 +1858,13 @@ int Engine::importSave(const uint8_t* d, size_t n) {
 
 bool Engine::loadState(const std::string& path) {
   auto st = readFile(path);
+  // A snapshot carries the cartridge's save memory as it was when taken, which can be
+  // older than the game's own saves since (a save, then quitting from the power-off
+  // prompt, keeps the older snapshot). The in-game save files stay as they are now.
+  std::vector<uint8_t> battery(0x20000);
+  int nb = snes_saveBattery(snes_, battery.data());
   bool ok = !st.empty() && snes_loadState(snes_, st.data(), (int)st.size());
+  if (ok && nb > 0) snes_loadBattery(snes_, battery.data(), nb);
   if (ok) {
     tempBeta_ = false;   // the loaded game has its own PSI flags
     patches_.setInGame(game_.partyMember(0) != 0);

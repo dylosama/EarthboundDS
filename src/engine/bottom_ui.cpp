@@ -1903,6 +1903,13 @@ static const char* itemKind(const ItemInfo& it) {
   }
 }
 
+// Ness and friends in the party (the Party and Goods pages), at least 1
+int BottomUI::fighters() const {
+  int n = 0;
+  for (int s = 0; inGame_ && s < kMaxParty && n < 4; s++) { int id = g_.partyMember(s); if (id >= 1 && id <= 4) n++; }
+  return std::max(1, n);
+}
+
 void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
   int members[4], n = 0;
   for (int s = 0; inGame_ && s < kMaxParty && n < 4; s++) {
@@ -2261,10 +2268,17 @@ static const double kZoom[4] = {0.5, 1, 2, 3};   // canvas pixels per map pixel 
 
 // A full-width footer while it has something to say (the tip, a chosen flag's mission);
 // otherwise the map reaches the edge and the buttons sit in a small box in its corner.
+// The tapped flag's mission while it is still open (finished, or from another playthrough
+// after a load: no longer shown).
+const Objective* BottomUI::mapSelObj() const {
+  if (mapSel_.empty() || !t_.unlocked.count(mapSel_) || t_.done.count(mapSel_)) return nullptr;
+  for (auto& ch : guide_.chapters()) for (auto& ob : ch.objs) if (ob.id == mapSel_) return &ob;
+  return nullptr;
+}
+
 int BottomUI::mapFoot() const {
   if (!settings_.mapHintDone) return 30;
-  for (auto& ch : guide_.chapters()) for (auto& ob : ch.objs) if (ob.id == mapSel_) return 30;
-  return 0;
+  return mapSelObj() ? 30 : 0;
 }
 
 void BottomUI::drawMap(Canvas& c, uint64_t frame) {
@@ -2522,8 +2536,7 @@ void BottomUI::drawMapFooter(Canvas& c) {
     c.panel(w - bw, by, bw, bh, col::panel, col::border);
     btnY = by + 4;
   }
-  const Objective* selObj = nullptr;
-  for (auto& ch : guide_.chapters()) for (auto& ob : ch.objs) if (ob.id == mapSel_) selObj = &ob;
+  const Objective* selObj = mapSelObj();
   bool tip = !selObj && !settings_.mapHintDone;
   int textRight = w - 116 - (tip ? 42 : 0);
   c.setClip(4, bottom, textRight, c.h());
@@ -2550,7 +2563,8 @@ void BottomUI::drawMapFooter(Canvas& c) {
   if (g_.teleportKnown())
     for (auto& d : g_.teleportDests()) canTravel = canTravel || g_.eventFlag(d.flag);
   if (canTravel && !mapPop_) {
-    int bw = c.textWidth("Travel") + 20, bx = w - bw - 6, by = top + 6;
+    // under the corner buttons when those are up here too
+    int bw = c.textWidth("Travel") + 20, bx = w - bw - 6, by = top + 6 + (!foot && settings_.tabsBottom ? 30 : 0);
     c.panel(bx, by, bw, 22, travelOpen_ ? col::panelHi : col::panel, col::sideC);
     c.text(bx + 10, by + 3, "Travel", col::sideC);
     hit(bx - 4, by - 4, bw + 8, 30, HTravel, 1);
@@ -2716,11 +2730,11 @@ void BottomUI::drawMissions(Canvas& c, int y) {
           int mw = c.textWidth("Map") + 12, mx = hx - mw - 6;
           c.panel(mx, oy + 2, mw, 15, col::panel, col::sideC);   // 15: room for the p's descender
           c.text(mx + 6, oy + 2, "Map", col::sideC);
-          hit(mx - 4, std::max(oy, top), mw + 8, 20, HShowOnMap, (int)i);
+          if (oy + 8 >= top) hit(mx - 4, std::max(oy, top), mw + 8, oy + 20 - std::max(oy, top), HShowOnMap, (int)i);   // not while scrolled out of sight
         }
         c.panel(hx, oy + 2, hw, 15, showHint ? col::panelHi : col::panel, col::accent);
         c.text(hx + 6, oy + 2, hl, col::accent);
-        hit(hx - 6, std::max(oy, top), hw + 12, 20, HHint, (int)i);
+        if (oy + 8 >= top) hit(hx - 6, std::max(oy, top), hw + 12, oy + 20 - std::max(oy, top), HHint, (int)i);
       }
       c.textWrap(tx, oy + 15, tw, o.text, done ? col::dim : 0xd2cee2);   // (a little softer than its title)
       if (showHint) c.textWrap(tx, oy + 15 + lines * 13 + 4, tw, "Hint: " + o.hint, 0xc8b878);
@@ -3640,8 +3654,10 @@ void BottomUI::touch(int x, int y, int action) {
   // bottom everything else is drawn a strip higher than it shows)
   int dyDraw = settings_.tabsBottom ? 1 + kTabH : 0;
   int px = x - paperX_, py = y + dyDraw - paperY_;
+  bool onToast = false;   // a pop-up over the paper opens on a tap, as anywhere else
+  for (auto& h : hits_) onToast = onToast || (h.kind == HToast && x >= h.x && y >= h.y && x < h.x + h.w && y < h.y + h.h);
   if (action == kTouchDown && screen_ == Screen::Companion && tab_ == TabAdventure && advPage_ == 3 &&
-      paperW_ > 0 && px >= 0 && py >= 0 && px < paperW_ && py < paperH_) {
+      paperW_ > 0 && px >= 0 && py >= 0 && px < paperW_ && py < paperH_ && !onToast) {
     Journal::Stroke s;
     s.ink = jInk_ == 3 ? Journal::kEraser : jInk_;
     s.pts.push_back({(int16_t)px, (int16_t)py});
@@ -3667,7 +3683,7 @@ void BottomUI::touch(int x, int y, int action) {
   else if (action == kTouchMove && down_) {
     if (!dragging_ && (std::abs(y - downY_) > 6 || std::abs(x - downX_) > 6)) dragging_ = true;
     if (dragging_ && tab_ == TabMap && screen_ == Screen::Companion) {   // drag the map around
-      if (mapFollow_) { mapCX_ = g_.posX(); mapCY_ = g_.posY(); mapFollow_ = false; }
+      mapFollow_ = false;   // from the centre shown now (a building indoors, the player outdoors)
       double k = WorldMap::kScale / kZoom[mapZoom_];
       mapCX_ -= (x - lastX_) * k; mapCY_ -= (y - lastY_) * k;
     } else if (dragging_) if (int* s = scrollVar()) *s -= y - lastY_;
@@ -3687,7 +3703,7 @@ void BottomUI::action(UiAction a) {
     case UiAction::ScrollUp: if (int* s = scrollVar()) *s -= 28; break;
     case UiAction::ScrollDown: if (int* s = scrollVar()) *s += 28; break;
     case UiAction::PageLeft:
-      if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 3) % 4; goodsSel_ = -1; }
+      if (tab_ == TabParty || tab_ == TabGoods) { int n = fighters(); selMember_ = (std::min(selMember_, n - 1) + n - 1) % n; goodsSel_ = -1; }
       else if (tab_ == TabMap) mapZoom_ = std::max(0, mapZoom_ - 1);
       else if (tab_ == TabAdventure && advPage_ == 3) jPage_ = std::max(0, jPage_ - 1);
       else if (tab_ == TabAdventure) { if (advPage_ == 0 && guide_.chapterVisible(cur - 1, t_)) advChapter_ = cur - 1; advScroll_ = 0; }
@@ -3695,7 +3711,7 @@ void BottomUI::action(UiAction a) {
       else settingsPage_ = (settingsPage_ + setPages() - 1) % setPages();
       break;
     case UiAction::PageRight:
-      if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 1) % 4; goodsSel_ = -1; }
+      if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 1) % fighters(); goodsSel_ = -1; }
       else if (tab_ == TabMap) mapZoom_ = std::min(3, mapZoom_ + 1);
       else if (tab_ == TabAdventure && advPage_ == 3) jPage_ = std::min(Journal::kPages - 1, jPage_ + 1);
       else if (tab_ == TabAdventure) { if (advPage_ == 0) advChapter_ = std::min(story, cur + 1); advScroll_ = 0; }

@@ -18,6 +18,8 @@ inline bool writeFileAtomic(const std::string& path, const std::string& text) {
 // few milliseconds, which the game's frame cannot spare). A newer write for the same path
 // replaces one still waiting.
 void writeFileAtomicLater(const std::string& path, std::string data);
+// True (once) when the last background write of `path` failed: the caller writes it again.
+bool takeWriteFailed(const std::string& path);
 // Returns once every write asked for so far has finished.
 void waitForWrites();
 

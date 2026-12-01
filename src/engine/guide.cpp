@@ -35,7 +35,7 @@ T|on_g_gang||beat:Frank|A gang called the Sharks is making trouble all over town
 T|on_g_robot||beat:Frankystein Mark II|Their leader has one more trick. Beat it.|He fights again straight after.
 T|on_g_key||item:Key to the shack|Get the key to the locked shack.|The mayor at the town hall has it.|2016,1704
 T|on_g_ant||beat:Titanic Ant|Find your way through the cave behind the shack.|Climb the ropes, go outside and in again. Something big waits at the shining spot.|1460,556
-T|on_g_step||text:recorded the melody of the Giant Step|Record the melody of Giant Step.|1440,600|1096,304
+T|on_g_step||text:recorded the melody of the Giant Step|Record the melody of Giant Step.|The shining spot is just past where the big ant was.|1440,600;1096,304
 M|on_road|after:on_sanct1||Find a way out of Onett.|The road south to the next town is closed by the police. Pay their chief a visit.|1600,1128
 T|on_r_test||beat:Cop|The police station has a "test" for you.|The station is right of the bakery. The officers fight one after another, with no healing in between.|1600,1128
 T|on_r_chief||beat:Captain Strong|Beat the chief of police.|He is the last of the test. Afterwards the roadblock opens.

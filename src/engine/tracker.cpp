@@ -100,11 +100,12 @@ bool Tracker::load(const std::string& path) {
   while (f >> k) {
     std::string v;
     f >> v;
-    if (k == "frames") playFrames = std::stoull(v);
-    else if (k == "maxlevel") maxLevel = std::stoi(v);
-    else if (k == "items" && v.size() == 256) itemsHeld = std::bitset<256>(v);
-    else if (k == "enemies" && v.size() == 256) enemiesSeen = std::bitset<256>(v);
-    else if (k == "members" && v.size() == 8) membersJoined = std::bitset<8>(v);
+    bool bits = v.find_first_not_of("01") == std::string::npos;   // (a bitset throws on anything else)
+    if (k == "frames") playFrames = std::strtoull(v.c_str(), nullptr, 10);   // (garbage reads as 0, never throws)
+    else if (k == "maxlevel") maxLevel = std::atoi(v.c_str());
+    else if (k == "items" && v.size() == 256 && bits) itemsHeld = std::bitset<256>(v);
+    else if (k == "enemies" && v.size() == 256 && bits) enemiesSeen = std::bitset<256>(v);
+    else if (k == "members" && v.size() == 8 && bits) membersJoined = std::bitset<8>(v);
     else if (k == "done") done.insert(v);
     else if (k == "fought" && v.find(':') != std::string::npos) fought[std::atoi(v.c_str())] = std::atoi(v.c_str() + v.find(':') + 1);
     else if (k == "intro") introDone = v == "1";

@@ -381,6 +381,7 @@ CharInfo GameData::character(int id) const {
   c.luck = p[25]; c.vitality = p[26]; c.iq = p[27];
   memcpy(c.items, p + 35, kInvSlots);
   memcpy(c.equip, p + 49, 4);
+  for (auto& e : c.equip) if (e > kInvSlots) e = 0;   // only a goods slot (odd RAM: nothing worn)
   c.hp = rd16(p + 69); c.pp = rd16(p + 75);
   c.hpTarget = rd16(p + 71);
   c.hpRoll = c.hp + p[68] / 256.0; c.ppRoll = c.pp + p[74] / 256.0;   // +68/+74: the meters' fractions

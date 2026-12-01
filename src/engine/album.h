@@ -22,6 +22,7 @@ class Album {
   void put(int i, const uint32_t* px, int w, int h);
   void clear() { dirty_ = !photos_.empty(); photos_.clear(); }
   bool dirty() const { return dirty_; }
+  void touched() { dirty_ = true; }
   bool save(const std::string& path, bool later = false);
   bool load(const std::string& path);
 
