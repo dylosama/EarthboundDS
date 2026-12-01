@@ -72,6 +72,17 @@ static void raServe() {
       uint32_t fg = 0x404040 | (hsh & 0xbfbfbf), bg = (hsh >> 3 & 0x3f3f3f) | 0x101010;
       int cx = 24 + (hsh >> 8) % 16, cy = 24 + (hsh >> 12) % 16, rr = 14 + (hsh >> 16) % 10;
       for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) { int d = (x - cx) * (x - cx) + (y - cy) * (y - cy); px[y * 64 + x] = d < rr * rr ? (d > (rr - 5) * (rr - 5) ? 0xffffff : fg) : bg; }
+      if (getenv("RAICONS")) {   // trailer footage: one of the app's own item icons, on a tinted tile with a frame
+        for (int k = 0; k < 400; k++) {
+          const ebt::Image& ic = ebt::itemIcon(eng.game(), 1 + (hsh + k * 7919u) % 250);
+          int n = 0; for (uint32_t p : ic.px) n += p != 0;
+          if (n < 40) continue;
+          for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) px[y * 64 + x] = (x < 3 || y < 3 || x > 60 || y > 60) ? 0x1c1428 : bg + 0x202020;
+          int sc = 64 / std::max(ic.w, ic.h) - 1, ox = (64 - ic.w * sc) / 2, oy = (64 - ic.h * sc) / 2;
+          for (int y = 0; y < ic.h * sc; y++) for (int x = 0; x < ic.w * sc; x++) { uint32_t p = ic.px[(y / sc) * ic.w + x / sc]; if (p) px[(oy + y) * 64 + ox + x] = p & 0xffffff; }
+          break;
+        }
+      }
       printf("ra image %d %s\n", q.id, q.url.c_str());
       eng.achievements().imageDone(q.id, 64, 64, px.data());
       continue;
@@ -236,6 +247,7 @@ int main(int argc, char** argv) {
       eng.achievements().notify(rest.substr(0, a), rest.substr(a + 1, b - a - 1), rest.substr(b + 1), "https://example.invalid/badge.png");
       raServe();
     }
+    else if (cmd == "teleports") { for (auto& d : eng.game().teleportDests()) printf("teleport %s flag %x %s\n", d.name.c_str(), d.flag, eng.game().eventFlag(d.flag) ? "open" : "closed"); }
     else if (cmd == "compendium") {   // compendium: done/total, and each entry still listed but not done
       auto& g = eng.game(); auto& t = eng.tracker();
       int d, n; t.compendium(g, d, n);
