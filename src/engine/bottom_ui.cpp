@@ -3277,9 +3277,10 @@ void BottomUI::drawCheats(Canvas& c, int top) {
       {&settings_.cheatDrops, "Enemies always drop", "Every win brings the enemy's item, the rarest gear included (normally as little as 1 in 128)."},
       {&settings_.cheatWater, "Wade at full speed", "Walk through water as fast as on land."},
       {&settings_.cheatToolbox, "Jeff's toolbox", "Broken items go to a toolbox (Escargo Express storage) instead of Goods; Jeff fixes them overnight too. See Goods."},
+      {&settings_.cheatNoDadCall, "No break calls from Dad", "Dad no longer phones every two hours or so to suggest a break. Calling him to save still works."},
   };
   int y = top + 36;
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 5; i++) {
     const Opt& o = opts[i];
     int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
     int h = 22 + lines * 13;
@@ -3389,8 +3390,8 @@ void BottomUI::tap(int x, int y) {
         break;
       }
       case HCheat: {
-        bool* v[4] = {&settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater, &settings_.cheatToolbox};
-        if (h.arg >= 0 && h.arg < 4) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        bool* v[5] = {&settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater, &settings_.cheatToolbox, &settings_.cheatNoDadCall};
+        if (h.arg >= 0 && h.arg < 5) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
         break;
       }
       case HStateSave: stateReq_ = h.arg; break;

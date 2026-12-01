@@ -35,6 +35,7 @@ struct Settings {
   bool cheatDrops = false;     // enemies always leave their item
   bool cheatWater = false;     // full walking speed in water
   bool cheatToolbox = false;   // broken items go to a toolbox (Escargo Express storage)
+  bool cheatNoDadCall = false; // Dad never calls to suggest a break
   bool mapHintDone = false;    // the Map tab's "Flags show where to go" line was dismissed
   bool tourDone = false;       // the first-start cards on what this screen offers were shown
 };

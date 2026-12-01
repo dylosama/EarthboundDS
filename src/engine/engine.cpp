@@ -50,6 +50,7 @@ static Settings readSettings(const std::string& path) {
     else if (k == "cheatDrops") s.cheatDrops = v;
     else if (k == "cheatWater") s.cheatWater = v;
     else if (k == "cheatToolbox") s.cheatToolbox = v;
+    else if (k == "cheatNoDadCall") s.cheatNoDadCall = v;
     else if (k == "mapHintDone") s.mapHintDone = v;
     else if (k == "tourDone") s.tourDone = v;
   }
@@ -60,7 +61,7 @@ static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
     << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom
-    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
+    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\ncheatNoDadCall " << s.cheatNoDadCall << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
   writeFileAtomicLater(path, f.str());
 }
 
@@ -1628,6 +1629,12 @@ void Engine::runFrame(bool shown) {
   }
   if (playing && frame_ % 10 == 0) noticeNewItems();
   if (playing) trackPhotos(!printed.empty()); else photoMaskOk_ = false;
+  if (playing && ui_.settings().cheatNoDadCall) {
+    // Dad's "take a break" call: the game counts a timer at $9E54 down by one every 256
+    // frames from 1687 (about two hours) and phones when it reaches 0. Keep it full.
+    uint8_t* r = snes_->ram;
+    if ((r[0x9E54] | r[0x9E55] << 8) < 1687) { r[0x9E54] = 1687 & 255; r[0x9E55] = 1687 >> 8; }
+  }
   if (playing) {
     tracker_.update(game_);
     if (frame_ % 30 == 0) {
