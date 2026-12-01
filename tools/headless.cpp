@@ -258,7 +258,7 @@ int main(int argc, char** argv) {
     }
     else if (cmd == "setopt") {   // setopt tabsBottom 1 (only the options tests need)
       std::string k; int v; is >> k >> v; auto st = eng.ui().settings();
-      if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v; else if (k == "mapHintDone") st.mapHintDone = v; else if (k == "tourDone") st.tourDone = v; else if (k == "cheatNoDadCall") st.cheatNoDadCall = v;
+      if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v; else if (k == "mapHintDone") st.mapHintDone = v; else if (k == "tourDone") st.tourDone = v; else if (k == "cheatNoDadCall") st.cheatNoDadCall = v; else if (k == "modernControls") st.modernControls = v;
       eng.ui().setSettings(st);
     }
     else if (cmd == "drag") {   // drag x0 y0 x1 y1 steps: a finger moved across the bottom screen

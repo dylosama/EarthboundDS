@@ -2102,46 +2102,145 @@ void BottomUI::drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memb
   }
 }
 // The one control layout, shown on the device so it is always discoverable.
+// Settings > Controls: the Thor's lower half drawn to scale (from its published size and
+// product photos: 150 x 94 mm; left stick above the d-pad, ABXY above the right stick,
+// Select / Start by the front corners, two buttons on the front tab, shoulders at the
+// back corners), each control labelled with what it does in this game.
 void BottomUI::drawControls(Canvas& c) {
   int top = kContentY + 24;
   c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
-  struct Row { const char* key; const char* what; };
-  static const Row modern[] = {
-      {"D-pad / Left stick", "Move, and move cursors"},
-      {"A", "Talk, check, read signs; confirm"},
-      {"B", "Cancel, go back; hold to run"},
-      {"Start", "Open / close the menu"},
-      {"Y", "Get on / off the bicycle"},
-      {"X", "Map tab on this screen"},
-      {"L1", "Auto-run on / off"},
-      {"R1 (hold)", "Fast-forward"},
-      {"Select", "Party HP and money"},
-  }, classic[] = {
-      {"D-pad / Left stick", "Move, and move cursors"},
-      {"A", "Open the menu, confirm"},
-      {"B", "Cancel, go back; party HP"},
-      {"Y  or  L1", "Talk to / Check"},
-      {"X", "Town map"},
-      {"R1", "Bicycle bell"},
-      {"Start / Select", "As on the original controller"},
+  const bool modern = settings_.modernControls;
+  c.text(12, top + 4, modern ? "Modern controls" : "Classic controls", col::accent);
+  std::string sw = "Switch in Options";
+  c.text(c.w() - 12 - c.textWidth(sw), top + 4, sw, col::dim);
+  // millimetres on the device -> pixels here (x right, y towards the hinge)
+  const double s = 1.18;
+  const int cx = c.w() / 2, baseTop = top + 74, baseH = (int)(94 * s), baseW = (int)(150 * s);
+  auto X = [&](double mm) { return cx + (int)std::lround(mm * s); };
+  auto Y = [&](double mm) { return baseTop + (int)std::lround((47 - mm) * s); };
+  auto disc = [&](int x0, int y0, int r, uint32_t col) {
+    for (int dy = -r; dy <= r; dy++) {
+      int w = (int)std::sqrt((double)(r * r - dy * dy) + 0.3);
+      c.fill(x0 - w, y0 + dy, 2 * w + 1, 1, col);
+    }
   };
-  const Row* game = settings_.modernControls ? modern : classic;
-  int gameN = settings_.modernControls ? (int)(sizeof modern / sizeof modern[0]) : (int)(sizeof classic / sizeof classic[0]);
-  static const Row comp[] = {
-      {"L2 / R2", "Previous / next tab"},
-      {"Right stick", "Scroll the list"},
-      {"L3 / R3", "Previous / next member, chapter, page; map zoom"},
-      {"Touch", "Everything on this screen"},
-      {"Back", "Press twice to quit"},
+  // Drawn like one of the game's sprites: flat pastel colours, a heavy dark outline and a
+  // single highlight on each part, with a drop shadow under the whole thing.
+  const uint32_t ink = 0x1c1428, shadow = 0x15122a, body = 0xd9d0bd, bodyHi = 0xf2ecdc, bodyLo = 0xb3a993;
+  const uint32_t key = 0x4c4868, keyHi = 0x8a86b0, stickRing = 0x9f8fe0, scr = 0x1b1734;
+  auto inkRect = [&](int x, int y, int w, int h, int r, uint32_t fill) {
+    c.roundFill(x - 2, y - 2, w + 4, h + 4, r + 2, ink);
+    c.roundFill(x, y, w, h, r, fill);
   };
-  int y = top + 6;
-  c.text(12, y, "Game (top screen)", col::accent);
-  y += 16;
-  for (int i = 0; i < gameN; i++) { c.text(16, y, game[i].key, col::text); c.text(150, y, game[i].what, col::dim); y += 14; }
-  y += 6;
-  c.text(12, y, "Companion (this screen)", col::accent);
-  y += 16;
-  for (auto& r : comp) { c.text(16, y, r.key, col::text); c.text(150, y, r.what, col::dim); y += 14; }
+  auto button = [&](int x0, int y0, int r, uint32_t fill, uint32_t hi) {
+    disc(x0, y0, r + 2, ink);
+    disc(x0, y0, r, fill);
+    if (r >= 3) disc(x0 - r / 3, y0 - r / 3, std::max(1, r / 3), hi);
+    else c.fill(x0 - 1, y0 - 1, 1, 1, hi);
+  };
+  const int bx0 = cx - baseW / 2;
+  // shadow
+  c.roundFill(bx0 + 5, baseTop - 22 + 5, baseW, baseH + 22, 10, shadow);
+  // shoulders (L2 behind L1) at the back corners
+  for (int sd = -1; sd <= 1; sd += 2) {
+    inkRect(X(sd * 61.0) - 14, baseTop - 9, 28, 10, 3, key);
+    inkRect(X(sd * 61.0) - 12, baseTop - 4, 24, 6, 2, keyHi);
+  }
+  // the lid, open, with the bottom of the top screen in view
+  inkRect(bx0, baseTop - 24, baseW, 22, 6, body);
+  c.fill(bx0 + 3, baseTop - 22, baseW - 6, 2, bodyHi);
+  inkRect(cx - (int)(132.8 * s / 2), baseTop - 19, (int)(132.8 * s), 12, 1, scr);
+  c.text(cx - c.textWidth("top screen") / 2, baseTop - 20, "top screen", 0x6a64a0);
+  // hinge
+  inkRect(bx0 + 8, baseTop - 4, baseW - 16, 5, 2, bodyLo);
+  // the base: body, a lighter face, a shade along the front edge
+  inkRect(bx0, baseTop, baseW, baseH, 9, body);
+  c.roundFill(bx0 + 3, baseTop + 3, baseW - 6, 3, 1, bodyHi);
+  c.fill(bx0 + 8, baseTop + baseH - 6, baseW - 16, 4, bodyLo);
+  // lower screen
+  int bw = (int)(75.1 * s), bh = (int)(65.4 * s), bx = X(0) - bw / 2, by = Y(-6.5) - bh / 2;
+  inkRect(bx, by, bw, bh, 2, scr);
+  c.fill(bx + 3, by + 3, 10, 2, 0x3a3268);   // glint
+  c.fill(bx + 3, by + 3, 2, 8, 0x3a3268);
+  c.text(bx + (bw - c.textWidth("this screen")) / 2, by + bh / 2 - 6, "this screen", 0x6a64a0);
+  // speaker grilles by the front corners (under the right stick's ring)
+  for (int sd = -1; sd <= 1; sd += 2)
+    for (int k = 0; k < 3; k++) c.fill(X(sd * 63.0) - 6, Y(-33) - 2 + k * 2, 12, 1, bodyLo);
+  // sticks, with their light rings
+  for (auto st : {std::pair<double, double>{-57, 18}, {57, -27}}) {
+    int x0 = X(st.first), y0 = Y(st.second);
+    disc(x0, y0, (int)(10.8 * s) + 2, ink);
+    disc(x0, y0, (int)(10.8 * s), stickRing);
+    disc(x0, y0, (int)(9.0 * s), ink);
+    button(x0, y0, (int)(7.0 * s), key, keyHi);
+  }
+  // d-pad: a plus with one outline
+  {
+    int x0 = X(-57), y0 = Y(-9.5), L = (int)(9.75 * s), W = (int)(3.3 * s);
+    c.fill(x0 - L - 2, y0 - W - 2, 2 * L + 4, 2 * W + 4, ink);
+    c.fill(x0 - W - 2, y0 - L - 2, 2 * W + 4, 2 * L + 4, ink);
+    c.fill(x0 - L, y0 - W, 2 * L, 2 * W, key);
+    c.fill(x0 - W, y0 - L, 2 * W, 2 * L, key);
+    c.fill(x0 - W + 1, y0 - L + 1, 2 * W - 2, 2, keyHi);
+    c.fill(x0 - L + 1, y0 - W + 1, 2, 2 * W - 2, keyHi);
+    disc(x0, y0, 1, ink);
+  }
+  // ABXY
+  const double ax = 57, ay = 6, o = 7.2;
+  struct Face { const char* n; double x, y; } faces[] = {{"Y", ax - o, ay}, {"A", ax + o, ay}, {"X", ax, ay + o}, {"B", ax, ay - o}};
+  for (auto& f : faces) button(X(f.x), Y(f.y), (int)(3.4 * s), key, keyHi);
+  // Select / Start, speaker grilles, the front tab with its two buttons
+  for (int sd = -1; sd <= 1; sd += 2) {
+    button(X(sd * 47.5), Y(-33), 2, key, keyHi);
+  }
+  inkRect(X(-30), Y(-38), (int)(60 * s), (int)(9 * s) - 2, 3, bodyHi);
+  c.text(X(0) - c.textWidth("AYN") / 2, Y(-38), "AYN", 0x8a8070);
+  for (int sd = -1; sd <= 1; sd += 2) button(X(sd * 23.0), Y(-42) - 1, 2, key, keyHi);
+
+  // labels: what each control does, with a line to it
+  struct Call { int side; const char* key; const char* what; int tx, ty; };
+  std::vector<Call> calls;
+  auto add = [&](int side, const char* key, const char* what, int tx, int ty) { calls.push_back({side, key, what, tx, ty}); };
+  add(-1, "L2", "Previous tab", X(-61) - 8, baseTop - 1);
+  add(-1, "L1", modern ? "Auto-run" : "Talk / check", X(-61) + 4, baseTop - 4);
+  add(-1, "Left stick", "Move; click: back a page", X(-57) - (int)(10.8 * s), Y(18));
+  add(-1, "D-pad", "Move", X(-57) - (int)(9.75 * s), Y(-9.5));
+  add(-1, "Select", modern ? "Party HP and money" : "As on the SNES pad", X(-47.5), Y(-33));
+  add(-1, "Back (twice)", "Quit", X(-23), Y(-42));
+  add(1, "R2", "Next tab", X(61) + 8, baseTop - 1);
+  add(1, "R1", modern ? "Hold: fast-forward" : "Bicycle bell", X(61) - 4, baseTop - 4);
+  add(1, "X", modern ? "Map tab" : "Town map", X(ax), Y(ay + o));
+  add(1, "A", modern ? "Talk, check; confirm" : "Menu; confirm", X(ax + o), Y(ay));
+  add(1, "Y", modern ? "Bicycle on / off" : "Talk / check", X(ax - o), Y(ay));
+  add(1, "B", modern ? "Back; hold to run" : "Back; party HP", X(ax), Y(ay - o));
+  add(1, "Right stick", "Scroll; click: next page", X(57) + (int)(10.8 * s), Y(-27));
+  add(1, "Start", modern ? "Menu" : "As on the SNES pad", X(47.5), Y(-33));
+  const int colW = cx - baseW / 2 - 10;
+  for (int side = -1; side <= 1; side += 2) {
+    std::vector<Call*> list;
+    for (auto& k : calls) if (k.side == side) list.push_back(&k);
+    std::sort(list.begin(), list.end(), [](Call* a, Call* b) { return a->ty < b->ty; });
+    int n = (int)list.size(), y0 = top + 22, y1 = c.h() - 38;
+    for (int i = 0; i < n; i++) {
+      Call& k = *list[i];
+      int ly = y0 + (y1 - y0 - 24) * i / std::max(1, n - 1);   // two lines each, spread down the side
+      int tx = side < 0 ? 8 : c.w() - 8 - colW;
+      c.setClip(tx, ly, tx + colW, ly + 28);
+      int kw = c.textWidth(k.key), ww = c.textWidth(k.what);
+      c.text(side < 0 ? tx : tx + colW - kw, ly, k.key, col::text);
+      c.text(side < 0 ? tx : tx + colW - ww, ly + 12, k.what, col::dim);
+      c.resetClip();
+      // leader: across from the label's first line, then to the control
+      int mw = std::min(colW, std::max(kw, ww));   // from beside the wider line: clear of its own words
+      int sx = side < 0 ? tx + mw + 4 : tx + colW - mw - 5, sy = ly + 7;
+      int ex = k.tx, ey = k.ty, steps = std::max(std::abs(ex - sx), std::abs(ey - sy));
+      for (int t = 0; t <= steps; t += 2) c.fill(sx + (ex - sx) * t / std::max(1, steps), sy + (ey - sy) * t / std::max(1, steps), 1, 1, col::accent);
+      disc(ex, ey, 2, 0x1c1428);
+      disc(ex, ey, 1, col::accent);
+    }
+  }
+  std::string foot = "Touch this screen for everything else.";
+  c.text(cx - c.textWidth(foot) / 2, c.h() - 22, foot, col::dim);
 }
 
 // ---- map --------------------------------------------------------------------
