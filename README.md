@@ -17,6 +17,32 @@ Add it to [Obtainium](https://github.com/ImranR98/Obtainium) on the Thor and new
 versions arrive as updates: tap the badge there, or add
 `https://github.com/dylosama/EarthboundDS` in Obtainium by hand.
 
+## Which ROM?
+
+Only one exact ROM works: **EarthBound (USA)** for the SNES, unmodified.
+
+| | |
+|---|---|
+| Size | 3,145,728 bytes (3 MB) |
+| CRC32 | `dc9bb451` |
+| MD5 | `a864b2e5c141d2dec1c4cbed75a42a85` |
+| SHA-1 | `d67a8ef36ef616bc39306aa1b486e1bd3047815a` |
+
+A ROM with a 512-byte copier header (3,146,240 bytes) works too; the app skips the
+header. The `.sfc` and `.smc` extensions are both fine.
+
+These are refused, with a message saying why:
+
+- **Mother 2 (Japan):** the same game, but its code and text are laid out
+  differently, and every patch and reader here is made for the US release.
+- **European or other copies:** EarthBound had no PAL SNES release; anything sold
+  as one is a modified ROM.
+- **ROM hacks and translations**, including Mother 2 fan translations: they move the
+  code the app patches.
+
+The checksums above are of the ROM without a header. The app checks the ROM before
+anything is loaded, so a wrong file never touches your saves.
+
 ## What it does
 
 **Top screen**
