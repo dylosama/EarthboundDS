@@ -1067,6 +1067,7 @@ void Engine::chooseBottomScreen() {
     kbPrev_ = true;
     if (v.prompt >= 0) {   // a new game's naming screens
       namingSeq_ = newGame_ = true;   // namingSeq_ clears once the party exists
+      driven_ = false; ctlX_ = -1;   // the opening's cutscenes are not visits
       // a fresh playthrough has its opening ahead of it, whatever an earlier game reached
       if (tracker_.introDone) { tracker_.introDone = false; tracker_.dirty = true; }
     }
@@ -1246,8 +1247,31 @@ bool Engine::fieldVisible(bool fading) const {
          ppu->bgLayer[0].tilemapWider && ppu->bgLayer[1].tilemapWider && ppu->layer[0].mainScreenEnabled;
 }
 
+// Who moved the party last: the player (a held direction that agrees with the step) or
+// the game (a cutscene walking them, a camera pan the party follows). Standing still
+// keeps the answer; a door or warp's jump keeps it too, since the party is now there.
+void Engine::trackControl() {
+  int x = game_.posX(), y = game_.posY();
+  if (ctlX_ < 0) { ctlX_ = x; ctlY_ = y; }
+  else if (x != ctlX_ || y != ctlY_) {
+    int dx = x - ctlX_, dy = y - ctlY_;
+    auto held = [&](int b) { return (dirHeld_ >> b & 1) != 0; };
+    if (controlGrace_ > 0) driven_ = true;
+    else if (std::abs(dx) <= 64 && std::abs(dy) <= 64) {
+      // (sliding along a slanted wall moves on an axis with nothing held: one axis agreeing is enough)
+      bool agree = (dx > 0 && held(kRight)) || (dx < 0 && held(kLeft)) || (dy > 0 && held(kDown)) || (dy < 0 && held(kUp));
+      bool against = (dx > 0 && held(kLeft) && !held(kRight)) || (dx < 0 && held(kRight) && !held(kLeft)) ||
+                     (dy > 0 && held(kUp) && !held(kDown)) || (dy < 0 && held(kDown) && !held(kUp));
+      driven_ = agree && !against;
+    }
+    ctlX_ = x; ctlY_ = y;
+  }
+  if (controlGrace_ > 0) controlGrace_--;
+}
+
 void Engine::captureMap() {
   Ppu* ppu = snes_->ppu;
+  if (!driven_) return;   // a cutscene's camera: the player hasn't been there
   if (ppu->forcedBlank || ppu->brightness < 15 || ppu->mode != 1) return;
   // A palette fade to a colour (e.g. the white flash) is not the real map. The fade
   // detector also reads a little on a bright scene that has no near-black pixel at all
@@ -1538,6 +1562,7 @@ void Engine::runFrame(bool shown) {
     if (frame_ % 30 == 0) {
       ui_.notify(guide_.evaluate(game_, tracker_));
     }
+    trackControl();
     if (frame_ % 8 == 0 && !patches_.keyboardActive()) {
       auto c0 = std::chrono::steady_clock::now();
       captureMap();
@@ -1674,6 +1699,7 @@ bool Engine::loadState(const std::string& path) {
     preBattle_ = prePhase_ = 0; ui_.setPreBattle(0);
     // a snapshot starts mid-game: no naming flow, no opening in progress
     startFlow_ = namingSeq_ = newGame_ = kbSigValid_ = false;
+    driven_ = true; ctlX_ = -1;   // a snapshot: the party stands where the player left it
     powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
     invKnown_ = false;   // its goods are where the count starts, not news
     lastFileSelects_ = patches_.fileSelectCount();

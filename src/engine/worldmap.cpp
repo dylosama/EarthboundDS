@@ -124,6 +124,16 @@ void WorldMap::markKind(int mx0, int my0, int cols, int rows, bool indoor) {
     }
 }
 
+void WorldMap::erase(int mx0, int my0, int mx1, int my1) {
+  for (int my = std::max(my0, 0); my <= my1; my++)
+    for (int mx = std::max(mx0, 0); mx <= mx1; mx++) {
+      auto it = chunks_.find(key(mx / kChunk, my / kChunk));
+      if (it == chunks_.end()) continue;
+      for (auto& p : it->second.px) if (!p.empty() && p[(my % kChunk) * kChunk + mx % kChunk]) { p[(my % kChunk) * kChunk + mx % kChunk] = 0; dirty_ = true; changes_++; }
+    }
+  lastKey_ = 0xffffffff;
+}
+
 int WorldMap::kindAt(int mx, int my) const {
   if (mx < 0 || my < 0) return 0;
   auto it = kind_.find(key(mx / kChunk, my / kChunk));

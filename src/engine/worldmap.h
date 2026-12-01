@@ -42,6 +42,8 @@ class WorldMap {
   // 1 = indoors, 2 = outdoors, 3 = both, 0 = not known.
   void markKind(int mx0, int my0, int cols, int rows, bool indoor);
   int kindAt(int mx, int my) const;
+  // Forget a box of map pixels (tools: cleaning up a stray patch in an old save).
+  void erase(int mx0, int my0, int mx1, int my1);
   bool dirty() const { return dirty_; }
   uint32_t changes() const { return changes_; }   // counts every change to what is recorded
   bool save(const std::string& path, bool later = false);   // later: on the background writer

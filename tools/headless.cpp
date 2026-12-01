@@ -630,6 +630,7 @@ int main(int argc, char** argv) {
       for (int i = 0; i < 4; i++) rom[0x15EBAB + i] = dest[i];
       const uint8_t code[4] = {0x1f, 0x21, 0x00, 0x02};
       for (int i = 0; i < 4; i++) rom[0x07c58f + i] = code[i];
+      eng.grantControl(n + 60);
       eng.setButton(btn.at("START"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("START"), false); for (int i = 0; i < 30; i++) frame();
       eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false);
       for (int i = 0; i < n; i++) frame();
@@ -695,6 +696,12 @@ int main(int argc, char** argv) {
           img[y * W + x] = edge ? 0xff0000 : v >= 0 ? (uint32_t)v : (((x >> 3) + (y >> 3)) & 1 ? 0x202020 : 0x303030);
         }
       writePng(name, img.data(), W, H, 1);
+    }
+    else if (cmd == "maperase") {   // maperase x0 y0 x1 y1: forget a box of the explored map (world pixels)
+      int x0, y0, x1, y1; is >> x0 >> y0 >> x1 >> y1;
+      unsigned was = eng.worldMap().changes();
+      eng.worldMap().erase(x0 / 4, y0 / 4, x1 / 4, y1 / 4);
+      printf("maperase %u pixels\n", eng.worldMap().changes() - was);
     }
     else if (cmd == "pos") printf("pos %d %d\n", eng.game().posX(), eng.game().posY());   // the leader's position
     else if (cmd == "area") { int x, y; is >> x >> y; printf("area %d,%d zone %02x '%s'\n", x, y, eng.game().sectorMusic(x, y) & 0xff, ebt::areaName(eng.game(), x, y).c_str()); }

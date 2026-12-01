@@ -18,6 +18,7 @@ enum Button { kB, kY, kSelect, kStart, kUp, kDown, kLeft, kRight, kA, kX, kL, kR
 
 class Engine {
  public:
+  void grantControl(int frames) { controlGrace_ = frames; }   // tools: a teleport counts as the player's own move
   bool anyBanner = false;   // tests: keep any banner's letters as the smash picture (YOU WON! too)
   // tests: the command window's own label tiles on screen and not hidden (and how many it has)
   std::pair<int, int> cmdLabelsShown() const;
@@ -176,6 +177,11 @@ class Engine {
   int lastFileSelects_ = 0;
   bool fieldVisible(bool fading = false) const;   // the field on screen; fading: also while it fades (a door)
   int dirHeld_ = 0, lastPX_ = -1, lastPY_ = -1;
+  // The map records only where the player has been: the last step the party took was
+  // the player's own (a held direction that agrees with it), not a cutscene's.
+  bool driven_ = true;
+  int ctlX_ = -1, ctlY_ = -1, controlGrace_ = 0;
+  void trackControl();
   uint16_t kbSig_[6] = {};
   bool kbSigValid_ = false;
   int lastCapX_ = -9999, lastCapY_ = -9999;
