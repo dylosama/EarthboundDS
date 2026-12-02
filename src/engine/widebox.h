@@ -44,6 +44,7 @@ class WideBox {
     int w = 0;
     bool banner = false;   // a picture in its own colours (SMAAAASH!!), not text
     bool start = false;    // a message starts on this line (it had the bullet)
+    int lead = -1;         // where its ink began before the game started erasing it
     std::vector<uint32_t> px;
   };
   Shape shape_ = kField;

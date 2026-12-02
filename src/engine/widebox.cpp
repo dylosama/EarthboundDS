@@ -99,15 +99,17 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
     if (first >= 5) wrapped = true;   // an indented line: the game broke a message to fit
     if (first >= 0 && first < 5) bullet = true;   // a message starts here (menus are indented)
     g.start = first >= 0 && first < 5;
-    // The game erases a message's bullet (and the edge of its first letter) just before it
-    // moves on: the line still starts that message, and must not join the one above it.
-    if (!g.start && first >= 0)
+    g.lead = first;
+    // The game erases a message tile by tile before it moves on (the bullet first): a line
+    // that lost its first tiles is still the same line. It keeps starting its message (so
+    // it does not join the one above) and where its ink began (so the rest stays put).
+    if (first > 0)
       for (const Glyphs& o : old) {
-        if (!o.start || o.w != g.w) continue;
+        if (o.lead < 0 || o.lead >= first || o.w != g.w) continue;
         bool same = true;
         for (int y = 0; y < 16 && same; y++)
-          for (int x = 16; x < g.w && same; x++) same = o.px[y * g.w + x] == g.px[y * g.w + x];
-        if (same) { g.start = true; break; }
+          for (int x = (first / 8 + 1) * 8; x < g.w && same; x++) same = o.px[y * g.w + x] == g.px[y * g.w + x];
+        if (same) { g.start = g.start || o.start; g.lead = o.lead; break; }
       }
   }
   if (wrapped || bullet || s.always) session_ = true;   // dialogue: compact from its first letter
@@ -241,7 +243,9 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     if (out.empty() || (newLine && w.starts)) { out.push_back({}); x = w.c0; }
     else {
       if (newLine && !joinSpace_) joinSpace_ = space;
-      int gap = newLine ? joinSpace_ : w.gap;
+      // (a line's first word, if the game has begun erasing it, sits where its whole was)
+      const int lead = all[w.line]->lead;
+      int gap = newLine ? joinSpace_ + (lead >= 0 && lead < w.c0 ? w.c0 - lead : 0) : w.gap;
       if (x + gap + width > maxW) { out.push_back({}); x = contIndent; }
       else x += gap;
     }
