@@ -16,6 +16,7 @@
 #include "cheats.h"
 #include "areas.h"
 #include "icons.h"
+#include "launcher_art.h"
 extern "C" {
 #include "snes.h"
 int ppu_windowEdge(Ppu* ppu, int w, bool left, int y);
@@ -1404,6 +1405,7 @@ int main(int argc, char** argv) {
       while (!r.item.empty() && r.item[0] == ' ') r.item.erase(0, 1);
       eng.ui().requestEquip(r);
     }
+    else if (cmd == "artstate") { int s2 = 0, p = 0; is >> s2 >> p; eng.ui().setArtState(s2); eng.ui().artProgress()->store(p); }
     else if (cmd == "debug") { eng.ui().setDebugTools(true); }
     else if (cmd == "judder") { std::string j = eng.takeJudderNote(); if (!j.empty()) printf("%s\n", j.c_str()); }
     else if (cmd == "lag") { printf("lag %d %d\n", snes->ppu->rawFixX, snes->ppu->rawFixY); }
@@ -1422,6 +1424,24 @@ int main(int argc, char** argv) {
     }
     else if (cmd == "ram") { unsigned a, n; is >> std::hex >> a >> n; printf("%05x:", a); for (unsigned i = 0; i < n; i++) printf(" %02x", snes->ram[(a + i) & 0x1ffff]); printf("\n"); }
     else if (cmd == "dumpram") { std::string n; is >> n; std::ofstream(n, std::ios::binary).write((char*)snes->ram, 0x20000); }
+    else if (cmd == "titledump") {   // titledump from to step: a fresh copy of the game from power-on, its frames as PNGs
+      int a = 0, b = 0, st = 30, wd = 0; is >> a >> b >> st >> wd;
+      ebt::launcher_art::boot(rom, b, [&](int n, const uint32_t* px) { if (n >= a && (n - a) % st == 0) { char nm[64]; snprintf(nm, sizeof nm, "title_%05d", n); writePng(nm, px, 256 + 2 * wd, 224, 1); } return true; }, wd);
+    }
+    else if (cmd == "titleaudio") {   // titleaudio from to name: the sound from power-on, frames [from, to), as outdir/name.wav, with loudness per second
+      int a = 0, b = 0; std::string nm; is >> a >> b >> nm; std::vector<int16_t> all; double acc = 0; int k = 0;
+      ebt::launcher_art::listen(rom, b, [&](int n, const int16_t* s) {
+        for (int i = 0; i < ebt::launcher_art::kAudioPerFrame * 2; i++) acc += (double)s[i] * s[i];
+        if (++k == 30) { printf("f%5d rms %6.0f\n", n, sqrt(acc / (30.0 * ebt::launcher_art::kAudioPerFrame * 2))); acc = 0; k = 0; }
+        if (n >= a) all.insert(all.end(), s, s + ebt::launcher_art::kAudioPerFrame * 2);
+        return true; });
+      ebt::launcher_art::writeWav(outdir + nm + ".wav", all);
+    }
+    else if (cmd == "launcherart") {   // launcherart: hero.gif and logo.gif from the title sequence, timed
+      auto t0 = std::chrono::steady_clock::now(); std::atomic<int> pr{0};
+      bool ok = ebt::launcher_art::make(rom, outdir, &pr);
+      printf("launcherart %s in %.1f s (progress %d)\n", ok ? "ok" : "FAILED", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), pr.load());
+    }
     else if (cmd == "dumpvram") { std::string n; is >> n; std::ofstream(n, std::ios::binary).write((char*)snes->ppu->vram, 0x10000); }
     else fprintf(stderr, "unknown cmd %s\n", cmd.c_str());
   }

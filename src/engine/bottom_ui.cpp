@@ -121,6 +121,30 @@ void BottomUI::drawImport(Canvas& c, int x, int y, int w, uint32_t textCol) {
   if (now_ < importMsgUntil_) c.textWrap(x, y + h + 8, w, importMsg_, textCol);
 }
 
+// Pictures for a launcher such as Cocoon, made from the player's own game.
+void BottomUI::drawLauncherArt(Canvas& c, int y) {
+  c.fill(12, y - 6, c.w() - 24, 1, col::dim);
+  c.text(12, y, "Launcher art", col::accent);
+  int s = artState_.load();
+  std::string msg = s == 1 ? "Making a logo, a town scene and a jingle (the title theme) from your game..."
+                  : s == 3 ? "Could not save them. Tap to try again."
+                  : s == 0 ? "A logo, a town scene and a jingle (the title theme) from your game, made once it has run a little."
+                  : s == 4 ? "Saved in Android/data/com.ebthor.app/files (Pictures and Music), for your launcher."
+                           : "Saved in Pictures and Music, Earthbound DS. In Cocoon: hold the app, Edit app.";
+  c.textWrap(12, y + 16, c.w() - 24, msg, col::dim);
+  int bx = 60, bw = c.w() - 120, by = y + 50, bh = 28;
+  bool busy = s == 1;
+  c.panel(bx, by, bw, bh, kWin, kWinBorder);
+  if (busy) {
+    int p = std::max(0, std::min(100, artPct_.load()));
+    c.fill(bx + 3, by + 3, (bw - 6) * p / 100, bh - 6, kWinHi);
+  }
+  std::string t = busy ? fmt("Making them... %d%%", std::max(0, std::min(100, artPct_.load())))
+                : s == 0 ? "Make them now" : "Save them again";
+  c.text(bx + (bw - c.textWidth(t)) / 2, by + (bh - 13) / 2, t, kWinText);
+  if (!busy) hit(bx, by, bw, bh, HArt, 0);
+}
+
 void BottomUI::drawKeyboard(Canvas& c, uint64_t frame) {
   // the same checkerboard the game uses behind its naming screen
   for (int y = 0; y < c.h(); y += 16)
@@ -3357,6 +3381,7 @@ void BottomUI::drawSettings(Canvas& c) {
         "keep with Escargo Express catch up with your story. The map fills in as you explore, and "
         "the enemy compendium as you fight: a save does not record them.", col::dim);
     drawImport(c, 40, top + 26 + lines * 13 + 14, c.w() - 80, col::text);
+    if (now_ >= importMsgUntil_) drawLauncherArt(c, c.h() - 98);   // the import result has the room while it shows
     return;
   }
   if (settingsPage_ == 5) {   // development builds only
@@ -3623,6 +3648,7 @@ void BottomUI::tap(int x, int y) {
         if (now_ < importArmUntil_) { importReq_ = true; importArmUntil_ = 0; }
         else { importArmUntil_ = now_ + 240; importMsgUntil_ = 0; }   // 4 s to confirm
         break;
+      case HArt: if (artState_.load() != 1) { artReq_ = true; artState_ = 1; artPct_ = 0; } break;
       case HGoodsView: goodsView_ = h.arg; equipSlotSel_ = -1; break;
       case HEquipSlot: equipSlotSel_ = equipSlotSel_ == h.arg ? -1 : h.arg; break;
       case HEquipPick: {

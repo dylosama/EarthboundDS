@@ -1,6 +1,7 @@
 // Bottom-screen companion UI (Party / Adventure / Stats tabs).
 #pragma once
 #include <array>
+#include <atomic>
 #include <initializer_list>
 #include <map>
 #include <new>
@@ -18,6 +19,14 @@
 #include "indoor.h"
 
 namespace ebt {
+
+// An atomic that the whole companion can still be copied with (BottomUI::restoreFrom).
+template <class T> struct SharedVal : std::atomic<T> {
+  SharedVal(T v = T()) : std::atomic<T>(v) {}
+  SharedVal(const SharedVal& o) : std::atomic<T>(o.load()) {}
+  SharedVal& operator=(const SharedVal& o) { this->store(o.load()); return *this; }
+  using std::atomic<T>::operator=;
+};
 
 enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabSettings, TabCount };
 
@@ -181,6 +190,12 @@ class BottomUI {
   // Importing a save from another playthrough: a confirmed tap asks the app for its file
   // chooser; the engine reports how it went (Engine::importSave's code).
   bool takeImportRequest() { bool r = importReq_; importReq_ = false; return r; }
+  // Launcher pictures (Settings, Save file): the app makes them from the game in the
+  // background and says how it went. 0 not yet, 1 making (artProgress 0..100), 2 saved in
+  // Pictures, 3 failed, 4 saved in the app's own folder (Android 9 and older).
+  void setArtState(int s) { artState_ = s; }
+  std::atomic<int>* artProgress() { return &artPct_; }
+  bool takeArtRequest() { return artReq_.exchange(false); }
   void setImportResult(int code) {
     importMsg_ = code == 0 ? "Save imported. Choose your file on the title screen."
                : code == 1 ? "That file is not an EarthBound (USA) save."
@@ -236,7 +251,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -300,6 +315,9 @@ class BottomUI {
   int haptic_ = 0;
   bool tapSound_ = false;
   bool importReq_ = false;
+  SharedVal<int> artState_{0}, artPct_{0};
+  SharedVal<bool> artReq_{false};
+  void drawLauncherArt(Canvas& c, int y);
   uint64_t now_ = 0, importArmUntil_ = 0, importMsgUntil_ = 0;   // frames
   std::string importMsg_;
   void drawImport(Canvas& c, int x, int y, int w, uint32_t textCol);

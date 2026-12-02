@@ -18,6 +18,11 @@ final class Native {
     static native void setBottomDim(boolean on);   // idle dimming for the lower panel
     static native boolean takeImportRequest();   // the player tapped Import a save file
     static native int importSave(byte[] data);   // null = could not be read; 0 = imported
+    // Launcher pictures (MainActivity.LauncherArt): made from the game, saved to Pictures
+    static native boolean makeLauncherArt(String romPath, String outDir);   // blocks ~15 s
+    static native void cancelLauncherArt();
+    static native boolean takeArtRequest();      // the player tapped Save them again
+    static native void setArtState(int state);   // 0 not yet, 1 making, 2 saved, 3 failed, 4 saved in the app folder
     // RetroAchievements (see MainActivity.pumpAchievements)
     static native String[] takeHttpRequest();   // {id, url, post, content type, user agent, "1" = picture}, or null
     static native void httpDone(int id, int status, byte[] body);   // status < 0: no connection

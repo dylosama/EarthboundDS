@@ -111,6 +111,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             int h = Native.takeHaptic();
             if (h != 0) playHaptic(h);
             pumpAchievements();
+            if (Native.takeArtRequest()) makeLauncherArt();
             if (Native.takeImportRequest()) {   // Import a save file: the player picks it here
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -235,6 +236,119 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             vibrator.vibrate(e, android.os.VibrationAttributes.createForUsage(
                     h <= 2 ? android.os.VibrationAttributes.USAGE_TOUCH : android.os.VibrationAttributes.USAGE_MEDIA));
         else vibrator.vibrate(e);
+    }
+
+    // ---- launcher pictures ---------------------------------------------------
+    // For a launcher such as Cocoon, which takes an icon, a hero banner and a logo per app
+    // (chosen by the player under Edit app), and a jingle: a title logo, a town scene and the
+    // title theme made from the player's own game, plus our own original icon and art, saved
+    // to Pictures/Earthbound DS (the theme to Music/Earthbound DS, where sound files go).
+    // Made once, a little after the game first starts (and again from Settings, Save file).
+    // Launchers copy what they are given, so these files can change or go without harm.
+    private static final int ART_VERSION = 2;
+    private static final String ART_DIR = "Earthbound DS";
+    private static final String[][] ART_FILES = {   // {saved as, from (made: or asset:), type}
+        {"EarthBound-title-hero.gif", "made:hero.gif", "image/gif"},
+        {"EarthBound-title-logo.gif", "made:logo.gif", "image/gif"},
+        {"EarthBound-title-jingle.wav", "made:jingle.wav", "audio/wav"},
+        {"EarthboundDS-icon.png", "asset:launcher/icon.png", "image/png"},
+        {"EarthboundDS-logo.webp", "asset:launcher/logo.webp", "image/webp"},
+        {"EarthboundDS-logo.png", "asset:launcher/logo.png", "image/png"},
+        {"EarthboundDS-hero.webp", "asset:launcher/hero.webp", "image/webp"},
+        {"EarthboundDS-hero.mp4", "asset:launcher/hero.mp4", "video/mp4"},
+    };
+    private static volatile boolean artBusy;
+    private final Runnable artFirstTime = () -> {
+        if (getPreferences(MODE_PRIVATE).getInt("launcherArt", 0) == ART_VERSION) Native.setArtState(savedState());
+        else makeLauncherArt();
+    };
+    private static int savedState() { return android.os.Build.VERSION.SDK_INT >= 29 ? 2 : 4; }
+
+    private void makeLauncherArt() {
+        if (artBusy || romFile == null) return;
+        artBusy = true;
+        Native.setArtState(1);
+        final File rom = romFile, tmp = new File(getCacheDir(), "launcher_art");
+        final android.content.Context app = getApplicationContext();
+        final android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        Thread t = new Thread(() -> {
+            boolean ok = false;
+            try {
+                tmp.mkdirs();
+                if (Native.makeLauncherArt(rom.getAbsolutePath(), tmp.getAbsolutePath())) {
+                    ok = true;
+                    for (String[] a : ART_FILES) ok &= saveArt(app, tmp, a[0], a[1], a[2]);
+                }
+            } catch (Throwable e) {
+                android.util.Log.w("ebthor", "launcher art", e);
+                ok = false;
+            } finally {
+                new File(tmp, "hero.gif").delete();
+                new File(tmp, "logo.gif").delete();
+                new File(tmp, "jingle.wav").delete();
+                artBusy = false;
+            }
+            if (ok) prefs.edit().putInt("launcherArt", ART_VERSION).apply();
+            Native.setArtState(ok ? savedState() : 3);
+        }, "launcher-art");
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
+    // One picture into Pictures/Earthbound DS: a picture of ours already there is written
+    // over in place (never a second copy); anyone else's is left alone.
+    private static boolean saveArt(android.content.Context ctx, File made, String name, String from, String mime) {
+        try (InputStream in = from.startsWith("made:") ? new java.io.FileInputStream(new File(made, from.substring(5)))
+                                                       : ctx.getAssets().open(from.substring(6))) {
+            if (android.os.Build.VERSION.SDK_INT < 29) {   // no shared folder without a permission: the app's own
+                File dir = new File(ctx.getExternalFilesDir(mime.startsWith("audio/") ? android.os.Environment.DIRECTORY_MUSIC
+                                                                                       : android.os.Environment.DIRECTORY_PICTURES), ART_DIR);
+                dir.mkdirs();
+                try (OutputStream out = new FileOutputStream(new File(dir, name))) { copy(in, out); }
+                return true;
+            }
+            android.content.ContentResolver cr = ctx.getContentResolver();
+            String vol = android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY;
+            boolean sound = mime.startsWith("audio/");
+            Uri coll = sound ? android.provider.MediaStore.Audio.Media.getContentUri(vol)
+                     : mime.startsWith("video/") ? android.provider.MediaStore.Video.Media.getContentUri(vol)
+                     : android.provider.MediaStore.Images.Media.getContentUri(vol);
+            String rel = (sound ? android.os.Environment.DIRECTORY_MUSIC : android.os.Environment.DIRECTORY_PICTURES) + "/" + ART_DIR + "/";
+            Uri uri = null;
+            try (android.database.Cursor c = cr.query(coll, new String[] {android.provider.MediaStore.MediaColumns._ID},
+                    android.provider.MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=?",
+                    new String[] {rel, name}, null)) {
+                if (c != null && c.moveToFirst()) uri = android.content.ContentUris.withAppendedId(coll, c.getLong(0));
+            }
+            boolean fresh = uri == null;
+            if (fresh) {
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, rel);
+                v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+                uri = cr.insert(coll, v);
+                if (uri == null) return false;
+            }
+            try (OutputStream out = cr.openOutputStream(uri, "wt")) {
+                if (out == null) throw new java.io.IOException("no stream");
+                copy(in, out);
+            } catch (Exception e) {
+                if (fresh) cr.delete(uri, null, null);
+                throw e;
+            }
+            android.content.ContentValues done = new android.content.ContentValues();
+            done.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+            cr.update(uri, done, null, null);
+            return true;
+        } catch (Exception e) {
+            android.util.Log.w("ebthor", "launcher art: " + name, e);
+            return false;
+        }
+    }
+    private static void copy(InputStream in, OutputStream out) throws java.io.IOException {
+        byte[] buf = new byte[1 << 16];
+        for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
     }
 
     @Override protected void onCreate(Bundle b) {
@@ -381,6 +495,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         instance = this;
         noteInput();
         idleHandler.postDelayed(idleCheck, 5000);
+        idleHandler.postDelayed(artFirstTime, 45_000);   // once the game has settled in
     }
 
     // Development hook, debug builds only: from a computer,
@@ -506,6 +621,8 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     }
     @Override protected void onDestroy() {
         raPool.shutdownNow();
+        idleHandler.removeCallbacks(artFirstTime);
+        if (isFinishing()) Native.cancelLauncherArt();
         if (presentation != null) presentation.dismiss();
         hidePickerBottom();
         if (running) displays.unregisterDisplayListener(this);
