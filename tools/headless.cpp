@@ -123,6 +123,13 @@ static void frame() {
   // WIDECHECK=1: any word of the wide message box that moves while it stays up (a sweep's
   // whole run), and the frames it happened on
   static const bool wideCheck = getenv("WIDECHECK") != nullptr;
+  // SHOTRANGE="from to": the top screen on each of those frames (fr_<frame>.png)
+  static unsigned shotFrom = 0, shotTo = 0;
+  static const bool shotRange = getenv("SHOTRANGE") && sscanf(getenv("SHOTRANGE"), "%u %u", &shotFrom, &shotTo) == 2;
+  if (shotRange && snes->frames >= shotFrom && snes->frames <= shotTo) {
+    char nm[48]; snprintf(nm, sizeof nm, "fr_%u", (unsigned)snes->frames);
+    writePng(nm, eng.topPixels(), eng.topW(), eng.topH(), 1);
+  }
   if (wideCheck) {
     static std::map<std::pair<int, int>, std::pair<int, int>> was;
     static int pages = -1;

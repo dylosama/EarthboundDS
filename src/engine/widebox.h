@@ -35,7 +35,7 @@ class WideBox {
   bool active() const { return active_; }
   struct Geom {   // as last drawn (tests)
     int left = -1, cols = 0, rows = 0, used = 0, pages = 0, top = 0;
-    std::vector<std::array<int, 4>> words;   // each word: its source line, first column, line shown on, x
+    std::vector<std::array<int, 4>> words;   // each word: its line (kept lines first), first column, line shown on, x
   };
   const Geom& geom() const { return geom_; }
 
@@ -61,10 +61,14 @@ class WideBox {
   // first join is laid out, and kept for the message. (Measured afresh each picture, it
   // changed as later words typed in, and the joined words slid a pixel or two.)
   mutable int joinSpace_ = 0;
+  bool erasing_ = false;   // this frame the game only took ink away (it is wiping the window)
+  mutable std::vector<std::array<int, 5>> placed_;   // last layout: source line, c0, c1, row, x
+  mutable size_t placedHist_ = 0;
   mutable Geom geom_;
   uint32_t corner_[64] = {}, hEdge_[64] = {}, vEdge_[64] = {}, blank_[64] = {};
   std::vector<std::pair<int, std::vector<uint32_t>>> prompt_;   // bottom-edge pieces: cells from the right, pixels
   std::vector<Glyphs> lines_;   // the source lines, as the game drew them
+  std::vector<std::vector<Glyphs>> older_;   // the lines of the few frames before last (a scroll takes the game a few frames)
   std::vector<Glyphs> hist_;    // lines of the current message the game has scrolled off its window
 };
 
