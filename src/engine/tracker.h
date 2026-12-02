@@ -25,6 +25,9 @@ struct Tracker {
   std::set<std::string> seen;        // unlocked missions the player has looked at (clears the NEW badge)
   std::set<std::string> hints;       // missions whose hint the player chose to reveal
   std::set<std::string> heard;       // text-trigger phrases the game has printed
+  // A save the companion has not watched being played (imported): for its first moments
+  // in the game, what the save proves closes the missions that must come before it.
+  bool catchUp = false;
   bool dirty = false;
 
   void update(const GameData& g);    // call once per game frame

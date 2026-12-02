@@ -128,7 +128,7 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
     lastSram_.clear();
   }
   tracker_ = Tracker();
-  tracker_.load(trkPath_);
+  if (!tracker_.load(trkPath_)) tracker_.catchUp = true;   // a save with no companion records yet
   map_.load(mapPath_);
   album_.load(albumPath_);
   ui_.setAlbum(&album_);
@@ -1839,6 +1839,7 @@ int Engine::importSave(const uint8_t* d, size_t n) {
   std::remove(trkPath_.c_str());
   std::remove(mapPath_.c_str());
   tracker_ = Tracker();
+  tracker_.catchUp = true;   // the save's own progress, caught up as it loads
   map_ = WorldMap();
   album_.clear(); std::remove(albumPath_.c_str());
   map_.setFlagReader([this](int f) { return game_.eventFlag(f); });

@@ -70,6 +70,7 @@ class Guide {
 
  private:
   bool holds(const Cond& c, const GameData& g, const Tracker& t) const;
+  void catchUp(const GameData& g, Tracker& t) const;   // a save not watched being played: see evaluate()
   bool unlockHolds(const Objective& o, const GameData& g, const Tracker& t) const;   // as evaluate() opens it
   bool finishHolds(const Objective& o, const GameData& g, const Tracker& t) const;  // as evaluate() closes it
   std::pair<int, int> count(const Cond& c, const GameData& g, const Tracker& t) const;

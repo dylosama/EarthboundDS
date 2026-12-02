@@ -604,6 +604,109 @@ int main(int argc, char** argv) {
       if (comp) ui.setTab(tabWas);
       fflush(stdout);
     }
+    else if (cmd == "tapsweep") {   // tapsweep label [depth] [maxnodes]: tap every target on the bottom screen, and on what those taps open
+      std::string label; int depth = 2, maxNodes = 120; is >> label >> depth >> maxNodes;
+      static const char* kindName[] = {"Tab","Member","ChapPrev","ChapNext","ChapAuto","Objective","StatsPage","Key","Button","Check","Hint","Toast","Slot","Pin","Zoom","Recenter","ShowOnMap","StateSave","StateLoad","BattleCmd","Pad","Toggle","SetPage","Enemy","MenuItem","GoodsView","EquipSlot","EquipPick","ItemCell","Foe","Import","Cheat","MapHintOk","MapPopClose","AdvPage","Photo","PhotoClose","JTool","StoreItem","Travel","TravelPick","Ra"};
+      auto kn = [&](int k) { return k >= 0 && k < (int)(sizeof kindName / sizeof *kindName) ? kindName[k] : "?"; };
+      auto skip = [&](int k) { return !strcmp(kn(k), "Import") || !strcmp(kn(k), "Ra"); };   // file picker, network sign-in
+      auto undoable = [&](int k) { for (const char* n : {"Check","Hint","Toggle","Cheat"}) if (!strcmp(kn(k), n)) return true; return false; };
+      struct Snap { std::string st; ebt::Tracker trk; std::shared_ptr<ebt::BottomUI> ui; std::string path; int depth; };
+      int snapN = 0;
+      auto take = [&](const std::string& path, int d) {
+        Snap s; s.st = outdir + "/ts_" + label + "_" + std::to_string(snapN++) + ".st"; eng.saveState(s.st);
+        s.trk = eng.tracker(); s.ui = std::make_shared<ebt::BottomUI>(eng.ui()); s.path = path; s.depth = d; return s; };
+      auto put = [&](const Snap& s) { eng.loadState(s.st); eng.tracker() = s.trk; eng.ui().restoreFrom(*s.ui); };
+      auto trkKey = [&]() { auto& t = eng.tracker(); std::string k;
+        for (auto* st : {&t.done, &t.unlocked, &t.hints, &t.ticked, &t.unticked}) { for (auto& x : *st) k += x + ","; k += "|"; } return k; };
+      std::set<std::string> issuesSeen;
+      std::set<uint64_t> screensSeen;
+      // Draw the companion as it is now (a fixed frame count, so animation does not count as change)
+      auto render = [&](ebt::Canvas& cv, bool audit, const std::string& where) {
+        ebt::DrawAudit au; if (audit) cv.setAudit(&au);
+        eng.ui().draw(cv, 1000); cv.setAudit(nullptr);
+        int n = 0;
+        if (audit) {
+          std::vector<int> shown(au.texts.size()); for (int o : au.owner) if (o >= 0) shown[o]++;
+          auto say = [&](const char* kind, const std::string& s, const std::string& more) {
+            std::string key = std::string(kind) + s + more;
+            if (issuesSeen.insert(key).second) { printf("ts %s %s %s \"%s\"%s\n", label.c_str(), where.c_str(), kind, s.c_str(), more.c_str()); n++; } };
+          for (size_t ti = 0; ti < au.texts.size(); ti++) {
+            auto& x = au.texts[ti]; if (x.x1 < 0 || !shown[ti]) continue;
+            if (x.cut && x.y1 < cv.h() - 16) say("CUT", x.s, " at " + std::to_string(x.x0) + "," + std::to_string(x.y0) + "-" + std::to_string(x.x1) + "," + std::to_string(x.y1));   // (not a line running off the bottom of a scrolling list)
+            const ebt::DrawAudit::Panel* best = nullptr;
+            for (size_t pi = 0; pi < x.panels && pi < au.panels.size(); pi++) { auto& p = au.panels[pi]; if (x.x0 >= p.x && x.y0 >= p.y && x.x0 < p.x + p.w && x.y0 < p.y + p.h) best = &p; }
+            if (best && (x.x1 > best->x + best->w - 2 || x.y1 > best->y + best->h - 2)) say("SPILL", x.s, "");
+          }
+          for (auto& o : au.overlaps) say("OVERLAP", au.texts[o.first].s, " / \"" + au.texts[o.second].s + "\"");
+        }
+        return n;
+      };
+      auto hashOf = [&](const ebt::Canvas& cv) { uint64_t h = 1469598103934665603ull; const uint32_t* p = cv.data();
+        for (int i = 0; i < cv.w() * cv.h(); i++) { h ^= p[i]; h *= 1099511628211ull; } return h ^ (uint64_t)eng.ui().screen() * 31; };
+      auto blank = [&](const ebt::Canvas& cv) { const uint32_t* p = cv.data(); for (int i = 1; i < cv.w() * cv.h(); i++) if (p[i] != p[0]) return false; return true; };
+      auto tapAt = [&](int x, int y) { eng.touch(x, y, 0); frame(); eng.touch(x, y, 2); for (int i = 0; i < 20; i++) frame(); };
+      std::vector<Snap> queue; queue.push_back(take("", 0));
+      int taps = 0, problems = 0;
+      for (size_t qi = 0; qi < queue.size(); qi++) {
+        Snap node = queue[qi];
+        put(node);
+        ebt::Canvas c0(eng.bottomW(), eng.bottomH());
+        std::string here = node.path.empty() ? "base" : node.path;
+        problems += render(c0, true, here);
+        uint64_t h0 = hashOf(c0); screensSeen.insert(h0);
+        if (blank(c0) && eng.ui().screen() == ebt::Screen::Companion) { printf("ts %s %s BLANK\n", label.c_str(), here.c_str()); problems++; }
+        auto hits = eng.ui().hitList();
+        std::string k0 = trkKey();
+        for (size_t hi = 0; hi < hits.size(); hi++) {
+          auto h = hits[hi];
+          if (skip(h.kind) || h.w <= 0 || h.h <= 0) continue;
+          put(node);
+          { ebt::Canvas cx(eng.bottomW(), eng.bottomH()); render(cx, false, ""); }   // (rebuild the targets after the restore)
+          int cx = h.x + h.w / 2, cy = h.y + std::min(h.h / 2, 12);
+          std::string what = here + ">" + kn(h.kind) + std::to_string(h.arg) + "@" + std::to_string(cx) + "," + std::to_string(cy);
+          tapAt(cx, cy); taps++;
+          ebt::Canvas c1(eng.bottomW(), eng.bottomH());
+          problems += render(c1, true, what);
+          uint64_t h1 = hashOf(c1);
+          if (blank(c1) && eng.ui().screen() == ebt::Screen::Companion) { printf("ts %s %s BLANK\n", label.c_str(), what.c_str()); problems++; }
+          bool changed = h1 != h0 || trkKey() != k0;
+          if (!changed && getenv("TSDEAD")) printf("ts %s %s dead\n", label.c_str(), what.c_str());
+          if (undoable(h.kind)) {   // a second tap at the same place must take it back
+            auto after = eng.ui().hitList();
+            bool same = false;
+            for (auto& a : after) if (a.kind == h.kind && a.arg == h.arg) { same = cx >= a.x && cy >= a.y && cx < a.x + a.w && cy < a.y + a.h;   // still under the finger
+              if (!same) { printf("ts %s %s MOVED to %d,%d %dx%d\n", label.c_str(), what.c_str(), a.x, a.y, a.w, a.h); problems++; ebt::Canvas cm(eng.bottomW(), eng.bottomH()); render(cm, false, ""); writePng("ts_" + label + "_mv" + std::to_string(taps), cm.data(), cm.w(), cm.h(), 2); } break; }
+            tapAt(cx, cy);
+            ebt::Canvas c2(eng.bottomW(), eng.bottomH()); render(c2, false, "");
+            if (trkKey() != k0) { printf("ts %s %s NOT_UNDONE (missions)\n", label.c_str(), what.c_str()); problems++; }
+            else if (hashOf(c2) != h0) { printf("ts %s %s NOT_UNDONE (screen)\n", label.c_str(), what.c_str()); problems++;
+              writePng("ts_" + label + "_nu" + std::to_string(taps), c2.data(), c2.w(), c2.h(), 2); }
+            (void)same;
+            continue;
+          }
+          if (changed && node.depth < depth && !screensSeen.count(h1) && (int)queue.size() < maxNodes) {
+            screensSeen.insert(h1);
+            queue.push_back(take(what, node.depth + 1));
+          }
+        }
+        fflush(stdout);
+      }
+      printf("ts %s done: %zu screens, %d taps, %d problems\n", label.c_str(), queue.size(), taps, problems);
+      for (auto& s : queue) remove(s.st.c_str());
+      fflush(stdout);
+    }
+    else if (cmd == "missions") {   // missions label: per chapter, the missions still open, and the counts
+      std::string label; is >> label;
+      auto& t = eng.tracker(); auto& gd = eng.guide();
+      int md, mt, sd, st; gd.counts(t, md, mt, sd, st);
+      int mel = 0; for (auto& p : t.heard) mel += p.rfind("recordedthemelodyof", 0) == 0;
+      printf("missions %s: main %d/%d side %d/%d melodies %d items %d beaten %d catchup %d chapter %d\n", label.c_str(), md, mt, sd, st, mel,
+             t.itemsHeldCount(eng.game()), t.enemiesSeenCount(eng.game()), (int)t.catchUp, gd.currentChapter(t) + 1);
+      for (size_t ci = 0; ci < gd.chapters().size(); ci++)
+        for (auto& o : gd.chapters()[ci].objs)
+          if (t.unlocked.count(o.id) && !t.done.count(o.id) && !o.side) printf("  open ch%zu %s %s\n", ci + 1, o.step() ? "step" : "MAIN", o.id.c_str());
+      fflush(stdout);
+    }
     else if (cmd == "resumeshot") {   // resumeshot name: the title's bottom screen with "Continue where you left off"
       std::string n; is >> n;
       auto& ui = eng.ui(); auto was = ui.screen();

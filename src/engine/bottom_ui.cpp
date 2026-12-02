@@ -2895,6 +2895,7 @@ void BottomUI::drawAlbum(Canvas& c, int y) {
     photoSeen_ = seen;
   }
   std::string cap = fmt("Photo %d  -  ", i + 1) + spotName(g_, spots[i].x, spots[i].y);
+  c.fill(0, y0 + h + 4, c.w(), p ? 26 : 42, 0x0c0b14);   // its caption on a plain strip, not over the page
   c.text((c.w() - c.textWidth(cap)) / 2, y0 + h + 8, cap, col::accent);
   if (!p) {
     std::string a = photoSeen_ >= 50 ? "Taken before your album began: the spot on your map, until you pass by again."
@@ -3308,8 +3309,9 @@ void BottomUI::drawSettings(Canvas& c) {
     int lines = c.textWrap(12, top + 26, c.w() - 24,
         "Carry on a playthrough from a console or another emulator: choose its EarthBound (USA) "
         "battery save, usually a .srm file. It replaces the save here, which is kept as a backup, "
-        "and the game restarts at its file select. Missions catch up with your story; the map "
-        "fills in as you explore.", col::dim);
+        "and the game restarts at its file select. Missions, melodies and items you carry or "
+        "keep with Escargo Express catch up with your story. The map fills in as you explore, and "
+        "the enemy compendium as you fight: a save does not record them.", col::dim);
     drawImport(c, 40, top + 26 + lines * 13 + 14, c.w() - 80, col::text);
     return;
   }

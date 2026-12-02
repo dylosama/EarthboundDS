@@ -18,6 +18,9 @@ void Tracker::update(const GameData& g) {
     for (uint8_t it : c.items)
       if (g.itemIsReal(it) && !itemsHeld[it]) { itemsHeld[it] = true; dirty = true; }
   }
+  for (int it : g.storage())   // kept by Escargo Express: held too
+    if (it > 0 && it < kNumItems && g.itemIsReal(it) && !itemsHeld[it]) { itemsHeld[it] = true; dirty = true; }
+  if (catchUp && playFrames > 600) { catchUp = false; dirty = true; }   // ten seconds in: caught up
 }
 
 bool Tracker::itemGroupHeld(const GameData& g, int id) const {
@@ -81,6 +84,7 @@ bool Tracker::save(const std::string& path, bool later) {
   f << "items " << itemsHeld.to_string() << "\nenemies " << enemiesSeen.to_string() << "\n";
   f << "members " << membersJoined.to_string() << "\n";
   f << "intro " << (introDone ? 1 : 0) << "\n";
+  if (catchUp) f << "catchup 1\n";
   for (auto& p : fought) f << "fought " << p.first << ":" << p.second << "\n";
   for (auto& d : done) f << "done " << d << "\n";
   for (auto& d : ticked) f << "ticked " << d << "\n";
@@ -113,6 +117,7 @@ bool Tracker::load(const std::string& path) {
     else if (k == "unticked") unticked.insert(v);
     else if (k == "fought" && v.find(':') != std::string::npos) fought[std::atoi(v.c_str())] = std::atoi(v.c_str() + v.find(':') + 1);
     else if (k == "intro") introDone = v == "1";
+    else if (k == "catchup") catchUp = v == "1";
     else if (k == "unlocked") unlocked.insert(v);
     else if (k == "seen") seen.insert(v);
     else if (k == "hint") hints.insert(v);

@@ -3,6 +3,7 @@
 #include <array>
 #include <initializer_list>
 #include <map>
+#include <new>
 #include <set>
 #include <string>
 #include <vector>
@@ -147,6 +148,10 @@ class BottomUI {
   void setInGame(bool v) { inGame_ = v; }
   void setScreen(Screen s) { if (s != screen_) { down_ = false; } screen_ = s; }
   Screen screen() const { return screen_; }
+  // Tests: the tap targets as last drawn, and putting the whole companion back as it was
+  struct HitInfo { int x, y, w, h, kind, arg; };
+  std::vector<HitInfo> hitList() const { std::vector<HitInfo> v; for (auto& h : hits_) v.push_back({h.x, h.y, h.w, h.h, h.kind, h.arg}); return v; }
+  void restoreFrom(const BottomUI& o) { if (this != &o) { this->~BottomUI(); new (this) BottomUI(o); } }
   void setAmbient(uint32_t colour, bool credits) { ambient_ = colour; credits_ = credits; }
   void setNameEntry(const NameEntryView& v) { entry_ = v; }
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
