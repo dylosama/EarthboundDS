@@ -2281,6 +2281,47 @@ int BottomUI::mapFoot() const {
   return mapSelObj() ? 30 : 0;
 }
 
+// Purple fog over the parts of the map not explored yet: two layers of soft noise, fixed
+// to the world (it pans and zooms with the map) and drifting slowly. Worked out once per
+// 2x2 block, and only on unexplored pixels.
+void BottomUI::drawFog(Canvas& c, int top, int bottom, double cmx, double cmy, double z, uint64_t frame) {
+  static uint8_t grid[64 * 64];
+  static bool made = false;
+  if (!made) { uint32_t s = 0x9e3779b9u; for (auto& g : grid) { s = s * 1664525u + 1013904223u; g = (uint8_t)(s >> 24); } made = true; }
+  auto noise = [&](double x, double y) {   // smooth value noise, 0..1, repeating every 64
+    double fx = std::floor(x), fy = std::floor(y);
+    int ix = (int)fx & 63, iy = (int)fy & 63, jx = (ix + 1) & 63, jy = (iy + 1) & 63;
+    double tx = x - fx, ty = y - fy;
+    tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+    double a = grid[iy * 64 + ix] + (grid[iy * 64 + jx] - grid[iy * 64 + ix]) * tx;
+    double b = grid[jy * 64 + ix] + (grid[jy * 64 + jx] - grid[jy * 64 + ix]) * tx;
+    return (a + (b - a) * ty) / 255.0;
+  };
+  auto mix = [](uint32_t p, uint32_t q, double t) {
+    auto ch = [&](int s) { int u = p >> s & 255, v = q >> s & 255; return (uint32_t)(u + (v - u) * t) << s; };
+    return ch(16) | ch(8) | ch(0);
+  };
+  const int w = c.w(), midX = w / 2, midY = top + (bottom - top) / 2;
+  const double t = (double)(frame / 6 * 6);   // ten steps a second: too slow a drift to see steps, and the screen is resent less
+  uint32_t* px = c.pixels();
+  for (int y = top; y < bottom; y += 2)
+    for (int x = 0; x < w; x += 2) {
+      const uint8_t* m0 = &mapFog_[(size_t)(y - top) * w + x];
+      bool down = y + 1 < bottom, right = x + 1 < w;
+      if (!(m0[0] | (right && m0[1]) | (down && m0[w]) | (down && right && m0[w + 1]))) continue;
+      double mx = cmx + (x + 1 - midX) / z, my = cmy + (y + 1 - midY) / z;   // map pixels
+      double f = 0.62 * noise(mx / 44.0 + t * 0.0013, my / 44.0 + t * 0.0006)
+               + 0.38 * noise(mx / 17.0 - t * 0.0024 + 17.3, my / 17.0 + t * 0.0016 + 5.1);
+      f = std::clamp((f - 0.22) / 0.62, 0.0, 1.0);
+      uint32_t col = f < 0.7 ? mix(0x140a22, 0x34195a, f / 0.7) : mix(0x34195a, 0x6a46a0, (f - 0.7) / 0.3);
+      uint32_t* p = px + (size_t)y * w + x;
+      if (m0[0]) p[0] = col;
+      if (right && m0[1]) p[1] = col;
+      if (down && m0[w]) p[w] = col;
+      if (down && right && m0[w + 1]) p[w + 1] = col;
+    }
+}
+
 void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   const int top = kContentY, foot = mapFoot(), bottom = c.h() - foot;
   const int w = c.w(), h = bottom - top, midX = w / 2, midY = top + h / 2;
@@ -2382,6 +2423,7 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   bool cached = cacheKey == mapCacheKey_ && (int)mapCache_.size() == (bottom - top) * w;
   if (cached) c.pasteRows(top, mapCache_);
   else {
+  mapFog_.assign((size_t)(bottom - top) * w, 0);
   for (int y = top; y < bottom; y++) {
     int my = (int)std::floor(cmy + (y - midY) / z);
     for (int x = 0; x < w; x++) {
@@ -2395,6 +2437,7 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
         };
         if (room(1, 0) || room(-1, 0) || room(0, 1) || room(0, -1)) { c.fill(x, y, 1, 1, kRoomEdge); continue; }
       }
+      if (v < 0 && !beyond && !inside) mapFog_[(size_t)(y - top) * w + x] = 1;
       c.fill(x, y, 1, 1, v >= 0 ? (uint32_t)v : beyond ? (chk ? 0x2c1424 : 0x24101c) : chk ? col::bg2 : col::bg);
     }
   }
@@ -2413,6 +2456,7 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   c.copyRows(top, bottom, mapCache_);
   mapCacheKey_ = cacheKey;
   }
+  if (!inside && (int)mapFog_.size() == (bottom - top) * w) drawFog(c, top, bottom, cmx, cmy, z, frame);
   auto toCanvas = [&](int wx, int wy, int& x, int& y) {
     x = midX + (int)std::lround((wx / (double)WorldMap::kScale - cmx) * z);
     y = midY + (int)std::lround((wy / (double)WorldMap::kScale - cmy) * z);

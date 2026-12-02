@@ -273,7 +273,7 @@ int main(int argc, char** argv) {
       for (int b = 4; b <= 7; b++) snes_setButtonState(snes, 1, b, false);
       snes_loadState(snes, base.data(), n);
     }
-    else if (cmd == "teleports") { for (auto& d : eng.game().teleportDests()) printf("teleport %s flag %x %s\n", d.name.c_str(), d.flag, eng.game().eventFlag(d.flag) ? "open" : "closed"); }
+    else if (cmd == "teleports") { for (auto& d : eng.game().teleportDests()) { printf("teleport %s flag %x %s\n", d.name.c_str(), d.flag, eng.game().eventFlag(d.flag) ? "open" : "closed"); printf("  at %d %d\n", d.x, d.y); } }
     else if (cmd == "compendium") {   // compendium: done/total, and each entry still listed but not done
       auto& g = eng.game(); auto& t = eng.tracker();
       int d, n; t.compendium(g, d, n);

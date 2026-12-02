@@ -242,6 +242,7 @@ class BottomUI {
   int stateSlots_ = 0, stateReq_ = 0;
   bool resume_ = false, powerOffSaved_ = false;
   void drawMap(Canvas& c, uint64_t frame);
+  void drawFog(Canvas& c, int top, int bottom, double cmx, double cmy, double z, uint64_t frame);
   const WorldMap* wmap_ = nullptr;
   IndoorPlan indoor_;           // the building the player is in (Map tab)
   int sceneX_ = -100000, sceneY_ = -100000, mapKind_ = -1;   // where that reading was taken
@@ -256,6 +257,7 @@ class BottomUI {
   std::string mapSel_;           // mission whose flag was tapped
   bool mapPop_ = false;          // its card is up over the map
   uint32_t planChanges_ = 0, planBuilds_ = 0;
+  std::vector<uint8_t> mapFog_;               // per pixel of mapCache_: 1 = not explored yet (fog drifts there)
   std::vector<uint32_t> mapCache_;            // the map area as last drawn, and what it showed
   std::array<double, 10> mapCacheKey_{};   // the map's change count when the floor plan was last built
   bool mapStay_ = false;   // this fade is a door to another room of the same building: the map stays lit

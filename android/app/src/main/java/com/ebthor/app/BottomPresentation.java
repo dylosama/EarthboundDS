@@ -23,9 +23,10 @@ final class BottomPresentation extends Presentation {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        // Touch only: buttons stay with the game window, also after a tap down here.
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+        // It stays focusable: a window that cannot take focus leaves this display's system
+        // bars to the launcher behind it, and its navigation handle shows over the companion.
+        // Buttons that land here after a tap are passed to the game (below).
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(new ScreenView(getContext(), 1, Native.bottomWidth(), Native.bottomHeight()));
     }
 
