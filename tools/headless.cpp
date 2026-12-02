@@ -1437,7 +1437,7 @@ int main(int argc, char** argv) {
         return true; });
       ebt::launcher_art::writeWav(outdir + nm + ".wav", all);
     }
-    else if (cmd == "launcherart") {   // launcherart: hero.gif and logo.gif from the title sequence, timed
+    else if (cmd == "launcherart") {   // launcherart: hero.gif, hero-bottom.gif, logo.gif and jingle.wav from the title sequence, timed
       auto t0 = std::chrono::steady_clock::now(); std::atomic<int> pr{0};
       bool ok = ebt::launcher_art::make(rom, outdir, &pr);
       printf("launcherart %s in %.1f s (progress %d)\n", ok ? "ok" : "FAILED", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), pr.load());

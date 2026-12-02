@@ -295,7 +295,7 @@ uint64_t gVsCount = 0;
 // scrolling) on a 60 or 120 Hz panel. Audio follows the video clock instead of
 // the other way round: each frame produces slightly more or fewer samples to keep
 // the device buffer near its target (under 1%, inaudible).
-// Launcher pictures: asked for from Settings, made on a background thread (makeLauncherArt).
+// Launcher art: asked for from Settings, made on a background thread (makeLauncherArt).
 std::atomic<bool> gArtReq{false}, gArtCancel{false};
 
 void raisePriority() {   // display-level priority so scheduling hiccups do not cost frames
@@ -556,7 +556,7 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_cancelLauncherArt(JNIEnv*, jcl
 
 // Makes hero.gif and logo.gif in dir from the game (a second, silent emulator playing the
 // title from power-on). Runs on the caller's thread, kept to the efficiency cores at the
-// lowest priority so the game never waits for it; about 15 s on the Thor.
+// lowest priority so the game never waits for it; about a minute on the Thor.
 JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_makeLauncherArt(JNIEnv* env, jclass, jstring jrom, jstring jdir) {
   if (!gEngine) return false;
   pinToCores(0, 2);
@@ -649,6 +649,8 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_raLogin(JNIEnv* env, jclass, j
   }
   std::fill(pass.begin(), pass.end(), '\0');
 }
+
+JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_beforePlay(JNIEnv*, jclass) { return gEngine && gEngine->ui().beforePlay(); }
 
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_stillSeconds(JNIEnv*, jclass) {
   int64_t t = gLastMotionMs.load();

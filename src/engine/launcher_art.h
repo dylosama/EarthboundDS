@@ -27,7 +27,8 @@ bool listen(const std::vector<uint8_t>& rom, int maxFrames, const std::function<
 // 16-bit stereo WAV at kAudioRate.
 bool writeWav(const std::string& path, const std::vector<int16_t>& stereo);
 
-// Makes hero.gif, logo.gif and jingle.wav (the title theme) in dir. progress (0..100) is
+// Makes hero.gif (wide, 1792 x 616), hero-bottom.gif (the whole picture at 1240 x 1080, the
+// Thor's lower screen), logo.gif (the name centred) and jingle.wav (the title theme) in dir. progress (0..100) is
 // updated as it goes, and the work stops early (returning false) once cancel is set. Files are written under temporary names
 // and renamed when complete, so a half-made file is never left behind.
 bool make(const std::vector<uint8_t>& rom, const std::string& dir, std::atomic<int>* progress = nullptr,

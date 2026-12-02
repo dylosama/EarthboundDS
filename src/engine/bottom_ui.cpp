@@ -127,10 +127,10 @@ void BottomUI::drawLauncherArt(Canvas& c, int y) {
   c.text(12, y, "Launcher art", col::accent);
   int s = artState_.load();
   std::string msg = s == 1 ? "Making a logo, a town scene and a jingle (the title theme) from your game..."
-                  : s == 3 ? "Could not save them. Tap to try again."
+                  : s == 3 ? "Could not make them. Tap to try again."
                   : s == 0 ? "A logo, a town scene and a jingle (the title theme) from your game, made once it has run a little."
-                  : s == 4 ? "Saved in Android/data/com.ebthor.app/files (Pictures and Music), for your launcher."
-                           : "Saved in Pictures and Music, Earthbound DS. In Cocoon: hold the app, Edit app.";
+                  : s == 4 ? "Not made. A logo, town scene and jingle from your game for launchers, kept inside the app (about 9 MB)."
+                           : "Ready. In Cocoon: hold the app, Y, Edit app artwork, Upload, then Earthbound DS in the picker's menu.";
   c.textWrap(12, y + 16, c.w() - 24, msg, col::dim);
   int bx = 60, bw = c.w() - 120, by = y + 50, bh = 28;
   bool busy = s == 1;
@@ -140,7 +140,7 @@ void BottomUI::drawLauncherArt(Canvas& c, int y) {
     c.fill(bx + 3, by + 3, (bw - 6) * p / 100, bh - 6, kWinHi);
   }
   std::string t = busy ? fmt("Making them... %d%%", std::max(0, std::min(100, artPct_.load())))
-                : s == 0 ? "Make them now" : "Save them again";
+                : s == 0 || s == 4 ? "Make them now" : "Make them again";
   c.text(bx + (bw - c.textWidth(t)) / 2, by + (bh - 13) / 2, t, kWinText);
   if (!busy) hit(bx, by, bw, bh, HArt, 0);
 }

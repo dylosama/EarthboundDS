@@ -157,6 +157,9 @@ class BottomUI {
   void setInGame(bool v) { inGame_ = v; }
   void setScreen(Screen s) { if (s != screen_) { down_ = false; } screen_ = s; }
   Screen screen() const { return screen_; }
+  // No save loaded yet (title, its demo, file select): the moment the app may ask the player
+  // something without getting in the way of play.
+  bool beforePlay() const { return screen_ == Screen::Ambient && credits_; }
   // Tests: the tap targets as last drawn, and putting the whole companion back as it was
   struct HitInfo { int x, y, w, h, kind, arg; };
   std::vector<HitInfo> hitList() const { std::vector<HitInfo> v; for (auto& h : hits_) v.push_back({h.x, h.y, h.w, h.h, h.kind, h.arg}); return v; }
@@ -190,9 +193,9 @@ class BottomUI {
   // Importing a save from another playthrough: a confirmed tap asks the app for its file
   // chooser; the engine reports how it went (Engine::importSave's code).
   bool takeImportRequest() { bool r = importReq_; importReq_ = false; return r; }
-  // Launcher pictures (Settings, Save file): the app makes them from the game in the
-  // background and says how it went. 0 not yet, 1 making (artProgress 0..100), 2 saved in
-  // Pictures, 3 failed, 4 saved in the app's own folder (Android 9 and older).
+  // Launcher art (Settings, Save file): the app makes it from the game in the background
+  // and says how it went. 0 not yet, 1 making (artProgress 0..100), 2 ready, 3 failed,
+  // 4 not made (the player said no, or has not answered).
   void setArtState(int s) { artState_ = s; }
   std::atomic<int>* artProgress() { return &artPct_; }
   bool takeArtRequest() { return artReq_.exchange(false); }

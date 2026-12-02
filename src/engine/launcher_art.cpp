@@ -235,6 +235,10 @@ constexpr int kLogoFrom = 2540, kLogoTo = 2950;      // the name fading and flyi
 constexpr int kTuneFrom = 2565, kTuneTo = 3445;      // the title theme, which starts with the name and ends on its own
 constexpr int kEnd = kTuneTo;
 constexpr int kHeroX = 0, kHeroY = 66, kHeroW = 256, kHeroH = 88, kHeroScale = 7;   // 1792 x 616
+// The whole picture, title and all, for a second screen such as the Thor's 1240 x 1080 one
+// (the scene spans rows 20 to 207; this is it with 4 pixels off each side, which is exactly
+// that shape at 5 times the size).
+constexpr int kLowX = 4, kLowY = 4, kLowW = 248, kLowH = 216, kLowScale = 5;        // 1240 x 1080
 constexpr int kLogoScale = 5;
 constexpr int kLogoWide = 96;   // the letters start spread past the screen's edges: show them as the widescreen view does
 constexpr int kLW = 256 + 2 * kLogoWide;
@@ -244,7 +248,7 @@ constexpr int kLogoHold = 40;                        // frames the finished logo
 
 bool make(const std::vector<uint8_t>& rom, const std::string& dir, std::atomic<int>* progress,
           const std::atomic<bool>* cancel) {
-  std::vector<std::vector<uint32_t>> hero, logo;
+  std::vector<std::vector<uint32_t>> hero, low, logo;
   std::vector<int16_t> tune;
   bool stopped = false;
   bool booted = play(rom, kEnd, kLogoWide, [&](int n, const uint32_t* px, const uint32_t* wpx, const int16_t* snd) {
@@ -255,6 +259,9 @@ bool make(const std::vector<uint8_t>& rom, const std::string& dir, std::atomic<i
       std::vector<uint32_t> fr((size_t)kHeroW * kHeroH);
       for (int y = 0; y < kHeroH; y++) memcpy(&fr[(size_t)y * kHeroW], px + (kHeroY + y) * 256 + kHeroX, kHeroW * 4);
       hero.push_back(std::move(fr));
+      std::vector<uint32_t> lf((size_t)kLowW * kLowH);
+      for (int y = 0; y < kLowH; y++) memcpy(&lf[(size_t)y * kLowW], px + (kLowY + y) * 256 + kLowX, kLowW * 4);
+      low.push_back(std::move(lf));
     }
     // (the flash between the white and the coloured name lights the whole screen: left out,
     // as only a black background can become see-through)
@@ -273,35 +280,53 @@ bool make(const std::vector<uint8_t>& rom, const std::string& dir, std::atomic<i
 
   // The logo is drawn on black, and has no black of its own (its outlines are dark purple):
   // black becomes see-through, the holes in letters such as B included. Then cut to what
-  // the letters ever cover.
+  // the letters ever cover, widened on the short side so the finished name sits in the
+  // middle (the letters fly in from further out on one side than the other, and a launcher
+  // centres the picture, not the name).
   const uint32_t kKey = 0x01000000u;
-  int bx0 = kLW, by0 = 224, bx1 = 0, by1 = 0;
-  for (auto& fr : logo)
+  int bx0 = kLW, by0 = 224, bx1 = 0, by1 = 0, fx0 = kLW, fy0 = 224, fx1 = 0, fy1 = 0;
+  for (size_t i = 0; i < logo.size(); i++)
     for (int y = 0; y < 224; y++) for (int x = 0; x < kLW; x++) {
-      uint32_t& p = fr[y * kLW + x];
-      if (p == 0) p = kKey;
-      else { bx0 = std::min(bx0, x); bx1 = std::max(bx1, x + 1); by0 = std::min(by0, y); by1 = std::max(by1, y + 1); }
+      uint32_t& p = logo[i][y * kLW + x];
+      if (p == 0) { p = kKey; continue; }
+      bx0 = std::min(bx0, x); bx1 = std::max(bx1, x + 1); by0 = std::min(by0, y); by1 = std::max(by1, y + 1);
+      if (i + 1 == logo.size()) { fx0 = std::min(fx0, x); fx1 = std::max(fx1, x + 1); fy0 = std::min(fy0, y); fy1 = std::max(fy1, y + 1); }
     }
-  if (bx1 <= bx0) return false;
-  bx0 = std::max(0, bx0 - 2); by0 = std::max(0, by0 - 2); bx1 = std::min(kLW, bx1 + 2); by1 = std::min(224, by1 + 2);
-  const int lw = bx1 - bx0, lh = by1 - by0;
+  if (bx1 <= bx0 || fx1 <= fx0) return false;
+  // twice the centre, so an odd width stays exact
+  const int cx2 = fx0 + fx1, cy2 = fy0 + fy1;
+  const int hw2 = std::max(cx2 - 2 * bx0, 2 * bx1 - cx2) + 4, hh2 = std::max(cy2 - 2 * by0, 2 * by1 - cy2) + 4;
+  const int ox = (cx2 - hw2) / 2, oy = (cy2 - hh2) / 2, lw = hw2, lh = hh2;   // (may start off the picture)
   for (auto& fr : logo) {
-    std::vector<uint32_t> cut((size_t)lw * lh);
-    for (int y = 0; y < lh; y++) memcpy(&cut[(size_t)y * lw], &fr[(size_t)(by0 + y) * kLW + bx0], lw * 4);
+    std::vector<uint32_t> cut((size_t)lw * lh, kKey);
+    for (int y = 0; y < lh; y++) {
+      const int sy = oy + y;
+      if (sy < 0 || sy >= 224) continue;
+      for (int x = 0; x < lw; x++) {
+        const int sx = ox + x;
+        if (sx >= 0 && sx < kLW) cut[(size_t)y * lw + x] = fr[(size_t)sy * kLW + sx];
+      }
+    }
     fr = std::move(cut);
   }
   for (int i = 0; i < kLogoHold; i++) logo.push_back(logo.back());   // (merged into one long frame)
   if (progress) progress->store(85);
   if (cancel && cancel->load()) return false;
 
-  const std::string heroPath = dir + "/hero.gif", logoPath = dir + "/logo.gif", tunePath = dir + "/jingle.wav";
-  auto drop = [&] { remove((heroPath + ".part").c_str()); remove((logoPath + ".part").c_str()); remove((tunePath + ".part").c_str()); };
+  const std::string heroPath = dir + "/hero.gif", lowPath = dir + "/hero-bottom.gif", logoPath = dir + "/logo.gif",
+                    tunePath = dir + "/jingle.wav";
+  auto drop = [&] {
+    for (auto* p : {&heroPath, &lowPath, &logoPath, &tunePath}) remove((*p + ".part").c_str());
+  };
   if (!writeGif(heroPath + ".part", hero, kHeroW, kHeroH, kHeroScale, kStep * 100 / 60)) { drop(); return false; }
-  if (progress) progress->store(92);
+  if (progress) progress->store(89);
+  if (!writeGif(lowPath + ".part", low, kLowW, kLowH, kLowScale, kStep * 100 / 60)) { drop(); return false; }
+  if (progress) progress->store(93);
   if (!writeGif(logoPath + ".part", logo, lw, lh, kLogoScale, kStep * 100 / 60, kKey)) { drop(); return false; }
   if (progress) progress->store(97);
   if (!writeWav(tunePath + ".part", tune)) { drop(); return false; }
-  if (rename((heroPath + ".part").c_str(), heroPath.c_str()) != 0 || rename((logoPath + ".part").c_str(), logoPath.c_str()) != 0 ||
+  if (rename((heroPath + ".part").c_str(), heroPath.c_str()) != 0 || rename((lowPath + ".part").c_str(), lowPath.c_str()) != 0 ||
+      rename((logoPath + ".part").c_str(), logoPath.c_str()) != 0 ||
       rename((tunePath + ".part").c_str(), tunePath.c_str()) != 0) { drop(); return false; }
   if (progress) progress->store(100);
   return true;

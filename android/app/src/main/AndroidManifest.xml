@@ -25,5 +25,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Launcher art (icon, hero, logo, jingle) offered in the system file picker as
+             "Earthbound DS", for launchers such as Cocoon: see ArtProvider -->
+        <provider
+            android:name=".ArtProvider"
+            android:authorities="com.ebthor.app.art"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
     </application>
 </manifest>
