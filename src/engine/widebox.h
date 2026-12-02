@@ -11,6 +11,7 @@
 // window over it (a Yes/No choice, a menu, a battle banner) and the game's own window shows
 // as it is.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -32,7 +33,10 @@ class WideBox {
   // follow the smooth scroll).
   void draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const;   // extra: the margin each side
   bool active() const { return active_; }
-  struct Geom { int left = -1, cols = 0, rows = 0, used = 0, pages = 0, top = 0; };   // as last drawn (tests)
+  struct Geom {   // as last drawn (tests)
+    int left = -1, cols = 0, rows = 0, used = 0, pages = 0, top = 0;
+    std::vector<std::array<int, 4>> words;   // each word: its source line, first column, line shown on, x
+  };
   const Geom& geom() const { return geom_; }
 
  private:
@@ -51,6 +55,10 @@ class WideBox {
   // The box's size and place: as tall as its lines and as wide as its longest line (never narrower than the game's
   // window), growing while a message types and never shrinking mid-message, so it doesn't jump.
   mutable int cols_ = 0, rows_ = 0, left_ = -1, words_ = 0;
+  // The space put where a line the game broke joins the one before: measured once, when the
+  // first join is laid out, and kept for the message. (Measured afresh each picture, it
+  // changed as later words typed in, and the joined words slid a pixel or two.)
+  mutable int joinSpace_ = 0;
   mutable Geom geom_;
   uint32_t corner_[64] = {}, hEdge_[64] = {}, vEdge_[64] = {}, blank_[64] = {};
   std::vector<std::pair<int, std::vector<uint32_t>>> prompt_;   // bottom-edge pieces: cells from the right, pixels

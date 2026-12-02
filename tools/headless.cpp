@@ -117,6 +117,24 @@ static void frame() {
   if (int h = eng.ui().takeHaptic(); h && hapLog) printf("haptic %d at frame %d\n", h, (int)snes->frames);
   eng.audio(audio, 800);
   recordFrame();
+  // WIDECHECK=1: any word of the wide message box that moves while it stays up (a sweep's
+  // whole run), and the frames it happened on
+  static const bool wideCheck = getenv("WIDECHECK") != nullptr;
+  if (wideCheck) {
+    static std::map<std::pair<int, int>, std::pair<int, int>> was;
+    static int pages = -1;
+    const auto& g = eng.wideBox().geom();
+    if (!eng.wideBox().active()) { was.clear(); return; }
+    if (g.pages != pages) { was.clear(); pages = g.pages; }
+    std::map<std::pair<int, int>, std::pair<int, int>> now;
+    for (const auto& w : g.words) now[{w[0], w[1]}] = {w[2], w[3]};
+    for (const auto& kv : now) {
+      auto it = was.find(kv.first);
+      if (it != was.end() && it->second.first == kv.second.first && it->second.second != kv.second.second)
+        printf("WIDEMOVE f%u line %d col %d x %d -> %d\n", (unsigned)snes->frames, kv.first.first, kv.first.second, it->second.second, kv.second.second);
+    }
+    was.swap(now);
+  }
 }
 static void writePng(const std::string& name, const uint32_t* p, int w, int h, int scale) {
   std::vector<uint8_t> rgb(w * scale * h * scale * 3);
@@ -1436,6 +1454,73 @@ int main(int argc, char** argv) {
         if (n >= a) all.insert(all.end(), s, s + ebt::launcher_art::kAudioPerFrame * 2);
         return true; });
       ebt::launcher_art::writeWav(outdir + nm + ".wav", all);
+    }
+    else if (cmd == "untilwon") {   // untilwon frames: mash A until the bottom screen shows YOU WON!
+      int n; is >> n; int f = 0;
+      for (; f < n && !eng.ui().battleView().won; f++) {
+        for (int s = 8; s < 32; s++) {   // the enemies down to 1 HP, so the first hit wins
+          uint8_t* r = snes->ram; uint32_t b = 0x9FAC + s * 0x4E;
+          if (r[b + 0x0C] && r[b + 0x0E] && (r[b + 0x11] | r[b + 0x12 ] << 8) > 1) { r[b + 0x11] = 1; r[b + 0x12] = 0; r[b + 0x13] = 1; r[b + 0x14] = 0; }
+        }
+        eng.setButton(btn.at("A"), f % 16 < 3); frame();
+      }
+      eng.setButton(btn.at("A"), false);
+      printf("untilwon %s after %d frames (screen %d)\n", eng.ui().battleView().won ? "won" : "NOT won", f, (int)eng.ui().screen());
+    }
+    else if (cmd == "scr") printf("scr f%u screen %d won %d\n", (unsigned)snes->frames, (int)eng.ui().screen(), (int)eng.ui().battleView().won);
+    else if (cmd == "shiftwatch") {   // shiftwatch frames: mash A; report bright ink in the top 96 rows that slides 1-3 px sideways between frames
+      int n; is >> n; int W = eng.topW(); std::vector<std::vector<uint8_t>> prev; std::vector<uint32_t> prevPx;
+      int found = 0;
+      for (int f = 0; f < n; f++) {
+        eng.setButton(btn.at("A"), f % 6 == 0);
+        frame();
+        const uint32_t* p = eng.topPixels();
+        std::vector<std::vector<uint8_t>> cur(96, std::vector<uint8_t>(W));
+        for (int y = 0; y < 96; y++)
+          for (int x = 0; x < W; x++) { uint32_t c = p[y * W + x]; int l = ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255); cur[y][x] = l > 600; }
+        if (!prev.empty()) {
+          for (int d = -3; d <= 3; d++) {
+            if (!d) continue;
+            int lines = 0, inkN = 0;
+            for (int y = 0; y < 96; y++) {
+              int was = 0, kept = 0, keptShift = 0;
+              for (int x = 4; x < W - 4; x++) if (prev[y][x]) { was++; kept += cur[y][x]; keptShift += cur[y][x + d]; }
+              if (was >= 6 && kept * 10 < was * 5 && keptShift * 10 >= was * 9) { lines++; inkN += was; }
+            }
+            if (lines >= 3) { found++; printf("shiftwatch f%u: %d rows of ink moved %+d px (%d px of ink)\n", (unsigned)snes->frames, lines, d, inkN);
+              char nm[64]; snprintf(nm, sizeof nm, "sw_%u", (unsigned)snes->frames); shot(nm);
+              snprintf(nm, sizeof nm, "sw_%u_before", (unsigned)snes->frames); writePng(nm, prevPx.data(), W, eng.topH(), 1); }
+          }
+        }
+        prev.swap(cur);
+        prevPx.assign(p, p + (size_t)W * eng.topH());
+      }
+      eng.setButton(btn.at("A"), false);
+      printf("shiftwatch %d shifts\n", found);
+    }
+    else if (cmd == "widewatch") {   // widewatch frames: report any word of the wide box that moves while it stays up
+      int n; is >> n; std::map<std::pair<int, int>, std::pair<int, int>> was; int pages = -1, moves = 0, up = 0;
+      for (int f = 0; f < n; f++) {
+        frame();
+        const auto& g = eng.wideBox().geom();
+        eng.setButton(btn.at("A"), f % 6 == 0);
+        if (!eng.wideBox().active()) { was.clear(); continue; }
+        up++;
+        if (g.pages != pages) { was.clear(); pages = g.pages; }
+        std::map<std::pair<int, int>, std::pair<int, int>> now;
+        for (const auto& w : g.words) now[{w[0], w[1]}] = {w[2], w[3]};
+        for (const auto& kv : now) {
+          auto it = was.find(kv.first);
+          if (it != was.end() && it->second != kv.second) {
+            moves++;
+            printf("widewatch f%u: word at line %d col %d moved row %d x %d -> row %d x %d\n", (unsigned)snes->frames, kv.first.first, kv.first.second,
+                   it->second.first, it->second.second, kv.second.first, kv.second.second);
+          }
+        }
+        was = now;
+      }
+      eng.setButton(btn.at("A"), false);
+      printf("widewatch %d moves\n", moves);
     }
     else if (cmd == "launcherart") {   // launcherart: hero.gif, hero-bottom.gif, logo.gif and jingle.wav from the title sequence, timed
       auto t0 = std::chrono::steady_clock::now(); std::atomic<int> pr{0};

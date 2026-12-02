@@ -214,7 +214,7 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
   // as tall as what is left. It still never moves or narrows, and never shrinks while typing.
   else if ((int)words.size() < words_) rows_ = 0;
   words_ = (int)words.size();
-  if (cols_ == 0) { left_ = -1; rows_ = 0; geom_.pages++; }
+  if (cols_ == 0) { left_ = -1; rows_ = 0; joinSpace_ = 0; geom_.pages++; }
   if (left_ < 0) left_ = std::max(8, std::min(extra + gameL_, topW - 8 - shape_.w * 8));
   const int roomCols = std::max(shape_.w, std::min(maxCols, (topW - 8 - left_) / 8));
   const int maxW = roomCols * 8 - 16;
@@ -227,7 +227,8 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     bool newLine = w.line != prevLine;
     if (out.empty() || (newLine && w.starts)) { out.push_back({}); x = w.starts ? w.c0 : contIndent; }
     else {
-      int gap = newLine ? space : w.gap;
+      if (newLine && !joinSpace_) joinSpace_ = space;
+      int gap = newLine ? joinSpace_ : w.gap;
       if (x + gap + width > maxW) { out.push_back({}); x = contIndent; }
       else x += gap;
     }
@@ -247,6 +248,10 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
   rows = rows_;
   boxL = left_;
   geom_.left = left_; geom_.cols = cols; geom_.rows = rows; geom_.top = topY_; geom_.used = std::max(0, (int)out.size() - first);
+  geom_.words.clear();
+  for (int li = first; li < (int)out.size(); li++)
+    for (const Placed& pl : out[li])
+      geom_.words.push_back({words[pl.word].line - (int)hist_.size(), words[pl.word].c0, li - first, pl.x});
   // The frame, as the game draws its windows, then the blank inside.
   for (int cy = 0; cy < rows; cy++)
     for (int cx = 0; cx < cols; cx++) {

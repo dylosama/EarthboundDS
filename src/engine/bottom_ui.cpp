@@ -636,6 +636,11 @@ void BottomUI::drawSwirl(Canvas& c, double reveal) {
 void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
   const BattleView& b = battle_;
   c.checker(0x0e0b1c, 0x161130, 12);
+  // A tap anywhere here is the A button: it moves the game's messages on (the exp, the level
+  // up, the stats) and leaves the battle, as A does. The boxes light up for a moment.
+  hit(0, 0, c.w(), c.h(), HPad, 8);
+  const bool tapped = pressedTimer_ > 0 && pressedKey_ == 3000 + 8;
+  if (pressedTimer_ > 0) pressedTimer_--;
   // the game's own YOU WON! (its blue letters, as it types them), else the same words in its blue
   int bob = (int)((frame / 20) % 2);
   if (winImg_.w && winImg_.h) {
@@ -681,7 +686,7 @@ void BottomUI::drawVictory(Canvas& c, uint64_t frame) {
     bool up = now.level > was.level;
     gameFrame(c, x, y, bw, bh, false);
     checker(c, x + 8, y + 8, bw - 16, bh - 16);
-    if (up && (frame / 15) % 2) c.frame(x + 7, y + 7, bw - 14, bh - 14, kCursor);
+    if (tapped || (up && (frame / 15) % 2)) c.frame(x + 7, y + 7, bw - 14, bh - 14, kCursor);
     // name; level, with an arrow when it went up (the game's font has no arrow)
     outlined(c, x + 14, y + 12, now.name, 0xf7f7f7, 2);
     {
