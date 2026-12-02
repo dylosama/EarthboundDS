@@ -29,7 +29,7 @@ T|on_m_picky||text:Picky joins you|Find your neighbour's little brother on the h
 T|on_m_look||text:Buzz Buzz now joins you|Take a closer look at the meteorite.|Stay close to the crater on the way back down.|2076,140
 M|on_home|after:on_meteor||Get Picky home safely.|Walk back down the hill to the house next to yours. In fights, the bee does most of the work.|2392,344
 T|on_h_walk||beat:Starman Junior|Walk Picky back down the hill.|Something will try to stop you near your house. Just keep bashing.
-T|on_h_stone||item:Sound Stone|Hear what your new companion has to tell you.|Stay at your neighbours' house.|2392,344
+T|on_h_stone||item:Sound Stone;text:There are eight points that you must visit|Hear what your new companion has to tell you.|Stay at your neighbours' house.|2392,344
 M|on_sanct1|text:There are eight points that you must visit||You learned about eight special places. Find the first one, Giant Step.|The path to Giant Step starts behind a locked shack in the north of town. The mayor has the key.|1460,556
 T|on_g_gang||beat:Frank|A gang called the Sharks is making trouble all over town. Deal with their leader.|They hang out at the arcade. Level up a little first: a PSI move helps a lot.|1736,1128
 T|on_g_robot||beat:Frankystein Mark II|Their leader has one more trick. Beat it.|He fights again straight after.
