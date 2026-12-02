@@ -43,6 +43,7 @@ class WideBox {
   struct Glyphs {   // one source text line: ink pixels (0 = none) of a strip 16 high
     int w = 0;
     bool banner = false;   // a picture in its own colours (SMAAAASH!!), not text
+    bool start = false;    // a message starts on this line (it had the bullet)
     std::vector<uint32_t> px;
   };
   Shape shape_ = kField;

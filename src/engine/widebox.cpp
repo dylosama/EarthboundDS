@@ -98,6 +98,17 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
       }
     if (first >= 5) wrapped = true;   // an indented line: the game broke a message to fit
     if (first >= 0 && first < 5) bullet = true;   // a message starts here (menus are indented)
+    g.start = first >= 0 && first < 5;
+    // The game erases a message's bullet (and the edge of its first letter) just before it
+    // moves on: the line still starts that message, and must not join the one above it.
+    if (!g.start && first >= 0)
+      for (const Glyphs& o : old) {
+        if (!o.start || o.w != g.w) continue;
+        bool same = true;
+        for (int y = 0; y < 16 && same; y++)
+          for (int x = 16; x < g.w && same; x++) same = o.px[y * g.w + x] == g.px[y * g.w + x];
+        if (same) { g.start = true; break; }
+      }
   }
   if (wrapped || bullet || s.always) session_ = true;   // dialogue: compact from its first letter
   if (!session_) { hist_.clear(); return false; }
@@ -181,7 +192,7 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
         else if (++clear >= 3) break;
       }
       if (firstWord) {
-        bool starts = s < 5 || g.banner;   // the bullet at the line's start: a new message (a banner stands alone)
+        bool starts = g.start || g.banner;   // the bullet at the line's start: a new message (a banner stands alone)
         if (!starts) contIndent = std::min(contIndent, s);
         words.push_back({k, s, e, 0, starts});
         firstWord = false;
@@ -225,7 +236,9 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     const Word& w = words[i];
     int width = w.c1 - w.c0 + 1;
     bool newLine = w.line != prevLine;
-    if (out.empty() || (newLine && w.starts)) { out.push_back({}); x = w.starts ? w.c0 : contIndent; }
+    // (the top line keeps its own place: when the game erases a message's bullet just before
+    // it moves on, the rest of that line must not jump to where continuation lines start)
+    if (out.empty() || (newLine && w.starts)) { out.push_back({}); x = w.c0; }
     else {
       if (newLine && !joinSpace_) joinSpace_ = space;
       int gap = newLine ? joinSpace_ : w.gap;

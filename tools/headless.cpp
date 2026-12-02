@@ -100,6 +100,7 @@ static void raServe() {
     eng.achievements().requestDone(q.id, body.empty() ? 404 : 200, body);
   }
 }
+static void writePng(const std::string& name, const uint32_t* p, int w, int h, int scale);
 static void frame() {
   static const bool god = getenv("GOD") != nullptr;   // tests: the party's HP kept full
   if (god) {
@@ -130,10 +131,24 @@ static void frame() {
     if (g.pages != pages) { was.clear(); pages = g.pages; }
     std::map<std::pair<int, int>, std::pair<int, int>> now;
     for (const auto& w : g.words) now[{w[0], w[1]}] = {w[2], w[3]};
+    // WIDESHOT=1 too: the top screen just before and as the words moved
+    static const bool wideShot = getenv("WIDESHOT") != nullptr;
+    static std::vector<uint32_t> prev;
+    bool moved = false;
     for (const auto& kv : now) {
       auto it = was.find(kv.first);
-      if (it != was.end() && it->second.first == kv.second.first && it->second.second != kv.second.second)
+      if (it != was.end() && it->second.first == kv.second.first && it->second.second != kv.second.second) {
         printf("WIDEMOVE f%u line %d col %d x %d -> %d\n", (unsigned)snes->frames, kv.first.first, kv.first.second, it->second.second, kv.second.second);
+        moved = true;
+      }
+    }
+    if (wideShot) {
+      if (moved && !prev.empty()) {
+        char nm[64];
+        snprintf(nm, sizeof nm, "wm_f%u_a", (unsigned)snes->frames); writePng(nm, prev.data(), eng.topW(), eng.topH(), 1);
+        snprintf(nm, sizeof nm, "wm_f%u_b", (unsigned)snes->frames); writePng(nm, eng.topPixels(), eng.topW(), eng.topH(), 1);
+      }
+      prev.assign(eng.topPixels(), eng.topPixels() + eng.topW() * eng.topH());
     }
     was.swap(now);
   }
