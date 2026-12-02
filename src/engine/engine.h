@@ -42,7 +42,8 @@ class Engine {
   const Patches& patches() const { return patches_; }
   std::vector<uint8_t> rawText_;
   bool fieldIdleNow() const { return fieldIdle(); }   // tests: free on the field, nothing on screen
-  std::string goodsDebug() const;   // tests: where a Use / Give / Drop has got to
+  std::string goodsDebug() const;
+  std::string mapDebug() const;   // tests: why the explored map is or is not recording   // tests: where a Use / Give / Drop has got to
   bool bannerSeen() const { return bannerPrev_; }   // tests: the big-letter banner is up   // tests: the last codes the game's text printer drew
   int topW() const { return topW_; }
   int topH() const { return 224; }
@@ -191,6 +192,7 @@ class Engine {
   bool kbSigValid_ = false;
   int lastCapX_ = -9999, lastCapY_ = -9999;
   uint64_t lastCapFrame_ = 0;
+  int capN_ = 0, capBlack_ = -1;   // tests: captures taken, and the last one's share of black (%)
   int capFade_ = 0;                  // the fade reading at the last map capture check
   uint32_t palHash_ = 0;             // the map palette last checked for a day/night pair
   int palFlag_ = 0;                  // its event flag (0: none)

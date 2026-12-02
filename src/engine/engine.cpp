@@ -1456,6 +1456,17 @@ void Engine::startTravel(int dest) {
   equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false; equipPickedIn_ = -1;
 }
 
+std::string Engine::mapDebug() const {
+  const Ppu* p = snes_->ppu;
+  char b[200];
+  int h = p->bgLayer[0].hScroll & 0x3ff, v = p->bgLayer[0].vScroll & 0x3ff;
+  int px = game_.posX() - 128, py = game_.posY() - 112;
+  int camX = h + 1024 * (int)std::lround((px - h) / 1024.0), camY = v + 1024 * (int)std::lround((py - v) / 1024.0);
+  snprintf(b, sizeof b, "drv %d fade %d blank %d br %d mode %d wide %d%d l0 %d cam %d,%d kb %d cap %d blk %d play %d", (int)driven_, fadeMix_, (int)p->forcedBlank, p->brightness, p->mode,
+           (int)p->bgLayer[0].tilemapWider, (int)p->bgLayer[1].tilemapWider, (int)p->layer[0].mainScreenEnabled, camX - px, camY - py, (int)patches_.keyboardActive(), capN_, capBlack_, (int)(patches_.inGame() && game_.partyMember(0) && !startFlow_));
+  return b;
+}
+
 void Engine::captureMap() {
   Ppu* ppu = snes_->ppu;
   if (!driven_) return;   // a cutscene's camera: the player hasn't been there
@@ -1510,6 +1521,7 @@ void Engine::captureMap() {
   size_t black = 0;
   for (uint32_t p : mapBuf_) black += (p & 0xffffff) == 0;
   bool indoorScene = black * 100 >= mapBuf_.size() * 12;
+  capN_++; capBlack_ = mapBuf_.empty() ? -1 : (int)(black * 100 / mapBuf_.size());
   ui_.setIndoorScene(indoorScene, game_.posX(), game_.posY());
   map_.markKind((camX + xs) / k, (camY + ys) / k, cols, rows, indoorScene);
 }

@@ -349,6 +349,70 @@ int main(int argc, char** argv) {
       for (int i = 1; i <= n; i++) eng.touch(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, 1);
       eng.touch(x1, y1, 2);
     }
+    else if (cmd == "findgroup") {   // findgroup word: enemy groups whose line-up has an enemy with that word in its name
+      std::string wd; is >> wd; const uint8_t* rom = snes->cart->rom;
+      for (int g = 0; g < 484; g++) {
+        const uint8_t* e = rom + 0x10C60D + g * 8;
+        uint32_t p = (e[0] | e[1] << 8 | e[2] << 16) - 0xC00000;
+        if (p >= 0x2FFFF0) continue;
+        std::string line; bool hit = false;
+        for (int k = 0; k < 8 && rom[p] != 0xFF; k++, p += 3) {
+          int cnt = rom[p], id = rom[p + 1] | rom[p + 2] << 8;
+          const std::string& nm = eng.game().enemyName(id);
+          if (nm.find(wd) != std::string::npos) hit = true;
+          line += " " + std::to_string(cnt) + "x " + nm;
+        }
+        if (hit) printf("group %d:%s\n", g, line.c_str());
+      }
+      fflush(stdout);
+    }
+    else if (cmd == "findzone") {   // findzone M (hex): every 256x128 sector of music zone M
+      std::string m; is >> m; int mz = std::stoi(m, nullptr, 16);
+      for (int y = 64; y < 10240; y += 128)
+        for (int x = 128; x < 8192; x += 256)
+          if (eng.game().sectorMusic(x, y) == mz) printf("zone %x sector %d,%d\n", mz, x, y);
+      fflush(stdout);
+    }
+    else if (cmd == "roam") {   // roam N seed: wander on the Map tab, win any battle (enemies to 1 HP, mash A); log the map recorder and battles
+      int n, seed; is >> n >> seed; unsigned rng = (unsigned)seed;
+      const char* dirs[4] = {"UP", "DOWN", "LEFT", "RIGHT"};
+      int dir = 0, lx = -1, ly = -1, still = 0; bool inB = false; std::string last; unsigned ch = eng.worldMap().changes(); int lastRec = 0;
+      eng.ui().setTab(2);
+      for (int f = 0; f < n; f++) {
+        bool b = eng.ui().screen() == ebt::Screen::Battle;
+        if (b != inB) { printf("roam f%d %s pos %d,%d\n", f, b ? "BATTLE" : "battle over", eng.game().posX(), eng.game().posY()); inB = b; for (auto d : dirs) eng.setButton(btn.at(d), false); }
+        if (b) {
+          for (int s = 8; s < 32; s++) {
+            uint8_t* r = snes->ram; uint32_t a = 0x9FAC + s * 0x4E;
+            if (r[a + 0x0C] && r[a + 0x0E] && (r[a + 0x11] | r[a + 0x12] << 8) > 1) { r[a + 0x11] = 1; r[a + 0x12] = 0; r[a + 0x13] = 1; r[a + 0x14] = 0; }
+          }
+          eng.setButton(btn.at("A"), f % 16 < 3);
+        } else {
+          eng.setButton(btn.at("A"), false);
+          int x = eng.game().posX(), y = eng.game().posY();
+          still = (x == lx && y == ly) ? still + 1 : 0; lx = x; ly = y;
+          if (f % 60 == 0 || still > 8) { eng.setButton(btn.at(dirs[dir]), false); rng = rng * 1103515245u + 12345u; dir = (rng >> 16) % 4; eng.setButton(btn.at(dirs[dir]), true); still = 0; }
+          if (f % 200 == 7) eng.setButton(btn.at("B"), true); else eng.setButton(btn.at("B"), false);   // close any text
+        }
+        frame();
+        bool rec = eng.worldMap().changes() != ch; ch = eng.worldMap().changes(); if (rec) lastRec = f;
+        std::string s = eng.mapDebug() + " kind " + std::to_string(eng.ui().mapKind());
+        if (getenv("ROAMSHOT") && f % 150 == 0) writePng("roam_" + std::to_string(seed) + "_" + std::to_string(f), eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1);
+        if (!b && (s != last || f % 120 == 0)) { printf("roam f%d pos %d,%d %s lastrec %d\n", f, eng.game().posX(), eng.game().posY(), s.c_str(), f - lastRec); last = s; }
+      }
+      for (auto d : dirs) eng.setButton(btn.at(d), false);
+      fflush(stdout);
+    }
+    else if (cmd == "mapdbg") {   // mapdbg N: N frames; print the map recorder's state each time it changes, and each map change
+      int n; is >> n; std::string last; unsigned ch = eng.worldMap().changes();
+      for (int f = 0; f < n; f++) {
+        frame();
+        std::string s = eng.mapDebug() + " kind " + std::to_string(eng.ui().mapKind());
+        bool rec = eng.worldMap().changes() != ch; ch = eng.worldMap().changes();
+        if (s != last || (rec && f % 30 == 0)) { printf("mapdbg f%d pos %d,%d %s%s\n", f, eng.game().posX(), eng.game().posY(), s.c_str(), rec ? " REC" : ""); last = s; }
+      }
+      fflush(stdout);
+    }
     else if (cmd == "goods") { ebt::GoodsRequest r; is >> r.member >> r.slot >> r.action >> r.target; eng.ui().requestGoods(r); }
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
     else if (cmd == "ui") { int a; is >> a; eng.uiAction((ebt::UiAction)a); }
