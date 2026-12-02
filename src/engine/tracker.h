@@ -19,6 +19,8 @@ struct Tracker {
   int maxLevel = 0;
   bool introDone = false;            // the player has walked Ness themselves after the opening
   std::set<std::string> done;        // guide objective ids completed (auto-latched or ticked)
+  std::set<std::string> ticked;      // done because the player ticked it by hand
+  std::set<std::string> unticked;    // the player unticked it while the game says it is done: stays open
   std::set<std::string> unlocked;    // missions the game has given the player
   std::set<std::string> seen;        // unlocked missions the player has looked at (clears the NEW badge)
   std::set<std::string> hints;       // missions whose hint the player chose to reveal

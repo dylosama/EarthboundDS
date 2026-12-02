@@ -268,6 +268,7 @@ class BottomUI {
   std::vector<Toast> toasts_;
   int toastHold_ = 0;                  // frames before the next pop-up, after one was tapped
   std::set<std::string> visitFresh_;   // NEW tags kept while the player stays on Adventure
+  std::map<std::string, bool> tickedHere_;   // (un)ticked by hand this visit: in Finished or not, they stay put
   void drawToast(Canvas& c, uint64_t frame);
   bool anyUnseen() const;
   int heroSprite(int id) const;

@@ -266,7 +266,7 @@ void BottomUI::drawScreen(Canvas& c, uint64_t frame) {
     if (badge) { c.fill(x + w - 7, 3, 5, 5, col::mainC); c.fill(x + w - 6, 2, 3, 7, col::mainC); }
     hit(x, 0, w, kTabH + 2, HTab, i);
   }
-  if (tab_ != TabAdventure) visitFresh_.clear();
+  if (tab_ != TabAdventure) { visitFresh_.clear(); tickedHere_.clear(); }
   if (tab_ == TabParty) drawParty(c, frame);
   else if (tab_ == TabGoods) drawGoods(c, frame);
   else if (tab_ == TabMap) drawMap(c, frame);
@@ -2699,7 +2699,9 @@ void BottomUI::drawMissions(Canvas& c, int y) {
       // checkbox (tap to tick by hand)
       c.frame(12, oy + 6, 14, 14, done ? col::ok : col::border);
       if (done) { c.fill(15, oy + 9, 8, 8, col::ok); }
-      hit(2, std::max(oy, top), 30, h - 2, HCheck, (int)i);
+      // just the box and a margin round it, so a tap beside one of the steps below never
+      // ticks the whole mission
+      if (oy + 26 > top) hit(2, std::max(oy, top), 30, oy + 26 - std::max(oy, top), HCheck, (int)i);
       std::string tag = o.side ? "SIDE" : "MAIN";
       int ex = c.text(tx, oy + 2, tag, o.side ? col::sideC : col::mainC);
       // The title, then NEW/NEXT, kept clear of the Hint and Map buttons on the right.
@@ -2764,7 +2766,9 @@ void BottomUI::drawMissions(Canvas& c, int y) {
   for (size_t i = 0; i < ch.objs.size(); i++) {
     const Objective& o = ch.objs[i];
     if (o.step() || !t_.unlocked.count(o.id)) continue;
-    (t_.done.count(o.id) ? finished : active).push_back(i);
+    auto kept = tickedHere_.find(o.id);   // ticked or unticked this visit: it keeps its place
+    bool fin = kept != tickedHere_.end() ? kept->second : t_.done.count(o.id) > 0;
+    (fin ? finished : active).push_back(i);
   }
   auto heading = [&](const std::string& t, uint32_t colr) {
     if (oy + 16 > top && oy < bottom) {
@@ -3622,8 +3626,8 @@ void BottomUI::tap(int x, int y) {
         break;
       case HCheck: {   // tick or untick by hand
         const Objective& o = guide_.chapters()[cur].objs[h.arg];
-        if (t_.done.count(o.id)) t_.done.erase(o.id); else t_.done.insert(o.id);
-        t_.dirty = true;
+        tickedHere_.emplace(o.id, t_.done.count(o.id) > 0);   // the section it is in now: it stays
+        guide_.setTicked(o, !t_.done.count(o.id), g_, t_);      // under the finger, so a second tap takes it back
         break;
       }
       case HHint: {
