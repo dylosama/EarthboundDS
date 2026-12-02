@@ -42,6 +42,7 @@ class Engine {
   const Patches& patches() const { return patches_; }
   std::vector<uint8_t> rawText_;
   bool fieldIdleNow() const { return fieldIdle(); }   // tests: free on the field, nothing on screen
+  std::string goodsDebug() const;   // tests: where a Use / Give / Drop has got to
   bool bannerSeen() const { return bannerPrev_; }   // tests: the big-letter banner is up   // tests: the last codes the game's text printer drew
   int topW() const { return topW_; }
   int topH() const { return 224; }
@@ -240,7 +241,12 @@ class Engine {
   uint32_t photoMask_ = 0;
   uint64_t photoCueAt_ = 0;
   std::vector<uint32_t> photoCand_;
-  bool equipNoClose_ = false;   // menu automation that ends by itself (Teleport): no backing out
+  bool equipNoClose_ = false;
+  // Goods (Use / Give / Drop): the item's place in the game's list, who to pick when the
+  // game asks "Whom?" / "Who?", and afterwards: the game's message is left for the player
+  // to read, and the menus it returns to are closed once it is done.
+  int goodsIndex_ = -1, goodsPick_ = -1, goodsAfter_ = 0;
+  int goodsPickWait_ = 0, goodsQueued_ = 0;   // menu automation that ends by itself (Teleport): no backing out
   bool tempBeta_ = false;   // cheat: Teleport beta lent for one Travel
   uint64_t betaAt_ = 0;
   int betaFromX_ = 0, betaFromY_ = 0;

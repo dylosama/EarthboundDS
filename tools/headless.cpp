@@ -112,6 +112,8 @@ static void frame() {
     for (int id = 0; id < 4; id++) { uint32_t c = 0x99CE + 95 * id; w16(c + 69, 900); w16(c + 71, 900); for (int k = 0; k < 7; k++) r[c + 14 + k] = 0; }
   }
   eng.runFrame();
+  static const bool goodsLog = getenv("GOODSLOG") != nullptr;   // tests: Use / Give / Drop as it goes
+  if (goodsLog) { static std::string was; std::string g = eng.goodsDebug(); if (g != was) printf("f%u %s\n", (unsigned)snes->frames, g.c_str()); was = g; }
   raServe();
   static const bool hapLog = getenv("HAPLOG") != nullptr;   // tests: each vibration the app would play
   if (int h = eng.ui().takeHaptic(); h && hapLog) printf("haptic %d at frame %d\n", h, (int)snes->frames);
@@ -324,6 +326,7 @@ int main(int argc, char** argv) {
       for (int i = 1; i <= n; i++) eng.touch(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, 1);
       eng.touch(x1, y1, 2);
     }
+    else if (cmd == "goods") { ebt::GoodsRequest r; is >> r.member >> r.slot >> r.action >> r.target; eng.ui().requestGoods(r); }
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
     else if (cmd == "ui") { int a; is >> a; eng.uiAction((ebt::UiAction)a); }
     else if (cmd == "poke") { unsigned a, v; is >> std::hex >> a >> v; snes->ram[a & 0x1ffff] = v; }
@@ -1454,6 +1457,11 @@ int main(int argc, char** argv) {
         if (n >= a) all.insert(all.end(), s, s + ebt::launcher_art::kAudioPerFrame * 2);
         return true; });
       ebt::launcher_art::writeWav(outdir + nm + ".wav", all);
+    }
+    else if (cmd == "inv") {   // inv: each party member's bag (slot:item)
+      for (int s = 0; s < ebt::kMaxParty; s++) { int id = eng.game().partyMember(s); if (id < 1 || id > 4) continue;
+        auto ci = eng.game().character(id); printf("inv %s(%d):", ci.name.c_str(), id);
+        for (int k = 0; k < ebt::kInvSlots; k++) if (ci.items[k]) printf(" %d:%s", k, eng.game().itemName(ci.items[k]).c_str()); printf("\n"); }
     }
     else if (cmd == "untilwon") {   // untilwon frames: mash A until the bottom screen shows YOU WON!
       int n; is >> n; int f = 0;

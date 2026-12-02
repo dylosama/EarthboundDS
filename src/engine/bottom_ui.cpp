@@ -2013,8 +2013,8 @@ void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
   c.panel(2, dy, c.w() - 4, dh, col::panel, col::border);
   int id = goodsSel_ >= 0 && goodsSel_ < kInvSlots ? ci.items[goodsSel_] : 0;
   if (!id) {
-    std::string m = "Tap an item to see what it does.";
-    c.text((c.w() - c.textWidth(m)) / 2, dy + dh / 2 - 7, m, col::dim);
+    std::string m = equipBusy_ ? "Working..." : "Tap an item to see what it does.";
+    c.text((c.w() - c.textWidth(m)) / 2, dy + dh / 2 - 7, m, equipBusy_ ? col::accent : col::dim);
     return;
   }
   ItemInfo it = g_.itemInfo(id);
@@ -2027,17 +2027,66 @@ void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
   // Equipment: what it gives, and how that compares with what this member wears now.
   int slot = it.type == 0x10 || it.type == 0x11 ? 0 : it.type == 0x14 ? 1 : it.type == 0x18 ? 2 : it.type == 0x1C ? 3 : -1;
   if (slot >= 0) line += fmt("  -  %s +%d", slot == 0 ? "Offense" : "Defense", it.strength);
+  // Use / Give / Drop, top right: done through the game's own Goods menu (the engine
+  // drives it), so the game says what happened and applies it just as if done by hand.
+  const int bw = 44, bh = 30, bx0 = c.w() - 6 - 3 * (bw + 2), by = dy + 3;
+  const int askKey = selMember_ * 100 + goodsSel_;
+  if (goodsAsk_ && goodsAskSlot_ != askKey) goodsAsk_ = 0;   // another item was picked
+  static const char* acts[3] = {"Use", "Give", "Drop"};
+  for (int a = 0; a < 3; a++) {
+    int bx = bx0 + a * (bw + 2);
+    bool can = !equipBusy_ && (a != 1 || n > 1);
+    bool on = (goodsAsk_ == 1 && a == 0) || (goodsAsk_ == 2 && a == 1) || (goodsAsk_ == 3 && a == 2);
+    c.panel(bx, by, bw, bh, on ? col::panelHi : col::bg2, on ? col::accent : can ? col::border : col::dim);
+    std::string lb = a == 2 && goodsAsk_ == 3 ? "Sure?" : acts[a];
+    c.text(bx + (bw - c.textWidth(lb)) / 2, by + (bh - 14) / 2, lb, can ? (on ? col::accent : col::text) : col::dim);
+    if (can) hit(bx, by, bw, bh, HGoodsAct, a);
+  }
+  c.setClip(0, 0, bx0 - 4, c.h());
   int lx = c.text(50, dy + 18, line, equipped ? col::ok : col::text);
+  c.resetClip();
   if (slot >= 0 && !equipped && (it.who & (1 << (members[selMember_] - 1)))) {
     int cur = ci.equip[slot] ? ci.items[ci.equip[slot] - 1] : 0;
     int curStr = cur ? g_.itemInfo(cur).strength : 0;
     int d = it.strength - curStr;
     std::string cmp = d == 0 ? "same as now" : fmt("%+d", d) + (cur ? " over " + g_.itemName(cur) : std::string(" (nothing worn)"));
-    c.setClip(0, 0, c.w() - 8, c.h());
+    c.setClip(0, 0, bx0 - 4, c.h());
     c.text(lx + 8, dy + 18, cmp, d > 0 ? col::ok : d < 0 ? col::hpLow : col::dim);
     c.resetClip();
   }
   int x = 50, y2 = dy + 38;
+  if (equipBusy_ || goodsAsk_) {
+    // who to use it on / give it to (the game's "Who?" / "Whom?"), or a second tap to drop
+    int ay = dy + 36, ah = dh - 38;
+    if (equipBusy_) {
+      c.text(12, ay + (ah - 14) / 2, "Working...", col::accent);
+      return;
+    }
+    if (goodsAsk_ == 3) {
+      c.setClip(0, 0, c.w() - 70, c.h());
+      c.textWrap(12, ay + 2, c.w() - 90, "Tap Sure? to throw the " + g_.itemName(id) + " away.", col::text, true, 13);
+      c.resetClip();
+    } else {
+      int ax = c.text(12, ay + (ah - 14) / 2, goodsAsk_ == 1 ? "Use on:" : "Give to:", col::dim) + 6;
+      for (int i = 0; i < n; i++) {
+        if (goodsAsk_ == 2 && i == selMember_) continue;
+        CharInfo who = g_.character(members[i]);
+        int mw = std::max(62, c.textWidth(who.name) + 30);
+        if (ax + mw > c.w() - 66) break;
+        c.panel(ax, ay, mw, ah, col::bg2, col::border);
+        const Image& sp = g_.sprite(heroSprite(members[i]), 2, 0);
+        c.blit(sp, ax + 4, ay + (ah - sp.h) / 2);
+        c.text(ax + 24, ay + (ah - 14) / 2, who.name, col::text);
+        hit(ax, ay, mw, ah, HGoodsAct, 10 + i);
+        ax += mw + 3;
+      }
+    }
+    int cx = c.w() - 6 - 58;
+    c.panel(cx, ay, 58, ah, col::bg2, col::dim);
+    c.text(cx + (58 - c.textWidth("Cancel")) / 2, ay + (ah - 14) / 2, "Cancel", col::text);
+    hit(cx, ay, 58, ah, HGoodsAct, 99);
+    return;
+  }
   if (it.equippable()) {   // who can equip it, as small sprites of the four heroes
     x = c.text(x, y2, "Equip:", col::dim) + 4;
     for (int w = 0; w < 4; w++) {
@@ -2053,6 +2102,47 @@ void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
   c.setClip(8, dy + 58, c.w() - 8, dy + dh - 2);
   c.textWrap(10, dy + 60, c.w() - 22, help.empty() ? std::string(itemKind(it)) + "." : help, 0xd8d0f0, true, 13);
   c.resetClip();
+}
+
+// A tap on Use / Give / Drop or on whom: either asks the next question or sends the
+// request to the engine. Medicine asks who it is for, as the game does (food and drinks
+// go to whoever holds them).
+void BottomUI::goodsAct(int a) {
+  int members[4], n = 0;
+  for (int s = 0; s < kMaxParty && n < 4; s++) {
+    int id = g_.partyMember(s);
+    if (id >= 1 && id <= 4) members[n++] = id;
+  }
+  if (selMember_ >= n || goodsSel_ < 0 || goodsSel_ >= kInvSlots || equipBusy_) return;
+  int holder = members[selMember_];
+  int item = g_.character(holder).items[goodsSel_];
+  if (!item) return;
+  if (a == 99) { goodsAsk_ = 0; return; }
+  GoodsRequest r;
+  r.member = holder; r.slot = goodsSel_;
+  if (a >= 10) {
+    if (a - 10 >= n || !goodsAsk_ || goodsAsk_ == 3) return;
+    r.action = goodsAsk_ == 1 ? 0 : 1;
+    r.target = members[a - 10];
+  } else if (a == 0) {
+    int t = g_.itemInfo(item).type;
+    if (n > 1 && t == 0x30 && goodsAsk_ != 1) {
+      goodsAsk_ = 1; goodsAskSlot_ = selMember_ * 100 + goodsSel_; return;
+    }
+    if (goodsAsk_ == 1) { goodsAsk_ = 0; return; }   // second tap on Use: put the question away
+    r.action = 0;
+  } else if (a == 1) {
+    if (n < 2) return;
+    goodsAsk_ = goodsAsk_ == 2 ? 0 : 2; goodsAskSlot_ = selMember_ * 100 + goodsSel_;
+    return;
+  } else if (a == 2) {
+    if (goodsAsk_ != 3) { goodsAsk_ = 3; goodsAskSlot_ = selMember_ * 100 + goodsSel_; return; }
+    r.action = 2;
+  } else return;
+  goodsAsk_ = 0;
+  goodsSel_ = -1;   // it moves or goes once done
+  requestGoods(r);
+  equipBusy_ = true;   // "Working..." straight away
 }
 
 // Equip view: the four slots, and what in the bag fits the chosen one. Picking a piece
@@ -3602,6 +3692,7 @@ void BottomUI::tap(int x, int y) {
       case HTab: tab_ = h.arg; break;
       case HMember: if (selMember_ != h.arg) { goodsSel_ = -1; equipSlotSel_ = -1; } selMember_ = h.arg; break;
       case HSlot: goodsSel_ = goodsSel_ == h.arg ? -1 : h.arg; break;
+      case HGoodsAct: goodsAct(h.arg); break;
       case HPin:
         if (h.arg < (int)pinIds_.size()) {   // select it and bring it into view
           mapSel_ = pinIds_[h.arg]; mapFollow_ = false; mapPop_ = true;

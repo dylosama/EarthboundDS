@@ -88,6 +88,14 @@ struct EquipRequest {
   std::string item;    // item name, or "None" to take the slot off
 };
 
+// Use, Give or Drop from the Goods tab, run through the game's own Goods menu.
+struct GoodsRequest {
+  int member = 0;      // character id holding the item
+  int slot = -1;       // its place in that member's bag (0..13)
+  int action = -1;     // 0 Use, 1 Give, 2 Drop
+  int target = 0;      // Give: who gets it; Use: who it is used on (when the game asks); character ids
+};
+
 // Live battle state, read from RAM and the screen by the engine.
 // A fighter's conditions in battle (its battler record): the game's seven affliction groups,
 // guarding, the shield and how many hits it has left, and stats raised or lowered by PSI/items.
@@ -217,7 +225,10 @@ class BottomUI {
   void chooseMenu(int slot) { menuChoice_ = slot; }   // tests: as tapping that item does
   void requestEquip(const EquipRequest& r) { equipReq_ = r; }   // tests: as the Equip view does
   EquipRequest takeEquipRequest() { EquipRequest r = equipReq_; equipReq_ = EquipRequest(); return r; }
-  void setEquipBusy(bool b) { equipBusy_ = b; }
+  void setEquipBusy(bool b) { if (equipBusy_ && !b) goodsAsk_ = 0; equipBusy_ = b; }
+  void requestGoods(const GoodsRequest& r) { goodsReq_ = r; }
+  bool goodsPending() const { return goodsReq_.action >= 0; }   // tests: as the Use / Give / Drop buttons do
+  GoodsRequest takeGoodsRequest() { GoodsRequest r = goodsReq_; goodsReq_ = GoodsRequest(); return r; }
   const Settings& settings() const { return settings_; }
   void setSettings(const Settings& s) { settings_ = s; }
   bool takeSettingsChanged() { bool r = settingsChanged_; settingsChanged_ = false; return r; }
@@ -254,7 +265,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -358,6 +369,9 @@ class BottomUI {
   bool equipBusy_ = false;
   int pendingMember_ = 0, pendingSlot_ = -1, pendingItem_ = 0;   // shown while the game applies it
   EquipRequest equipReq_;
+  GoodsRequest goodsReq_;
+  int goodsAsk_ = 0;          // Goods: 1 choosing who to use it on, 2 who to give it to, 3 drop asked once (tap again)
+  int goodsAskSlot_ = -1;     // the bag slot that question is about
   void drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memberId, int y0);
   void drawMenuScreen(Canvas& c, uint64_t frame);
   bool popupMenu() const;                         // a short choice (Yes/No...): a pop-up over the tabs
@@ -381,6 +395,7 @@ class BottomUI {
   void drawCheats(Canvas& c, int top);
   void drawAchievements(Canvas& c, int top);
   void drawToolbox(Canvas& c, const std::vector<int>& items, int top);
+  void goodsAct(int a);
   Screen screen_ = Screen::Ambient;
   uint32_t ambient_ = 0;
   uint32_t kbBgA_ = 0x6870d8, kbBgB_ = 0x78d090;   // checker sampled from the top screen
