@@ -556,7 +556,8 @@ int BottomUI::drawStatus(Canvas& c, int x, int y, int maxW, const BattlerStatus&
     int iw = w ? 12 + c.textWidth(b[i].word) + 6 : 11;
     int left = (int)b.size() - (int)i - 1;
     if (cx + iw > x + maxW || (left > 0 && cx + iw + 14 > x + maxW && !w)) {   // no room: "+n"
-      outlined(c, cx + 1, y - 1, fmt("+%d", (int)b.size() - (int)i), 0xf7f7f7);
+      std::string more = fmt("+%d", (int)b.size() - (int)i);
+      if (cx + 1 + c.textWidth(more) <= x + maxW + 2) outlined(c, cx + 1, y - 1, more, 0xf7f7f7);   // (never over what comes after)
       break;
     }
     drawIcon(c, cx + 1, y + 1, b[i]);
@@ -1163,8 +1164,9 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
       int tw2 = c.textWidth(fmt("/%d", std::max(f.maxHp, 999)));
       int ex = rx + pw - 12 - tw2 - 3 - rw;
       // The name up to the meter: over two lines when it is too long and the row is tall
-      // enough, else cut short.
-      const int nameR = ex - 6;
+      // enough, else cut short. With conditions on it, the name leaves room for one icon
+      // (or a "+n"), so they never spill onto the HP meter.
+      const int nameR = ex - 6 - (badgesOf(f.st).empty() ? 0 : 18);
       int stX = nx, stY = y + 1;   // where its conditions go: after the name
       auto fits = [&](std::string t) {   // too long for its room: shortened with "...", never cut mid-letter
         if (c.textWidth(t) <= nameR - nx) return t;
