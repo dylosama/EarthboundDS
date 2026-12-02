@@ -2487,7 +2487,10 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   // (the reading waits for the door's fade, which can take a second). The plain backdrop
   // for that moment rather than the wrong map. (Not forever: some scenes are never read.)
   bool stale = std::abs(ppx - sceneX_) > 96 || std::abs(ppy - sceneY_) > 96;
-  bool hold = (indoorScene_ && !inside) || (stale && frame - mapJumpAt_ < 300);
+  // (A dark place too big to be rooms, like a large cave explored well, has no plan to
+  // wait for: the outdoor map shows it.)
+  bool open = indoorScene_ && !inside && indoor_.open();
+  bool hold = (indoorScene_ && !inside && !open) || (stale && frame - mapJumpAt_ < 300);
   mapKind_ = hold ? 0 : inside ? 1 : 2;
   if (indoorScene_ != indoorSceneWas2_) { if (!aimed) mapFollow_ = true; indoorSceneWas2_ = indoorScene_; }
   // While it settles, the last picture stays up (where the player just was) rather than a
