@@ -61,6 +61,7 @@ class WideBox {
   // first join is laid out, and kept for the message. (Measured afresh each picture, it
   // changed as later words typed in, and the joined words slid a pixel or two.)
   mutable int joinSpace_ = 0;
+  mutable int contIndent_ = -1;   // where wrapped lines start, fixed for the page once seen
   bool erasing_ = false;   // this frame the game only took ink away (it is wiping the window)
   mutable std::vector<std::array<int, 5>> placed_;   // last layout: source line, c0, c1, row, x
   mutable size_t placedHist_ = 0;

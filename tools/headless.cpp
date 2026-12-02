@@ -101,6 +101,7 @@ static void raServe() {
   }
 }
 static void writePng(const std::string& name, const uint32_t* p, int w, int h, int scale);
+static int g_textId = -1;   // textsweep: the text on screen (named in WIDEMOVE lines)
 static void frame() {
   static const bool god = getenv("GOD") != nullptr;   // tests: the party's HP kept full
   if (god) {
@@ -145,7 +146,7 @@ static void frame() {
     for (const auto& kv : now) {
       auto it = was.find(kv.first);
       if (it != was.end() && it->second.first == kv.second.first && it->second.second != kv.second.second) {
-        printf("WIDEMOVE f%u line %d col %d x %d -> %d\n", (unsigned)snes->frames, kv.first.first, kv.first.second, it->second.second, kv.second.second);
+        printf("WIDEMOVE f%u line %d col %d x %d -> %d text %d\n", (unsigned)snes->frames, kv.first.first, kv.first.second, it->second.second, kv.second.second, g_textId);
         moved = true;
       }
     }
@@ -1399,6 +1400,7 @@ int main(int argc, char** argv) {
         int cfg = 0x0F8985 + id * 17; uint32_t tp = rom[cfg + 9] | rom[cfg + 10] << 8 | rom[cfg + 11] << 16;
         if (tp < 0xC00000 || std::find(seen.begin(), seen.end(), tp) != seen.end()) continue;
         seen.push_back(tp);
+        g_textId = id;
         eng.loadState(base);
         const uint8_t code[6] = {0x0A, (uint8_t)tp, (uint8_t)(tp >> 8), (uint8_t)(tp >> 16), 0x00, 0x02};
         for (int i = 0; i < 6; i++) rom[0x07c58f + i] = code[i];

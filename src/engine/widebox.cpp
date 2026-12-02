@@ -224,7 +224,7 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
       }
       if (firstWord) {
         bool starts = g.start || g.banner;   // the bullet at the line's start: a new message (a banner stands alone)
-        if (!starts) contIndent = std::min(contIndent, s);
+        if (!starts && !g.banner) contIndent = std::min(contIndent, s);   // (a choice line has its own spacing)
         words.push_back({k, s, e, 0, starts});
         firstWord = false;
       } else {
@@ -235,7 +235,7 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
       x = e + 1;
     }
   }
-  if (contIndent == 1000) contIndent = 8;
+  const int seenIndent = contIndent;
   // Earlier text above a new message goes, so the new one is on the top line from its first
   // letter and never moves: in field dialogue everything before the newest message (the game
   // waited for a button before it, so it was read), in battle the tail of one the game has
@@ -259,7 +259,11 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
   // as tall as what is left. It still never moves or narrows, and never shrinks while typing.
   else if ((int)words.size() < words_) rows_ = 0;
   words_ = (int)words.size();
-  if (cols_ == 0) { left_ = -1; rows_ = 0; joinSpace_ = 0; geom_.pages++; }
+  if (cols_ == 0) { left_ = -1; rows_ = 0; joinSpace_ = 0; contIndent_ = -1; geom_.pages++; }
+  // (once a page has an indented line, wrapped lines start there for good: something the
+  // game draws for a moment, a choice's cursor say, does not nudge text already shown)
+  if (contIndent_ < 0 && seenIndent != 1000) contIndent_ = seenIndent;
+  contIndent = contIndent_ >= 0 ? contIndent_ : 8;
   if (left_ < 0) left_ = std::max(8, std::min(extra + gameL_, topW - 8 - shape_.w * 8));
   const int roomCols = std::max(shape_.w, std::min(maxCols, (topW - 8 - left_) / 8));
   const int maxW = roomCols * 8 - 16;
