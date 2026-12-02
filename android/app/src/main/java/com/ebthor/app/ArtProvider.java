@@ -31,17 +31,18 @@ public final class ArtProvider extends DocumentsProvider {
     static final String AUTHORITY = "com.ebthor.app.art";
     private static final String ROOT = "root";
 
-    /** {document id, name shown, type, where it comes from: "asset:..." or "made:..."} */
+    /** One file for each kind of art a launcher asks for: {document id, name shown, type,
+     *  where it comes from ("asset:..." or "made:..."), and for our own art the made file
+     *  that takes its place once there is one}. So the list is the icon, logo and hero until
+     *  the art from the game is made, then icon, logo, both heroes and the jingle. */
     private static final String[][] FILES = {
-        {"title-logo", "EarthBound title logo (from your game).gif", "image/gif", "made:logo.gif"},
-        {"title-hero", "EarthBound town scene, wide for the top screen (from your game).gif", "image/gif", "made:hero.gif"},
-        {"title-hero-bottom", "EarthBound town scene, for the bottom screen (from your game).gif", "image/gif", "made:hero-bottom.gif"},
-        {"title-jingle", "EarthBound title theme (from your game).wav", "audio/wav", "made:jingle.wav"},
-        {"icon", "Earthbound DS icon.png", "image/png", "asset:launcher/icon.png"},
-        {"logo", "Earthbound DS logo (spinning).webp", "image/webp", "asset:launcher/logo.webp"},
-        {"logo-still", "Earthbound DS logo.png", "image/png", "asset:launcher/logo.png"},
-        {"hero", "Earthbound DS hero (animated).webp", "image/webp", "asset:launcher/hero.webp"},
-        {"hero-video", "Earthbound DS hero.mp4", "video/mp4", "asset:launcher/hero.mp4"},
+        {"icon", "Icon.png", "image/png", "asset:launcher/icon.png", null},
+        {"title-logo", "Logo.gif", "image/gif", "made:logo.gif", null},
+        {"logo", "Logo.webp", "image/webp", "asset:launcher/logo.webp", "logo.gif"},
+        {"title-hero", "Hero (top screen).gif", "image/gif", "made:hero.gif", null},
+        {"hero", "Hero (top screen).webp", "image/webp", "asset:launcher/hero.webp", "hero.gif"},
+        {"title-hero-bottom", "Hero (bottom screen).gif", "image/gif", "made:hero-bottom.gif", null},
+        {"title-jingle", "Jingle.wav", "audio/wav", "made:jingle.wav", null},
     };
 
     private static final String[] ROOT_COLS = {Root.COLUMN_ROOT_ID, Root.COLUMN_FLAGS, Root.COLUMN_TITLE,
@@ -69,7 +70,7 @@ public final class ArtProvider extends DocumentsProvider {
         r.add(Root.COLUMN_SUMMARY, "Launcher art");
         r.add(Root.COLUMN_DOCUMENT_ID, ROOT);
         r.add(Root.COLUMN_ICON, R.mipmap.ic_launcher);
-        r.add(Root.COLUMN_MIME_TYPES, "image/*\naudio/*\nvideo/*");
+        r.add(Root.COLUMN_MIME_TYPES, "image/*\naudio/*");
         c.setNotificationUri(getContext().getContentResolver(), DocumentsContract.buildRootsUri(AUTHORITY));
         return c;
     }
@@ -118,7 +119,9 @@ public final class ArtProvider extends DocumentsProvider {
     }
 
     private boolean exists(String[] f) {
-        return !f[3].startsWith("made:") || new File(madeDir(getContext()), f[3].substring(5)).length() > 0;
+        File made = madeDir(getContext());
+        if (f[3].startsWith("made:")) return new File(made, f[3].substring(5)).length() > 0;
+        return f[4] == null || new File(made, f[4]).length() == 0;
     }
 
     private void addRow(MatrixCursor c, String[] f) throws FileNotFoundException {
