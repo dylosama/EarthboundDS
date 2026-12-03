@@ -316,6 +316,13 @@ void Engine::startBicycle() {
         equipSteps_.push_back(game_.itemName(kBicycle));
         equipSteps_.push_back("Use");
         equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false; equipPickedIn_ = -1;
+        // Then as a Use from the Goods tab: Ness gets on and the game closes its menus, or
+        // it says no ("ride your bike in a less confining area") and goes back to them. The
+        // menus stay hidden while that shows, and are closed after (goodsIndex_ only marks
+        // it as a Goods action here: the item is picked by name).
+        equipNoClose_ = true;
+        goodsIndex_ = 0; goodsAfter_ = 0; goodsQuiet_ = 0;
+        goodsVeil_ = true; std::memset(goodsCells_, 0, sizeof goodsCells_);
         return;
       }
   }
