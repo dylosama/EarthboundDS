@@ -252,7 +252,8 @@ class Engine {
   // game asks "Whom?" / "Who?", and afterwards: the game's message is left for the player
   // to read, and the menus it returns to are closed once it is done.
   int goodsIndex_ = -1, goodsPick_ = -1, goodsAfter_ = 0;
-  int goodsPickWait_ = 0, goodsQueued_ = 0;
+  int goodsPickWait_ = 0, goodsQueued_ = 0, goodsQuiet_ = 0;
+  bool fieldMessageUp() const;   // the dialogue window (WideBox::kField) is on the text layer
   // The menus a Goods action went through (command window, wallet, HP/PP boxes, the Goods
   // list...): their text-layer cells, kept off the top screen until the game has closed
   // them, so only the message ("Ness ate the Cookie.") shows. See applyBg3Mask.

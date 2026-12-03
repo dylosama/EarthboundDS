@@ -176,6 +176,16 @@ std::string Engine::goodsDebug() const {
          " menu " + std::to_string(menuNow_.active) + " pick " + std::to_string(snes_ ? snes_->ram[0x1E9B] : 0);
 }
 
+bool Engine::fieldMessageUp() const {
+  const Ppu* ppu = snes_ ? snes_->ppu : nullptr;
+  if (!ppu) return false;
+  uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
+  auto T = [&](int x, int y) { return ppu->vram[(map + y * 32 + x) & 0x7fff] & 0x3ff; };
+  const auto& s = WideBox::kField;
+  int tl = T(s.x, s.y);
+  return (tl == 0x10 || tl == 0x13) && T(s.x + s.w - 1, s.y) == 0x10;
+}
+
 bool Engine::fieldIdle(bool fading, bool staleText) const {
   if (!snes_ || !fieldVisible(fading) || patches_.menuActive() || !patches_.inGame() || startFlow_) return false;
   const Ppu* ppu = snes_->ppu;
@@ -467,15 +477,18 @@ void Engine::driveEquip() {
       equipSteps_.push_back(acts[gr.action]);
       if (gr.action == 1) equipSteps_.push_back("\x03pick");
       if (gr.action == 0) equipSteps_.push_back("\x04maybe");
-      goodsIndex_ = idx; goodsAfter_ = 0; goodsPickWait_ = 0;
+      goodsIndex_ = idx; goodsAfter_ = 0; goodsPickWait_ = 0; goodsQuiet_ = 0;
       goodsVeil_ = true; std::memset(goodsCells_, 0, sizeof goodsCells_);
       equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false; equipPickedIn_ = -1;
       equipNoClose_ = true;
     }
   }
   if (goodsAfter_ > 0 && equipSteps_.empty()) {
+    // A window up with no message in it for a while is a menu the game went back to (a list it
+    // returns to after saying no, which the menu hook can miss): hidden, so close it too.
+    goodsQuiet_ = fieldMessageUp() || fieldIdle() ? 0 : goodsQuiet_ + 1;
     if (++goodsAfter_ > 3600 || (goodsAfter_ > 10 && fieldIdle())) goodsAfter_ = 0;   // all closed (or left alone)
-    else if (goodsAfter_ > 10 && keyQ_.empty() && menuGoal_ < 0 && menuNow_.active) keyQ_.push_back({-1, kB});
+    else if (goodsAfter_ > 10 && keyQ_.empty() && menuGoal_ < 0 && (menuNow_.active || goodsQuiet_ > 30)) { keyQ_.push_back({-1, kB}); goodsQuiet_ = 0; }
   }
   ui_.setEquipBusy(!equipSteps_.empty() || ui_.goodsPending());
   if (equipSteps_.empty()) return;
@@ -980,12 +993,9 @@ void Engine::applyBg3Mask() {
         std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
         std::memset(ppu->bg3CellSwap, 0, sizeof ppu->bg3CellSwap);
       }
-      uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
-      auto T = [&](int x, int y) { return (uint16_t)ppu->vram[(map + y * 32 + x) & 0x7fff]; };
       const auto& s = WideBox::kField;
       const int x1 = s.x + s.w - 1, y1 = s.y + s.h - 1;
-      int tl = T(s.x, s.y) & 0x3ff;
-      bool msg = (tl == 0x10 || tl == 0x13) && (T(x1, s.y) & 0x3ff) == 0x10;
+      bool msg = fieldMessageUp();
       for (int y = 0; y < 32; y++)
         for (int x = 0; x < 32; x++) {
           bool inMsg = msg && x >= s.x && x <= x1 && y >= s.y && y <= y1;
