@@ -13,6 +13,7 @@ final class Native {
     static native void setSurface(int which, Surface surface);
     static native void button(int button, boolean down);
     static native void touch(int x, int y, int action);
+    static native void pinch(int cx, int cy, int dist, int phase);   // two fingers: centre and spread (0 start, 1 move, 2 end)
     static native void uiAction(int action);
     static native void setPaused(boolean paused);
     static native void setBottomDim(boolean on);   // idle dimming for the lower panel

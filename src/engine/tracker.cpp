@@ -89,6 +89,7 @@ bool Tracker::save(const std::string& path, bool later) {
   for (auto& d : done) f << "done " << d << "\n";
   for (auto& d : ticked) f << "ticked " << d << "\n";
   for (auto& d : unticked) f << "unticked " << d << "\n";
+  for (auto& d : reopened) f << "reopened " << d << "\n";
   for (auto& d : unlocked) f << "unlocked " << d << "\n";
   for (auto& d : seen) f << "seen " << d << "\n";
   for (auto& d : hints) f << "hint " << d << "\n";
@@ -115,6 +116,7 @@ bool Tracker::load(const std::string& path) {
     else if (k == "done") done.insert(v);
     else if (k == "ticked") ticked.insert(v);
     else if (k == "unticked") unticked.insert(v);
+    else if (k == "reopened") reopened.insert(v);
     else if (k == "fought" && v.find(':') != std::string::npos) fought[std::atoi(v.c_str())] = std::atoi(v.c_str() + v.find(':') + 1);
     else if (k == "intro") introDone = v == "1";
     else if (k == "catchup") catchUp = v == "1";

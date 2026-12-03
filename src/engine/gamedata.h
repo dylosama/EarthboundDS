@@ -3,6 +3,8 @@
 // from the ROM image supplied at runtime.
 #pragma once
 #include <cstdint>
+#include <functional>
+#include <unordered_map>
 #include <map>
 #include <string>
 #include <vector>
@@ -118,6 +120,11 @@ class GameData {
   // of each holds the game's own settings and is left out).
   struct PaletteVariant { int flag; bool baseWhenSet; std::vector<uint16_t> base, alt; };
   const std::vector<PaletteVariant>& paletteVariants() const { return palVariants_; }
+  // The whole overworld as the ROM lays it out, at map resolution (one pixel of each 4x4
+  // world block, as the map recorder samples the screen): 0x00RRGGBB, -1 off the map.
+  // For the Map tab with its fog turned off. A place with a day/night palette pair shows
+  // the one `flag` (an event flag reader) picks. Worked out a chunk at a time.
+  int32_t romMapPixel(int mx, int my, const std::function<bool(int)>& flag);
 
   // The photographer's 32 spots, in the order of his photos: the event flag the game sets
   // once that photo is taken, and where it is (world pixels).
@@ -147,6 +154,14 @@ class GameData {
   size_t romSize_ = 0;
   const uint8_t* ram_ = nullptr;
   std::vector<PaletteVariant> palVariants_;
+  // romMapPixel: the map tiles (32x32 world px each), each tileset's graphics and
+  // arrangements, and the colour slot of every map pixel by chunk (0xff: transparent).
+  struct RomTileset { bool tried = false; std::vector<uint8_t> gfx, arr; };
+  std::vector<uint16_t> romTiles_;
+  RomTileset romTilesets_[32];
+  std::unordered_map<int, std::vector<uint8_t>> romChunks_;
+  int romVariant_[256];   // per sector style: its palette pair in palVariants_ (-1 none, -2 not looked up)
+  const RomTileset& romTileset(int ts);
   std::vector<PhotoSpot> photos_;
   std::vector<TeleportDest> teleports_;
   std::vector<std::string> itemNames_, enemyNames_;

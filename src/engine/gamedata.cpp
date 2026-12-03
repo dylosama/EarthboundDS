@@ -103,6 +103,8 @@ bool GameData::attach(const uint8_t* rom, size_t romSize, const uint8_t* ram) {
   // Map palettes (0xC0 bytes each, bank DA): colour 0 of the first two slots holds an event
   // flag and the palette the game shows instead while that flag says so.
   palVariants_.clear();
+  romTiles_.clear(); romChunks_.clear();
+  for (auto& t : romTilesets_) t = RomTileset();
   {
     const size_t lo = 0x1A0000, hi = 0x1B0000, step = 0xC0, phase = 0x1A7FA7 % step;
     auto colours = [&](size_t a) {
@@ -133,6 +135,107 @@ int GameData::sectorMusic(int wx, int wy) const {
 int GameData::sectorStyle(int wx, int wy) const {
   if (!rom_ || wx < 0 || wy < 0 || wx >= 8192 || wy >= 10240) return -1;
   return rom_[0x17A800 + (wy / 128) * 32 + wx / 256];
+}
+
+static bool ebDecompress(const uint8_t* rom, size_t romSize, size_t p, std::vector<uint8_t>& out, size_t maxLen);
+
+// The overworld from the ROM. The map is 256 x 320 tiles of 32x32 world pixels: each tile's
+// low byte in eight interleaved row tables (pointers at C0:A1DB), its two high bits packed
+// four rows to a byte at 0x175000 (rows 0-3) and 0x3000 bytes on (rows 4-7). A sector's
+// style (sectorStyle) names its map tileset and palette; the tileset table (EF:101B) gives
+// the graphics set, whose 4bpp tiles (EF:105B) and 4x4 arrangements (EF:10AB) are
+// compressed; palettes (EF:10FB, 0xC0 bytes each, colours in slots 2..7).
+const GameData::RomTileset& GameData::romTileset(int ts) {
+  RomTileset& t = romTilesets_[ts & 31];
+  if (t.tried) return t;
+  t.tried = true;
+  auto ptr = [&](size_t tab) { size_t a = tab + (size_t)ts * 4; return a + 3 <= romSize_ ? (size_t)(rom_[a] | rom_[a + 1] << 8 | rom_[a + 2] << 16) : 0; };
+  size_t g = ptr(0x2F105B), a = ptr(0x2F10AB);
+  if (g < 0xC00000 || a < 0xC00000) return t;
+  if (!ebDecompress(rom_, romSize_, g - 0xC00000, t.gfx, 0x10000)) t.gfx.clear();
+  if (!ebDecompress(rom_, romSize_, a - 0xC00000, t.arr, 0x10000)) t.arr.clear();
+  return t;
+}
+
+int32_t GameData::romMapPixel(int mx, int my, const std::function<bool(int)>& flag) {
+  const int kW = 256, kH = 320;
+  if (!rom_ || mx < 0 || my < 0 || mx >= kW * 8 || my >= kH * 8 || romSize_ < 0x300000) return -1;
+  if (romTiles_.empty()) {
+    romTiles_.assign(kW * kH, 0);
+    size_t tab = (size_t)(rom_[0xA1DB] | rom_[0xA1DC] << 8 | rom_[0xA1DD] << 16);
+    if (tab < 0xC00000) return -1;
+    tab -= 0xC00000;
+    size_t rows[8];
+    for (int r = 0; r < 8; r++) rows[r] = (size_t)(rom_[tab + r * 4] | rom_[tab + r * 4 + 1] << 8 | rom_[tab + r * 4 + 2] << 16) - 0xC00000;
+    for (int i = 0; i < kH; i++) {
+      size_t o = rows[i % 8] + (size_t)(i >> 3) * 256;
+      for (int j = 0; j < kW && o + j < romSize_; j++) romTiles_[i * kW + j] = rom_[o + j];
+    }
+    size_t k = 0x175000;
+    for (int i = 0; i < kH / 8; i++)
+      for (int j = 0; j < kW; j++, k++)
+        for (int r = 0; r < 4; r++) {
+          romTiles_[((i << 3) | r) * kW + j] |= ((rom_[k] >> (2 * r)) & 3) << 8;
+          romTiles_[((i << 3) | (4 + r)) * kW + j] |= ((rom_[k + 0x3000] >> (2 * r)) & 3) << 8;
+        }
+    for (int& v : romVariant_) v = -2;
+  }
+  const int S = 4, C = 128;   // world px per map px; map px per chunk side
+  int key = (my / C) * 64 + mx / C;
+  auto it = romChunks_.find(key);
+  if (it == romChunks_.end()) {
+    std::vector<uint8_t> ch(C * C, 0xff);
+    for (int y = 0; y < C; y++)
+      for (int x = 0; x < C; x++) {
+        int wx = ((mx / C) * C + x) * S, wy = ((my / C) * C + y) * S;
+        if (wx >= kW * 32 || wy >= kH * 32) continue;
+        int st = sectorStyle(wx, wy);
+        if (st < 0) continue;
+        size_t mtab = 0x2F101B + (size_t)(st >> 3) * 2;
+        const RomTileset& ts = romTileset(rom_[mtab] | rom_[mtab + 1] << 8);
+        int t = romTiles_[(wy >> 5) * kW + (wx >> 5)];
+        size_t ai = ((size_t)t * 16 + ((wy >> 3) & 3) * 4 + ((wx >> 3) & 3)) * 2;
+        if (ai + 1 >= ts.arr.size()) continue;
+        int e = ts.arr[ai] | ts.arr[ai + 1] << 8;
+        int px = wx & 7, py = wy & 7;
+        if (e & 0x4000) px = 7 - px;
+        if (e & 0x8000) py = 7 - py;
+        size_t b = (size_t)(e & 0x3ff) * 32 + py * 2;
+        if (b + 17 >= ts.gfx.size()) continue;
+        int bit = 7 - px;
+        int ci = (ts.gfx[b] >> bit & 1) | (ts.gfx[b + 1] >> bit & 1) << 1 | (ts.gfx[b + 16] >> bit & 1) << 2 | (ts.gfx[b + 17] >> bit & 1) << 3;
+        int sp = ((e >> 10) & 7) - 2;
+        if (ci && sp >= 0) ch[y * C + x] = (uint8_t)(sp * 16 + ci);
+      }
+    it = romChunks_.emplace(key, std::move(ch)).first;
+  }
+  int slot = it->second[(my % C) * C + mx % C];
+  if (slot == 0xff) return 0;   // transparent: the black backdrop (the void around rooms)
+  int st = sectorStyle(mx * S, my * S);
+  if (st < 0) return -1;
+  size_t ptab = 0x2F10FB + (size_t)(st >> 3) * 4;
+  size_t pal = (size_t)(rom_[ptab] | rom_[ptab + 1] << 8 | rom_[ptab + 2] << 16);
+  if (pal < 0xC00000) return -1;
+  pal = pal - 0xC00000 + (size_t)(st & 7) * 0xC0;
+  if (pal + 0xC0 > romSize_) return -1;
+  int s = slot >> 4, c = slot & 15;
+  uint16_t v = rd16(rom_ + pal + s * 32 + c * 2);
+  // A day/night pair (Onett's first night): the palette the game shows now.
+  int& vi = romVariant_[st & 255];
+  if (vi == -2) {
+    vi = -1;
+    for (size_t i = 0; i < palVariants_.size() && vi < 0; i++) {
+      int same = 0;
+      for (int q = 0; q < 6; q++) for (int r = 1; r < 16; r++) same += rd16(rom_ + pal + q * 32 + r * 2) == palVariants_[i].base[q * 15 + r - 1];
+      if (same >= 85) vi = (int)i;
+    }
+  }
+  if (vi >= 0 && flag) {
+    const PaletteVariant& pv = palVariants_[vi];
+    if (flag(pv.flag) != pv.baseWhenSet) v = pv.alt[s * 15 + c - 1];
+  }
+  int r = v & 31, g = v >> 5 & 31, bl = v >> 10 & 31;
+  return (r << 3 | r >> 2) << 16 | (g << 3 | g >> 2) << 8 | (bl << 3 | bl >> 2);
 }
 
 static const size_t kTextDict = 0x08CDED;         // 768 four-byte pointers to dictionary words

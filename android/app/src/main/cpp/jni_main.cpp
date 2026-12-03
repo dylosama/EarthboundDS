@@ -485,6 +485,11 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_touch(JNIEnv*, jclass, jint x,
   if (gEngine) gEngine->touch(x, y, action);
 }
 
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_pinch(JNIEnv*, jclass, jint cx, jint cy, jint dist, jint phase) {
+  std::lock_guard<std::mutex> g(gLock);
+  if (gEngine) gEngine->pinch(cx, cy, dist, phase);
+}
+
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_uiAction(JNIEnv*, jclass, jint action) {
   std::lock_guard<std::mutex> g(gLock);
   if (gEngine) gEngine->uiAction((ebt::UiAction)action);

@@ -43,6 +43,7 @@ class Engine {
   std::vector<uint8_t> rawText_;
   bool fieldIdleNow() const { return fieldIdle(); }   // tests: free on the field, nothing on screen
   std::string goodsDebug() const;
+  bool cellMaskUsed() const { return cellMaskUsed_; }   // tests: the last picture hid text-layer cells
   std::string mapDebug() const;   // tests: why the explored map is or is not recording   // tests: where a Use / Give / Drop has got to
   bool bannerSeen() const { return bannerPrev_; }   // tests: the big-letter banner is up   // tests: the last codes the game's text printer drew
   int topW() const { return topW_; }
@@ -73,6 +74,8 @@ class Engine {
 
   // Bottom-screen input, in bottom-canvas coordinates.
   void touch(int x, int y, int action) { ui_.touch(x, y, action); }
+  void pinch(int cx, int cy, int dist, int phase) { ui_.pinch(cx, cy, dist, phase); }
+  void setMapFog(bool on) { Settings st = ui_.settings(); st.mapFog = on; ui_.setSettings(st); applyMapFog(); }   // tests
   void uiAction(UiAction a) { ui_.action(a); }
 
   // Development access.
@@ -212,6 +215,7 @@ class Engine {
   int judderCount_ = 0;
   std::string judderLog_;
   void applySettings();
+  void applyMapFog();
   bool fieldIdle(bool fading = false, bool staleText = false) const;   // open field, nothing but the world on screen
   void updateRunning();        // hold-B running (modern controls)
   int pressedAs_[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};   // what each held button was sent as
@@ -248,7 +252,13 @@ class Engine {
   // game asks "Whom?" / "Who?", and afterwards: the game's message is left for the player
   // to read, and the menus it returns to are closed once it is done.
   int goodsIndex_ = -1, goodsPick_ = -1, goodsAfter_ = 0;
-  int goodsPickWait_ = 0, goodsQueued_ = 0;   // menu automation that ends by itself (Teleport): no backing out
+  int goodsPickWait_ = 0, goodsQueued_ = 0;
+  // The menus a Goods action went through (command window, wallet, HP/PP boxes, the Goods
+  // list...): their text-layer cells, kept off the top screen until the game has closed
+  // them, so only the message ("Ness ate the Cookie.") shows. See applyBg3Mask.
+  bool goodsVeil_ = false;
+  bool cellMaskUsed_ = false;
+  uint8_t goodsCells_[32 * 32] = {};   // menu automation that ends by itself (Teleport): no backing out
   bool tempBeta_ = false;   // cheat: Teleport beta lent for one Travel
   uint64_t betaAt_ = 0;
   int betaFromX_ = 0, betaFromY_ = 0;

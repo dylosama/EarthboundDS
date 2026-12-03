@@ -40,6 +40,7 @@ struct Settings {
   bool menus = true;           // game menus as touch buttons on the bottom
   bool modernControls = true;  // Start = menu, A = talk/check/confirm, B = back, hold B to run
   bool haptics = true;         // vibration on taps and big game moments
+  bool mapFog = true;          // the Map tab shows only what was explored (off: the whole map, from the ROM)
   bool tabsBottom = false;     // the companion's tabs along the lower edge instead of the top
   // Settings > Cheats (all off by default; see cheats.h)
   bool cheatJeff = false;      // Jeff repairs a broken item every night
@@ -148,6 +149,8 @@ class BottomUI {
   void draw(Canvas& c, uint64_t frame);
   void drawScreen(Canvas& c, uint64_t frame);
   void touch(int x, int y, int action);
+  void pinch(int cx, int cy, int dist, int phase);   // two fingers on the Map tab: zoom about their centre
+  void stepZoom(int dir);
   void action(UiAction a);
   void setTab(int t) { tab_ = t; }
   int tab() const { return tab_; }
@@ -229,6 +232,8 @@ class BottomUI {
   void requestEquip(const EquipRequest& r) { equipReq_ = r; }   // tests: as the Equip view does
   EquipRequest takeEquipRequest() { EquipRequest r = equipReq_; equipReq_ = EquipRequest(); return r; }
   void setEquipBusy(bool b) { if (equipBusy_ && !b) goodsAsk_ = 0; equipBusy_ = b; }
+  bool equipBusy() const { return equipBusy_; }   // tests
+  const std::vector<std::string>& mapPins() const { return pinIds_; }   // tests: the flags on the Map tab as last drawn
   void requestGoods(const GoodsRequest& r) { goodsReq_ = r; }
   bool goodsPending() const { return goodsReq_.action >= 0; }   // tests: as the Use / Give / Drop buttons do
   GoodsRequest takeGoodsRequest() { GoodsRequest r = goodsReq_; goodsReq_ = GoodsRequest(); return r; }
@@ -282,7 +287,9 @@ class BottomUI {
   uint64_t mapJumpAt_ = 0;      // the player last moved far at once (a door): the map settles first
   uint64_t indoorAt_ = 0;
   int indoorPX_ = -9999, indoorPY_ = -9999;
-  int mapZoom_ = 2;              // index into the zoom levels
+  double mapZ_ = 2;              // map zoom, canvas pixels per map pixel: any value in kZoom range (pinch); - and + step through kZoom
+  double pinchZ_ = 0, pinchMX_ = 0, pinchMY_ = 0; int pinchD_ = 0; bool pinchOn_ = false;
+  int mapMidX_ = 0, mapMidY_ = 0;   // the map view centre as last drawn (pinch)
   bool mapFollow_ = true;        // keep the player centred until the view is dragged
   bool mapAimed_ = false;        // a mission's Map button set the view: the next drawing keeps it
   double mapCX_ = 0, mapCY_ = 0; // view centre in world pixels when not following

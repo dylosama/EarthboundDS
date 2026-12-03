@@ -46,6 +46,7 @@ static Settings readSettings(const std::string& path) {
     else if (k == "modernControls") s.modernControls = v;
     else if (k == "haptics") s.haptics = v;
     else if (k == "tabsBottom") s.tabsBottom = v;
+    else if (k == "mapFog") s.mapFog = v;
     else if (k == "cheatJeff") s.cheatJeff = v;
     else if (k == "cheatDrops") s.cheatDrops = v;
     else if (k == "cheatWater") s.cheatWater = v;
@@ -61,7 +62,7 @@ static Settings readSettings(const std::string& path) {
 static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
-    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom
+    << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom << "\nmapFog " << s.mapFog
     << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\ncheatNoDadCall " << s.cheatNoDadCall << "\ncheatTeleport " << s.cheatTeleport << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
   writeFileAtomicLater(path, f.str());
 }
@@ -72,6 +73,13 @@ void Engine::applySettings() {
   CheatFlags f;   // the Cheats tab
   f.jeffFixes = s.cheatJeff; f.alwaysDrops = s.cheatDrops; f.waterWalk = s.cheatWater; f.toolbox = s.cheatToolbox;
   setCheats(f);
+  applyMapFog();
+}
+
+// Map fog off: the places not explored yet are drawn from the ROM map.
+void Engine::applyMapFog() {
+  if (ui_.settings().mapFog) map_.setReveal(nullptr);
+  else map_.setReveal([this](int mx, int my) { return game_.romMapPixel(mx, my, [this](int f) { return game_.eventFlag(f); }); });
 }
 
 bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDir) {
@@ -460,6 +468,7 @@ void Engine::driveEquip() {
       if (gr.action == 1) equipSteps_.push_back("\x03pick");
       if (gr.action == 0) equipSteps_.push_back("\x04maybe");
       goodsIndex_ = idx; goodsAfter_ = 0; goodsPickWait_ = 0;
+      goodsVeil_ = true; std::memset(goodsCells_, 0, sizeof goodsCells_);
       equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false; equipPickedIn_ = -1;
       equipNoClose_ = true;
     }
@@ -963,6 +972,28 @@ void Engine::applyBg3Mask() {
       std::memset(ppu->bg3CellSwap, 0, sizeof ppu->bg3CellSwap);
     }
     ppu->bg3CellMaskOn = wide_.prepare(ppu, allow, WideBox::kField);
+    // After a Goods action from the bottom screen: the menus it went through stay hidden
+    // while the game says what happened and closes them. Only the message window shows,
+    // once it is there (until then its cells, the Goods list's for one, are hidden too).
+    if (goodsVeil_ && equipSteps_.empty()) {
+      if (!ppu->bg3CellMaskOn) {
+        std::memset(ppu->bg3CellMask, 0, sizeof ppu->bg3CellMask);
+        std::memset(ppu->bg3CellSwap, 0, sizeof ppu->bg3CellSwap);
+      }
+      uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
+      auto T = [&](int x, int y) { return (uint16_t)ppu->vram[(map + y * 32 + x) & 0x7fff]; };
+      const auto& s = WideBox::kField;
+      const int x1 = s.x + s.w - 1, y1 = s.y + s.h - 1;
+      int tl = T(s.x, s.y) & 0x3ff;
+      bool msg = (tl == 0x10 || tl == 0x13) && (T(x1, s.y) & 0x3ff) == 0x10;
+      for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+          bool inMsg = msg && x >= s.x && x <= x1 && y >= s.y && y <= y1;
+          if (goodsCells_[y * 32 + x] && !inMsg) ppu->bg3CellMask[y * 32 + x] = 1;
+        }
+      ppu->bg3CellMaskOn = true;
+    }
+    cellMaskUsed_ = ppu->bg3CellMaskOn;
     return;
   }
   uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
@@ -1190,6 +1221,13 @@ void Engine::chooseBottomScreen() {
   if (!equipSteps_.empty()) {
     ppu->bg3Mask = true;
     ppu->bg3MaskX0 = 0; ppu->bg3MaskX1 = 256; ppu->bg3MaskY0 = 0; ppu->bg3MaskY1 = 224;
+  }
+  if (goodsVeil_) {
+    if (!equipSteps_.empty()) {   // every cell the menus use on the way
+      uint16_t map = ppu->bgLayer[ppu->textLayer].tilemapAdr;
+      for (int i = 0; i < 32 * 32; i++) if (ppu->vram[(map + i) & 0x7fff]) goodsCells_[i] = 1;
+    }
+    else if (goodsAfter_ == 0) goodsVeil_ = false;   // all closed: the field as usual
   }
   if (powerOff_) { ui_.setScreen(Screen::PowerOff); return; }
   // The ending's cast and staff credits: nothing of the companion applies, so the bottom
@@ -1938,6 +1976,7 @@ int Engine::importSave(const uint8_t* d, size_t n) {
   tracker_ = Tracker();
   tracker_.catchUp = true;   // the save's own progress, caught up as it loads
   map_ = WorldMap();
+  applyMapFog();
   album_.clear(); std::remove(albumPath_.c_str());
   map_.setFlagReader([this](int f) { return game_.eventFlag(f); });
   for (int& lv : hapLevel_) lv = 0;

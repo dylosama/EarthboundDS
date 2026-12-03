@@ -34,6 +34,10 @@ class WorldMap {
   void setFlagReader(std::function<bool(int)> f) { flag_ = std::move(f); lastKey_ = 0xffffffff; }
   // Call once per drawing pass: event flags may have changed since the last one.
   void newPass() const { lastKey_ = 0xffffffff; }
+  // Map fog off (Settings): places not seen yet come from here (the ROM map) instead of
+  // staying unseen. Empty = fog on. Recorded places still show as recorded.
+  void setReveal(std::function<int32_t(int, int)> f) { bool was = (bool)reveal_; reveal_ = std::move(f); if (was != (bool)reveal_) changes_++; }
+  bool revealing() const { return (bool)reveal_; }
   // Maps saved before places kept one picture per flag state: sort their pixels by
   // which of the two palettes they come from. Only for maps that need it.
   void splitVariants(const std::vector<GameData::PaletteVariant>& vs);
@@ -58,6 +62,7 @@ class WorldMap {
   std::map<uint32_t, Chunk> chunks_;
   std::map<uint32_t, uint8_t> kind_;   // per chunk, see kindAt
   std::function<bool(int)> flag_;
+  std::function<int32_t(int, int)> reveal_;
   bool dirty_ = false, needsSplit_ = false;
   uint32_t changes_ = 0;
   mutable uint32_t lastKey_ = 0xffffffff;          // one-chunk lookup cache for drawing

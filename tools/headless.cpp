@@ -340,6 +340,7 @@ int main(int argc, char** argv) {
       printf("ra hash %s state %d user [%s] game %d [%s] unlocked %d/%d points %d/%d msg [%s] wantLogin %d\n", a.hash().c_str(), (int)a.state(), a.user().c_str(), a.gameLoaded(), a.gameTitle().c_str(), a.unlocked(), a.total(), a.pointsUnlocked(), a.pointsTotal(), a.message().c_str(), a.loginWanted());
       for (auto& e : a.list()) printf("ra  %s %d [%s] %s\n", e.unlocked ? "+" : "-", e.points, e.title.c_str(), e.desc.c_str());
     }
+    else if (cmd == "fog") { int on; is >> on; eng.setMapFog(on); }   // fog 0|1: the Map tab with its fog on or off
     else if (cmd == "tab") { int t; is >> t; eng.ui().setTab(t); }
     else if (cmd == "importsave") {   // importsave file: as the app does with a chosen save file
       std::string n; is >> n; std::ifstream f(n, std::ios::binary);
@@ -423,6 +424,7 @@ int main(int argc, char** argv) {
       fflush(stdout);
     }
     else if (cmd == "goods") { ebt::GoodsRequest r; is >> r.member >> r.slot >> r.action >> r.target; eng.ui().requestGoods(r); }
+    else if (cmd == "pinch") { int x, y, d, ph; is >> x >> y >> d >> ph; eng.pinch(x, y, d, ph); }   // pinch cx cy spread phase (0 start, 1 move, 2 end)
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
     else if (cmd == "ui") { int a; is >> a; eng.uiAction((ebt::UiAction)a); }
     else if (cmd == "poke") { unsigned a, v; is >> std::hex >> a >> v; snes->ram[a & 0x1ffff] = v; }
@@ -813,6 +815,36 @@ int main(int argc, char** argv) {
       for (auto& s : queue) remove(s.st.c_str());
       fflush(stdout);
     }
+    else if (cmd == "untick" || cmd == "tick") {   // untick id | tick id: as tapping its box on the Adventure tab
+      std::string id; is >> id; bool found = false;
+      for (auto& ch : eng.guide().chapters()) for (auto& o : ch.objs) if (o.id == id) { eng.guide().setTicked(o, cmd == "tick", eng.game(), eng.tracker()); found = true; }
+      printf("%s %s %s\n", cmd.c_str(), id.c_str(), found ? "ok" : "not found");
+    }
+    else if (cmd == "mark") {   // mark done|unlocked id: mark a mission as the game itself would
+      std::string k, id; is >> k >> id;
+      if (k == "done") eng.tracker().done.insert(id); else if (k == "unlocked") eng.tracker().unlocked.insert(id);
+    }
+    else if (cmd == "untickall") {   // untickall: every mission closed by the game, then each unticked alone: no flag may come back for it
+      auto& t = eng.tracker();
+      int bad = 0, n = 0;
+      for (auto& ch : eng.guide().chapters()) for (auto& o : ch.objs) { t.done.insert(o.id); t.unlocked.insert(o.id); }
+      for (auto& ch : eng.guide().chapters()) for (auto& o : ch.objs) {
+        if (o.at.empty() && eng.guide().steps(o.id).empty()) continue;
+        n++;
+        eng.guide().setTicked(o, false, eng.game(), t);
+        frame(); frame();
+        for (auto& id : eng.ui().mapPins()) {
+          bool mine = id == o.id;
+          for (auto* s : eng.guide().steps(o.id)) mine = mine || s->id == id;
+          if (mine) { bad++; printf("untickall FLAG %s after unticking %s\n", id.c_str(), o.id.c_str()); }
+        }
+        // back as the game had it
+        for (auto& ch2 : eng.guide().chapters()) for (auto& p : ch2.objs) { t.done.insert(p.id); t.unlocked.insert(p.id); }
+        t.ticked.clear(); t.unticked.clear(); t.reopened.clear();
+      }
+      printf("untickall %d missions with a place, %d flags back\n", n, bad);
+    }
+    else if (cmd == "pins") { printf("pins:"); for (auto& id : eng.ui().mapPins()) printf(" %s", id.c_str()); printf("\n"); }
     else if (cmd == "missions") {   // missions label: per chapter, the missions still open, and the counts
       std::string label; is >> label;
       auto& t = eng.tracker(); auto& gd = eng.guide();
@@ -1529,7 +1561,32 @@ int main(int argc, char** argv) {
     else if (cmd == "lag") { printf("lag %d %d\n", snes->ppu->rawFixX, snes->ppu->rawFixY); }
     else if (cmd == "overclock") { int v; is >> v; snes->overclock = v != 0; }
     else if (cmd == "fxlog") eng.ui().fxLog = true;
-    else if (cmd == "tmap") { Ppu* p = snes->ppu; uint16_t m = p->bgLayer[p->textLayer].tilemapAdr; printf("tmap layer%d h%d v%d\n", p->textLayer, p->bgLayer[p->textLayer].hScroll, p->bgLayer[p->textLayer].vScroll); for (int y = 0; y < 16; y++) { for (int x = 0; x < 32; x++) printf(" %04x", p->vram[(m + y * 32 + x) & 0x7fff]); printf("\n"); } }
+    else if (cmd == "travel") { int d; is >> d; eng.ui().requestTravel(d); }   // travel dest: as picking it on the Map tab
+    else if (cmd == "leakwatch") {   // leakwatch frames name: text-layer cells left showing on the field (outside the message window)
+      int n; std::string nm; is >> n >> nm;
+      int leakF = 0, maxLeak = 0, firstLeak = -1, busyF = 0, lastBusy = -1;
+      for (int f = 0; f < n; f++) {
+        frame();
+        bool busy = eng.ui().equipBusy();
+        if (busy) { busyF++; lastBusy = f; }
+        Ppu* p = snes->ppu;
+        bool full = p->bg3Mask && p->bg3MaskX0 <= 0 && p->bg3MaskX1 >= 256 && p->bg3MaskY0 <= 0 && p->bg3MaskY1 >= 224;
+        int leak = 0;
+        if (!full && !eng.fieldIdleNow() && (p->layer[p->textLayer].mainScreenEnabled || p->layer[p->textLayer].subScreenEnabled)) {
+          uint16_t m = p->bgLayer[p->textLayer].tilemapAdr;
+          for (int y = 0; y < 28; y++) for (int x = 0; x < 32; x++) {
+            int i = y * 32 + x;
+            if (!p->vram[(m + i) & 0x7fff]) continue;
+            if (eng.cellMaskUsed() && p->bg3CellMask[i]) continue;
+            if (x >= 12 && x <= 30 && y >= 1 && y <= 8) continue;
+            leak++;
+          }
+        }
+        if (leak) { leakF++; if (leak > maxLeak) maxLeak = leak; if (firstLeak < 0) { firstLeak = f; shot(nm); } }
+      }
+      printf("leakwatch %s busy %d lastBusy %d leakFrames %d maxLeak %d firstLeak %d idle %d\n", nm.c_str(), busyF, lastBusy, leakF, maxLeak, firstLeak, (int)eng.fieldIdleNow());
+    }
+    else if (cmd == "tmap") { Ppu* p = snes->ppu; uint16_t m = p->bgLayer[p->textLayer].tilemapAdr; printf("tmap layer%d h%d v%d\n", p->textLayer, p->bgLayer[p->textLayer].hScroll, p->bgLayer[p->textLayer].vScroll); for (int y = 0; y < 28; y++) { for (int x = 0; x < 32; x++) printf(" %04x", p->vram[(m + y * 32 + x) & 0x7fff]); printf("\n"); } }
     else if (cmd == "anybanner") eng.anyBanner = true;
     else if (cmd == "cmdvis") { auto r = eng.cmdLabelsShown(); if (r.first) printf("cmdvis f%u %d/%d\n", (unsigned)snes->frames, r.first, r.second); }
     else if (cmd == "fx") { int k, t, a; is >> k >> t >> a; eng.ui().battleFx((ebt::BottomUI::FxKind)k, t, a); }
@@ -1559,6 +1616,52 @@ int main(int argc, char** argv) {
       for (int s = 0; s < ebt::kMaxParty; s++) { int id = eng.game().partyMember(s); if (id < 1 || id > 4) continue;
         auto ci = eng.game().character(id); printf("inv %s(%d):", ci.name.c_str(), id);
         for (int k = 0; k < ebt::kInvSlots; k++) if (ci.items[k]) printf(" %d:%s", k, eng.game().itemName(ci.items[k]).c_str()); printf("\n"); }
+    }
+    else if (cmd == "goodsweep") {   // goodsweep state from to frames [acts]: each item in Ness's slot 7, Use/Give/Drop from the Goods tab
+      // Per case: when it was done, and any text-layer window showing outside the message
+      // window (gl_<id>_<act>.png at the first such frame), and where the item ended up.
+      std::string st; int from, to, n; std::string acts = "012"; is >> st >> from >> to >> n >> acts;
+      for (int id = from; id <= to; id++) for (char ac : acts) {
+        int a = ac - '0';
+        if (!eng.loadState(st)) { printf("goodsweep load failed\n"); break; }
+        for (int i = 0; i < 20; i++) frame();
+        snes->ram[0x99f8] = (uint8_t)id;
+        int paulaBefore = 0; { auto p = eng.game().character(2); for (int k = 0; k < ebt::kInvSlots; k++) paulaBefore += p.items[k] == id; }
+        ebt::GoodsRequest r; r.member = 1; r.slot = 7; r.action = a; r.target = a == 1 ? 2 : 0;
+        eng.ui().requestGoods(r);
+        int f = 0, leakF = 0, maxLeak = 0, firstLeak = -1, freeRun = 0, doneAt = -1, presses = 0;
+        bool wasBusy = false;
+        for (; f < n; f++) {
+          bool busy = eng.ui().equipBusy() || eng.ui().goodsPending();
+          wasBusy = wasBusy || busy;
+          bool press = wasBusy && !busy && !eng.fieldIdleNow() && f % 40 < 3;
+          if (press && f % 40 == 0) presses++;
+          eng.setButton(btn.at("A"), press);
+          frame();
+          Ppu* p = snes->ppu;
+          bool full = p->bg3Mask && p->bg3MaskX0 <= 0 && p->bg3MaskX1 >= 256 && p->bg3MaskY0 <= 0 && p->bg3MaskY1 >= 224;
+          int leak = 0;
+          if (!full && (p->layer[p->textLayer].mainScreenEnabled || p->layer[p->textLayer].subScreenEnabled)) {
+            uint16_t m = p->bgLayer[p->textLayer].tilemapAdr;
+            for (int y = 0; y < 28; y++) for (int x = 0; x < 32; x++) {
+              int i = y * 32 + x;
+              if (!p->vram[(m + i) & 0x7fff]) continue;
+              if (eng.cellMaskUsed() && p->bg3CellMask[i]) continue;
+              if (x >= 12 && x <= 30 && y >= 1 && y <= 8) continue;
+              if (firstLeak < 0 && leak < 6) printf("  leak cell %d,%d tile %04x mask%d on%d\n", x, y, p->vram[(m + i) & 0x7fff], p->bg3CellMask[i], p->bg3CellMaskOn);
+              leak++;
+            }
+          }
+          if (leak) { leakF++; if (leak > maxLeak) maxLeak = leak; if (firstLeak < 0) { firstLeak = f; shot("gl_" + std::to_string(id) + "_" + std::to_string(a)); } }
+          if (wasBusy && !busy && eng.fieldIdleNow()) { if (++freeRun > 30) { doneAt = f; break; } } else freeRun = 0;
+        }
+        eng.setButton(btn.at("A"), false);
+        int paulaAfter = 0; { auto p = eng.game().character(2); for (int k = 0; k < ebt::kInvSlots; k++) paulaAfter += p.items[k] == id; }
+        int slot7 = eng.game().character(1).items[7];
+        printf("goodsweep %d %s act %d done %d presses %d leakFrames %d maxLeak %d firstLeak %d slot7 %d paula %+d\n", id,
+               eng.game().itemName(id).c_str(), a, doneAt, presses, leakF, maxLeak, firstLeak, slot7, paulaAfter - paulaBefore);
+        fflush(stdout);
+      }
     }
     else if (cmd == "untilwon") {   // untilwon frames: mash A until the bottom screen shows YOU WON!
       int n; is >> n; int f = 0;

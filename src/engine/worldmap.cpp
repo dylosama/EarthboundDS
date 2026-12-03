@@ -153,9 +153,9 @@ int32_t WorldMap::at(int mx, int my) const {
       lastPx_ = ch.px[l].data();
     }
   }
-  if (!lastPx_) return -1;
+  if (!lastPx_) return reveal_ ? reveal_(mx, my) : -1;
   uint16_t v = lastPx_[(my % kChunk) * kChunk + (mx % kChunk)];
-  if (!v) return -1;
+  if (!v) return reveal_ ? reveal_(mx, my) : -1;
   int r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
   return (int32_t)(((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2));
 }

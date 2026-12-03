@@ -537,8 +537,14 @@ void Guide::setTicked(const Objective& o, bool on, const GameData& g, Tracker& t
     t.done.insert(o.id);
     t.ticked.insert(o.id);
     t.unticked.erase(o.id);
+    t.reopened.erase(o.id);
     return;
   }
+  // Closed by the game, not by a tick: whatever the list shows now, the place is behind
+  // the player, so the Map tab puts no flag there (a slip of the finger must not send
+  // them back). Its steps' flags go with it.
+  const bool byGame = t.done.count(o.id) && !t.ticked.count(o.id);
+  if (byGame) t.reopened.insert(o.id);
   t.done.erase(o.id);
   t.ticked.erase(o.id);
   // Its steps that only closed because the mission did (the game has not done them)
@@ -553,6 +559,7 @@ void Guide::setTicked(const Objective& o, bool on, const GameData& g, Tracker& t
   // missions and steps that opened only through it (after:/open:) close again, in a
   // chain, while nothing the game knows opens them and they are not done.
   if (finishHolds(o, g, t)) { t.unticked.insert(o.id); return; }   // kept open by evaluate()
+  if (byGame) return;   // closed as the story moved on: nothing left to check, but it was the game
   for (bool again = true; again;) {
     again = false;
     for (auto& ch : ch_)
@@ -596,7 +603,7 @@ std::vector<GuideEvent> Guide::evaluate(const GameData& g, Tracker& t) const {
             for (size_t cj = 0; cj <= ci; cj++)
               for (size_t oj = 0; oj < ch_[cj].objs.size() && (cj < ci || oj < oi); oj++) {
                 const Objective& p = ch_[cj].objs[oj];
-                if (p.side || p.step() || !p.done.empty() || !t.unlocked.count(p.id) || t.unticked.count(p.id)) continue;
+                if (p.side || p.step() || !p.done.empty() || !t.unlocked.count(p.id) || t.unticked.count(p.id) || t.reopened.count(p.id)) continue;
                 if (!steps(p.id).empty() && cj == ci) continue;
                 if (t.done.insert(p.id).second) ev.push_back({GuideEvent::Completed, &p});
               }
@@ -632,7 +639,7 @@ void Guide::catchUp(const GameData& g, Tracker& t) const {
         for (auto& c : o.unlock) {
           if (c.kind != "after" && c.kind != "open") continue;
           if (t.unlocked.insert(c.arg).second) again = true;
-          if (c.kind == "after" && !t.unticked.count(c.arg) && t.done.insert(c.arg).second) {
+          if (c.kind == "after" && !t.unticked.count(c.arg) && !t.reopened.count(c.arg) && t.done.insert(c.arg).second) {
             again = true;
             for (auto& ch2 : ch_)
               for (auto& p : ch2.objs)

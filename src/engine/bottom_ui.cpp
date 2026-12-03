@@ -2457,7 +2457,8 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
     c.text((w - c.textWidth(b)) / 2, 166, b, col::dim);
     return;
   }
-  double z = kZoom[mapZoom_];
+  double z = mapZ_;
+  mapMidX_ = midX; mapMidY_ = midY;
   wmap_->newPass();   // day or night may have changed since the last drawing
   // Indoors: only this building, its rooms stitched at their doors (see IndoorPlan).
   int ppx = g_.posX(), ppy = g_.posY();
@@ -2610,9 +2611,20 @@ void BottomUI::drawMap(Canvas& c, uint64_t frame) {
   // building entrance while you are elsewhere; off-screen flags become edge arrows.
   pinIds_.clear();
   pinPos_.clear();
+  // Missions the story has gone past: one that opens only after it is open already. (So an
+  // untick by hand, even one from before the game's closings were kept, sends no one back.)
+  std::set<std::string> passed;
+  for (auto& ch : guide_.chapters())
+    for (auto& p : ch.objs)
+      if (t_.unlocked.count(p.id) && p.unlock.size() == 1 && p.unlock[0].kind == "after")   // (its only way to open)
+        passed.insert(p.unlock[0].arg);
   for (auto& ch : guide_.chapters())
     for (auto& o : ch.objs) {
+      if (passed.count(o.id) || (o.step() && passed.count(o.parent))) continue;
       if (o.at.empty() || !t_.unlocked.count(o.id) || t_.done.count(o.id)) continue;
+      // unticked by hand after the game closed it: open on the list, but nowhere to go
+      if (t_.reopened.count(o.id) || t_.unticked.count(o.id)) continue;
+      if (o.step() && (t_.reopened.count(o.parent) || t_.unticked.count(o.parent))) continue;
       // one flag per mission: its current step's place when that has one, else the mission's
       if (o.step() && guide_.currentStep(o.parent, t_) != &o) continue;
       if (!o.step()) if (const Objective* cs = guide_.currentStep(o.id, t_)) if (!cs->at.empty()) continue;
@@ -3506,22 +3518,23 @@ void BottomUI::drawSettings(Canvas& c) {
       {&settings_.menus, "Touch menus", "Game menus as buttons on this screen."},
       {&settings_.haptics, "Tap feedback", "A click and a buzz on taps; a buzz on hits and wins."},
       {&settings_.tabsBottom, "Tabs at the bottom", "These tabs along the lower edge."},
+      {&settings_.mapFog, "Map fog", "The map fills in as you explore. Off: all of it."},
   };
   int y = top + 6;
   for (int i = 0; i < (int)(sizeof opts / sizeof opts[0]); i++) {
     const Opt& o = opts[i];
     int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
-    int h = 16 + lines * 13;   // nine fit with their switches
+    int h = 13 + lines * 13;   // ten fit with their switches
     c.panel(6, y, c.w() - 12, h, col::bg2, col::dim);
-    c.text(14, y + 1, o.name, col::text);
-    c.textWrap(14, y + 14, c.w() - 110, o.desc, col::dim);
+    c.text(14, y, o.name, col::text);
+    c.textWrap(14, y + 12, c.w() - 110, o.desc, col::dim);
     // switch
     int sx = c.w() - 70, sy = y + (h - 22) / 2;
     c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
     c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
     c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
     hit(6, y, c.w() - 12, h, HToggle, i);
-    y += h + 3;
+    y += h + 2;
   }
 }
 
@@ -3708,7 +3721,7 @@ void BottomUI::tap(int x, int y) {
           mapCX_ = pinPos_[h.arg].first; mapCY_ = pinPos_[h.arg].second;
         }
         break;
-      case HZoom: mapZoom_ = std::clamp(mapZoom_ + h.arg, 0, 3); break;
+      case HZoom: stepZoom(h.arg); break;
       case HMapHintOk: settings_.mapHintDone = true; settingsChanged_ = true; break;
       case HMapPopClose: if (h.arg == 0) mapPop_ = false; break;
       case HRecenter: mapFollow_ = true; break;
@@ -3774,8 +3787,8 @@ void BottomUI::tap(int x, int y) {
       case HItemCell: itemSel_ = itemSel_ == h.arg ? 0 : h.arg; break;
       case HFoe: foeTap_ = h.arg; pressedTimer_ = 6; break;
       case HToggle: {
-        bool* v[9] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus, &settings_.haptics, &settings_.tabsBottom};
-        if (h.arg >= 0 && h.arg < 9) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        bool* v[10] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus, &settings_.haptics, &settings_.tabsBottom, &settings_.mapFog};
+        if (h.arg >= 0 && h.arg < 10) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
         if (h.arg == 7 && settings_.haptics) haptic(HapClick);   // just turned on: a taste of it
         break;
       }
@@ -3866,7 +3879,7 @@ void BottomUI::touch(int x, int y, int action) {
     if (!dragging_ && (std::abs(y - downY_) > 6 || std::abs(x - downX_) > 6)) dragging_ = true;
     if (dragging_ && tab_ == TabMap && screen_ == Screen::Companion) {   // drag the map around
       mapFollow_ = false;   // from the centre shown now (a building indoors, the player outdoors)
-      double k = WorldMap::kScale / kZoom[mapZoom_];
+      double k = WorldMap::kScale / mapZ_;
       mapCX_ -= (x - lastX_) * k; mapCY_ -= (y - lastY_) * k;
     } else if (dragging_) if (int* s = scrollVar()) *s -= y - lastY_;
     lastX_ = x; lastY_ = y;
@@ -3874,6 +3887,34 @@ void BottomUI::touch(int x, int y, int action) {
     down_ = false;
     if (!dragging_) tap(x, y);
   }
+}
+
+// The map zoom: - and + (and the shoulder buttons) go to the next of the fixed levels from
+// wherever a pinch left it.
+void BottomUI::stepZoom(int dir) {
+  double z = mapZ_;
+  if (dir < 0) { for (int i = 3; i >= 0; i--) if (kZoom[i] < z - 1e-6) { mapZ_ = kZoom[i]; return; } }
+  else for (int i = 0; i < 4; i++) if (kZoom[i] > z + 1e-6) { mapZ_ = kZoom[i]; return; }
+}
+
+// Two fingers on the Map tab: zoom about the point between them, which stays under the
+// fingers as they spread, close or move (so a pinch also pans). Anywhere else it does nothing;
+// the one-finger touch it grew from is dropped either way, so it never taps.
+void BottomUI::pinch(int cx, int cy, int dist, int phase) {
+  down_ = false; dragging_ = false;
+  if (phase == 2 || !(tab_ == TabMap && screen_ == Screen::Companion) || jDrawing_) { pinchOn_ = false; return; }
+  const double S = WorldMap::kScale;
+  int midX = mapMidX_, y = cy + (settings_.tabsBottom ? 1 + kTabH : 0);   // in drawing coordinates
+  if (phase == 0 || !pinchOn_) {
+    pinchOn_ = true; pinchZ_ = mapZ_; pinchD_ = std::max(dist, 24);
+    pinchMX_ = mapCX_ / S + (cx - midX) / mapZ_;   // the map pixel under the fingers
+    pinchMY_ = mapCY_ / S + (y - mapMidY_) / mapZ_;
+    mapFollow_ = false;   // from the centre shown now
+    return;
+  }
+  mapZ_ = std::clamp(pinchZ_ * std::max(dist, 1) / pinchD_, kZoom[0], kZoom[3]);
+  mapCX_ = (pinchMX_ - (cx - midX) / mapZ_) * S;
+  mapCY_ = (pinchMY_ - (y - mapMidY_) / mapZ_) * S;
 }
 
 void BottomUI::action(UiAction a) {
@@ -3886,7 +3927,7 @@ void BottomUI::action(UiAction a) {
     case UiAction::ScrollDown: if (int* s = scrollVar()) *s += 28; break;
     case UiAction::PageLeft:
       if (tab_ == TabParty || tab_ == TabGoods) { int n = fighters(); selMember_ = (std::min(selMember_, n - 1) + n - 1) % n; goodsSel_ = -1; }
-      else if (tab_ == TabMap) mapZoom_ = std::max(0, mapZoom_ - 1);
+      else if (tab_ == TabMap) stepZoom(-1);
       else if (tab_ == TabAdventure && advPage_ == 3) jPage_ = std::max(0, jPage_ - 1);
       else if (tab_ == TabAdventure) { if (advPage_ == 0 && guide_.chapterVisible(cur - 1, t_)) advChapter_ = cur - 1; advScroll_ = 0; }
       else if (tab_ == TabStats) statsPage_ = (statsPage_ + 2) % 3;
@@ -3894,7 +3935,7 @@ void BottomUI::action(UiAction a) {
       break;
     case UiAction::PageRight:
       if (tab_ == TabParty || tab_ == TabGoods) { selMember_ = (selMember_ + 1) % fighters(); goodsSel_ = -1; }
-      else if (tab_ == TabMap) mapZoom_ = std::min(3, mapZoom_ + 1);
+      else if (tab_ == TabMap) stepZoom(1);
       else if (tab_ == TabAdventure && advPage_ == 3) jPage_ = std::min(Journal::kPages - 1, jPage_ + 1);
       else if (tab_ == TabAdventure) { if (advPage_ == 0) advChapter_ = std::min(story, cur + 1); advScroll_ = 0; }
       else if (tab_ == TabStats) statsPage_ = (statsPage_ + 1) % 3;

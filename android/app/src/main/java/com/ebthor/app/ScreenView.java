@@ -34,7 +34,26 @@ final class ScreenView extends FrameLayout implements SurfaceHolder.Callback {
         post(() -> surface.setLayoutParams(lp));
     }
 
+    private boolean pinching;
     private void forwardTouch(MotionEvent e) {
+        int am = e.getActionMasked();
+        // Two fingers: a pinch (the map zooms), sent as its centre and spread in screen
+        // pixels. The one-finger touch it grew from is cancelled first (no tap, no drag), and
+        // nothing more of this touch is sent once a finger lifts.
+        if (e.getPointerCount() >= 2 && am != MotionEvent.ACTION_POINTER_UP) {
+            float sx = (float) srcW / Math.max(1, surface.getWidth()), sy = (float) srcH / Math.max(1, surface.getHeight());
+            float x0 = e.getX(0) * sx, y0 = e.getY(0) * sy, x1 = e.getX(1) * sx, y1 = e.getY(1) * sy;
+            int d = (int) Math.hypot(x1 - x0, y1 - y0);
+            MainActivity.noteInput();
+            Native.pinch((int) ((x0 + x1) / 2), (int) ((y0 + y1) / 2), d, pinching ? 1 : 0);
+            pinching = true;
+            return;
+        }
+        if (pinching) {
+            if (am == MotionEvent.ACTION_POINTER_UP && e.getPointerCount() == 2) Native.pinch(0, 0, 0, 2);
+            if (am == MotionEvent.ACTION_UP || am == MotionEvent.ACTION_CANCEL) pinching = false;
+            return;
+        }
         int a;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: a = 0; break;
