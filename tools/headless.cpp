@@ -121,6 +121,14 @@ static void frame() {
   if (int h = eng.ui().takeHaptic(); h && hapLog) printf("haptic %d at frame %d\n", h, (int)snes->frames);
   eng.audio(audio, 800);
   recordFrame();
+  // HASHEVERY=N: a running hash of every top-screen frame, printed every N frames (old vs new builds diff)
+  static const int hashEvery = getenv("HASHEVERY") ? atoi(getenv("HASHEVERY")) : 0;
+  if (hashEvery > 0) {
+    static uint64_t h = 1469598103934665603ull; static long n = 0;
+    const uint32_t* px = eng.topPixels(); int cnt = eng.topW() * eng.topH();
+    for (int i = 0; i < cnt; i++) h = (h ^ px[i]) * 1099511628211ull;
+    if (++n % hashEvery == 0) printf("hash %ld %016llx\n", n, (unsigned long long)h);
+  }
   // WIDECHECK=1: any word of the wide message box that moves while it stays up (a sweep's
   // whole run), and the frames it happened on
   static const bool wideCheck = getenv("WIDECHECK") != nullptr;

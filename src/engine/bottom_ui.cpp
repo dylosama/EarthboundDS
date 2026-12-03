@@ -1275,7 +1275,16 @@ void BottomUI::drawBattle(Canvas& c, uint64_t frame) {
     c.text((c.w() - c.textWidth(t)) / 2, cy + cmdH / 2 - 6, t, col::accent);
   } else if (!b.menu && b.list.active) {
     int ly = 4 + H + 6;
-    c.fill(0, ly - 2, c.w(), c.h() - ly + 2, 0x0e0b1c);
+    // The battle checker again over what was drawn there (the other members' boxes),
+    // lined up with the rest of the screen's (Canvas::checker: a in the top-left cell).
+    const int cell = 12, top = ly - 2;
+    c.fill(0, top, c.w(), c.h() - top, 0x0e0b1c);
+    for (int y = top / cell * cell; y < c.h(); y += cell)
+      for (int x = 0; x < c.w(); x += cell)
+        if ((x / cell + y / cell) & 1) {
+          int y0 = std::max(y, top);
+          c.fill(x, y0, std::min(cell, c.w() - x), std::min(y + cell, c.h()) - y0, 0x161130);
+        }
     drawMenuItems(c, b.list, 4, ly, c.w() - 8, c.h() - ly - 4, frame, true);
   } else if (!b.cmd.items.empty()) drawMenuItems(c, b.cmd, 4, cy, c.w() - 8, cmdH, frame, b.menu, true);
   else {

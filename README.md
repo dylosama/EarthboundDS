@@ -55,16 +55,19 @@ anything is loaded, so a wrong file never touches your saves.
 - **Party**: animated sprites (Ness wears his pajamas on the first night), HP/PP,
   stats, goods, money and the current goal.
 - **Goods**: every member's items with icons, the game's own descriptions, and how
-  each piece of gear compares with what that member wears now.
+  each piece of gear compares with what that member wears now. Tap an item to **Use**,
+  **Give** or **Drop** it, or to equip gear; the game does it, and only its message
+  shows on the top screen.
 - **Map**: an automatically drawn map of everywhere you have been, with your
-  position and where your missions lead. Once Ness knows Teleport, **Travel** picks a
+  position and where your missions lead. Drag to pan, pinch to zoom. With **Map fog**
+  off (Settings), the whole world shows from the start. Once Ness knows Teleport, **Travel** picks a
   town and the game teleports the party there.
 - **Adventure**: spoiler-free main and side missions that follow the story, with
   "New mission!" pop-ups and optional hints for the tricky ones, and an **album** of
   the photos taken on your journey.
 - **Stats**: play time, completion, items found and an enemy compendium (tap an
   enemy you have met for its stats, possible drop and how often you have fought it).
-- **Settings**: smooth scrolling, widescreen, touch battles, touch menus and more; a
+- **Settings**: smooth scrolling, widescreen, touch battles, touch menus, map fog and more; a
   drawing of the Thor with every control labelled; cheats; RetroAchievements; and
   **save import** (carry on from a cartridge or emulator: pick its `.srm` battery
   save and the game restarts at its file select; the save it replaces is kept as a
@@ -75,6 +78,7 @@ anything is loaded, so a wrong file never touches your saves.
   the canon name.
 - **Battles**: enemies, rolling HP/PP for the party and big command buttons; the
   game's command window is hidden on the top screen while the bottom one shows it.
+  Tap the lit **Auto Fight** button again to take back control.
 - **Menus**: every game menu (Goods, Equip, Who?, shops, battle Goods/PSI...) appears
   as buttons in the game's own layout. A tap moves the game's cursor there and
   confirms, so the game itself does everything as usual.
