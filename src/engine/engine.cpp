@@ -1668,6 +1668,28 @@ void Engine::computeSmoothScroll() {
       int gap = std::abs(low - (sy - 1));
       if (gap < bestGap || (gap == bestGap && len > bestLen)) { best = s; bestLen = len; bestGap = gap; }
     }
+    // A wide sprite (Ness on the bicycle: two columns of pieces, either side of his
+    // position) has no piece centred on it. Only if nothing narrow was found: a run of
+    // pieces about him whose columns are balanced on his position, its lowest at his feet.
+    // (Also when what was found is not at his feet: a post he rides past, say.)
+    if (best < 0 || bestGap > 2) {
+      auto near = [&](int s) {
+        int cx = ppu->sprCx[s], cy = ppu->sprCy[s];
+        return cx != -1000 && cx >= sx - 40 && cx <= sx + 40 && cy >= sy - 64 && cy <= sy + 2;
+      };
+      // (from any piece, the longest such run: something else's pieces can follow on)
+      for (int s = 0; s < 128; s++) {
+        int low = -1000, lo = 1 << 30, hi = -(1 << 30);
+        for (int len = 1; s + len <= 128 && near(s + len - 1); len++) {
+          int cx = ppu->sprCx[s + len - 1];
+          lo = std::min(lo, cx); hi = std::max(hi, cx);
+          low = std::max(low, (int)ppu->sprCy[s + len - 1]);
+          if (len < 2 || hi == lo || std::abs(lo + hi - 2 * sx) > 2) continue;   // balanced on him
+          int gap = std::abs(low - (sy - 1));
+          if (gap <= 2 && (gap < bestGap || (gap == bestGap && len > bestLen))) { best = s; bestLen = len; bestGap = gap; }
+        }
+      }
+    }
     for (int k = 0; best >= 0 && k < bestLen; k++) partySprite[best + k] = true;
   }
   int off = PPU_WIDE_MAX - wideExtra_;

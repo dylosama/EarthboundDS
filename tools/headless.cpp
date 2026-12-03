@@ -554,6 +554,21 @@ int main(int argc, char** argv) {
     else if (cmd == "enemies") { for (int i = 0; i < ebt::kNumEnemies; i++) if (eng.game().enemyIsReal(i)) printf("enemy %d %s\n", i, eng.game().enemyName(i).c_str()); }
     else if (cmd == "menu") { auto m = eng.menuDebug(); printf("menu active=%d hook=%d dp=%04x cur=%d n=%zu:", m.active, eng.menuDebugActive(), eng.menuDebugDp(), m.cur, m.items.size()); for (auto& it : m.items) printf(" [%d %s @%d,%d id%d]", it.slot, it.label.c_str(), it.x, it.y, it.itemId); printf("\n"); }
     else if (cmd == "sprites1") { const Ppu* p = snes->ppu; printf("spr h%d v%d sx%d sy%d:", p->snapH, p->snapV, eng.topShiftX4(), eng.topShiftY4()); for (int i = 0; i < 128; i++) if (p->sprCx[i] != -1000) printf(" %d:%d,%d", i, p->sprCx[i], p->sprCy[i]); printf("\n"); }
+    else if (cmd == "ports") {   // ports N: N frames, printing each change of the CPU->sound ports (music and effect requests)
+      int n; is >> n; uint8_t was[4]; memcpy(was, snes->apu->inPorts, 4);
+      for (int f = 0; f < n; f++) {
+        frame();
+        if (memcmp(was, snes->apu->inPorts, 4)) {
+          printf("ports f%u %02x %02x %02x %02x\n", (unsigned)snes->frames, snes->apu->inPorts[0], snes->apu->inPorts[1], snes->apu->inPorts[2], snes->apu->inPorts[3]);
+          memcpy(was, snes->apu->inPorts, 4);
+        }
+      }
+    }
+    else if (cmd == "sprs") {   // sprs: each sprite piece's centre as the smooth scroll sees it (sprCx/sprCy)
+      const Ppu* p = snes->ppu; printf("sprs");
+      for (int s = 0; s < 128; s++) if (p->sprCx[s] != -1000) printf(" %d:%d,%d", s, p->sprCx[s], p->sprCy[s]);
+      printf("\n");
+    }
     else if (cmd == "ents") {   // ents: active entity slots: table $0A62 value, world x,y, screen x,y; camera
       const uint8_t* r = snes->ram; auto w = [&](int a) { return (int)(r[a] | r[a + 1] << 8); };
       printf("ents f%u cam %d,%d:", (unsigned)snes->frames, w(0x31), w(0x33));
