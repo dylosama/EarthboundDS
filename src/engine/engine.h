@@ -41,6 +41,7 @@ class Engine {
   const uint32_t* topPixels() const { return top_.data(); }
   const Patches& patches() const { return patches_; }
   std::vector<uint8_t> rawText_;
+  void playSfx(int id);   // a sound effect through the game's own queue
   bool fieldIdleNow() const { return fieldIdle(); }   // tests: free on the field, nothing on screen
   std::string goodsDebug() const;
   bool cellMaskUsed() const { return cellMaskUsed_; }   // tests: the last picture hid text-layer cells
@@ -205,6 +206,9 @@ class Engine {
   std::vector<uint8_t> topFixed_ = std::vector<uint8_t>(512 * 224);
   int shiftX4_ = 0, shiftY4_ = 0;
   int clickAt_ = -1;            // the tap click being mixed in (samples into it; -1 none)
+  std::vector<int16_t> bell_;   // the bicycle bell (the bike theme's own sample, decoded), 32 kHz
+  double bellPos_ = -1;         // where in it the mix is (-1: not ringing)
+  void ringBell();
   double clickPhase_ = 0;
   bool smoothScroll_ = true;
   void computeSmoothScroll();

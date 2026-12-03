@@ -19,6 +19,7 @@
 #include "launcher_art.h"
 extern "C" {
 #include "snes.h"
+#include "dsp.h"
 int ppu_windowEdge(Ppu* ppu, int w, bool left, int y);
 }
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -561,6 +562,26 @@ int main(int argc, char** argv) {
         if (memcmp(was, snes->apu->inPorts, 4)) {
           printf("ports f%u %02x %02x %02x %02x\n", (unsigned)snes->frames, snes->apu->inPorts[0], snes->apu->inPorts[1], snes->apu->inPorts[2], snes->apu->inPorts[3]);
           memcpy(was, snes->apu->inPorts, 4);
+        }
+      }
+    }
+    else if (cmd == "sfxwav") {   // sfxwav id frames name: queue a sound effect as the game does, record it (outdir/name.wav)
+      int id, n; std::string nm; is >> std::hex >> id >> std::dec >> n >> nm;
+      std::vector<int16_t> all;
+      eng.playSfx(id);
+      for (int f = 0; f < n; f++) { frame(); all.insert(all.end(), audio, audio + 2 * 800); }
+      ebt::launcher_art::writeWav(outdir + nm + ".wav", all);
+    }
+    else if (cmd == "dspwatch") {   // dspwatch srcn frames: each frame a voice plays that sample (hex), its pitch, volume and envelope registers
+      int src, n; is >> std::hex >> src >> std::dec >> n;
+      Dsp* d = snes->apu->dsp; std::string was[8];
+      for (int f = 0; f < n; f++) {
+        frame();
+        for (int c = 0; c < 8; c++) {
+          const uint8_t* r = &d->ram[c * 16];
+          char b[160] = "";
+          if (r[4] == src) snprintf(b, sizeof b, "v%d src %02x pitch %04x vol %d,%d adsr %02x %02x gain %02x env %d", c, r[4], r[2] | r[3] << 8, (int8_t)r[0], (int8_t)r[1], r[5], r[6], r[7], d->channel[c].gain);
+          if (was[c] != b) { if (*b) printf("dsp f%u %s dir %04x\n", (unsigned)snes->frames, b, d->dirPage); was[c] = b; }
         }
       }
     }

@@ -15,9 +15,11 @@
 #include "fileio.h"
 extern "C" {
 #include "snes.h"
+#include "dsp.h"
 }
 
 namespace ebt {
+
 
 static std::vector<uint8_t> readFile(const std::string& p) {
   std::ifstream f(p, std::ios::binary);
@@ -210,6 +212,13 @@ void Engine::setButton(int button, bool pressed) {
   if (!snes_ || button < 0 || button > 11) return;
   int target = button;
   if (pressed) {
+    // Riding the bicycle ($9883 = 3), B rings its bell. The game gives B nothing to do
+    // there (its HP window is skipped while riding), so nothing else is lost.
+    if (button == kB && snes_->ram[0x9883] == 3 && fieldIdle()) {
+      ringBell();
+      pressedAs_[button] = -1;
+      return;
+    }
     if (ui_.settings().modernControls) {
       bool idle = fieldIdle(true);   // a door's fade too: B pressed as it fades back in still runs
       if (button == kStart) target = idle ? kA : patches_.menuActive() ? kB : kStart;
@@ -235,6 +244,54 @@ void Engine::setButton(int button, bool pressed) {
     if (button == kR) fastForward_ = false;
   }
   if (target >= 0) snes_setButtonState(snes_, 1, target, pressed);
+}
+
+
+// A sound effect through the game's own queue, as its routine at C0:ABE0 does: the id
+// with the queue's toggle bit into the 8-entry ring at $1AC2 (write index $CA); the next
+// frame's interrupt sends it to the sound chip. Skipped if the game is in that routine.
+void Engine::playSfx(int id) {
+  if (!snes_ || id <= 0 || id > 0x7f) return;
+  const Cpu* cpu = snes_->cpu;
+  if (cpu->k == 0xC0 && cpu->pc >= 0xABE0 && cpu->pc <= 0xAC01) return;
+  uint8_t* r = snes_->ram;
+  int x = r[0xCA] & 7;
+  r[0x1AC2 + x] = (uint8_t)(id | r[0x1ACA]);
+  r[0xCA] = (uint8_t)((x + 1) & 7);
+  r[0x1ACA] ^= 0x80;
+}
+
+// The bicycle bell: the bike theme's own bell (sample $1A of its sound pack, in the sound
+// chip's memory while the theme plays), decoded from there and mixed in by audio().
+void Engine::ringBell() {
+  const Apu* apu = snes_->apu;
+  const uint8_t* ram = apu->ram;
+  int dir = apu->dsp->dirPage, e = (dir + 0x1A * 4) & 0xffff;
+  int at = ram[e] | ram[(e + 1) & 0xffff] << 8, loop = ram[(e + 2) & 0xffff] | ram[(e + 3) & 0xffff] << 8;
+  std::vector<int16_t> pcm;
+  int p1 = 0, p2 = 0;
+  const size_t want = 20000;   // a little over the 28 frames it rings
+  for (int blocks = 0; pcm.size() < want && blocks < 4000; blocks++) {   // BRR: 9-byte blocks of 16 samples
+    uint8_t h = ram[at & 0xffff];
+    int shift = h >> 4, filter = (h >> 2) & 3;
+    for (int j = 0; j < 16; j++) {
+      int nib = ram[(at + 1 + j / 2) & 0xffff];
+      nib = j & 1 ? nib & 15 : nib >> 4;
+      if (nib > 7) nib -= 16;
+      int s = shift <= 12 ? (nib << shift) >> 1 : (nib < 0 ? -2048 : 0);
+      if (filter == 1) s += p1 + (-p1 >> 4);
+      else if (filter == 2) s += 2 * p1 + ((-3 * p1) >> 5) - p2 + (p2 >> 4);
+      else if (filter == 3) s += 2 * p1 + ((-13 * p1) >> 6) - p2 + ((3 * p2) >> 4);
+      s = std::clamp(s, -32768, 32767);
+      s = (int16_t)(s << 1) >> 1;   // 15 bits, as the chip keeps them
+      p2 = p1; p1 = s;
+      pcm.push_back((int16_t)(s * 2 > 32767 ? 32767 : s * 2 < -32768 ? -32768 : s * 2));
+    }
+    if (h & 1) { if (!(h & 2)) break; at = loop; } else at += 9;   // end: loop or stop
+  }
+  if (pcm.size() < 64) return;   // not there (another pack loaded)
+  bell_ = std::move(pcm);
+  bellPos_ = 0;
 }
 
 // Y (modern controls): get on the bicycle, or off it. Getting on uses it from the Goods
@@ -1923,6 +1980,22 @@ void Engine::drawAchievement() {
 void Engine::audio(int16_t* out, int frames) {
   if (!snes_) return;
   snes_setSamples(snes_, out, frames);
+  if (bellPos_ >= 0) {   // the bicycle bell: as the bike theme plays it (pitch $0CCC, volume 28 of 127)
+    const Dsp* d = snes_->apu->dsp;
+    const double step = 0x0CCC / 4096.0 * 32000.0 / (frames * 60.0);
+    const double vol = 28 / 128.0 * std::abs((int)d->masterVolumeL) / 128.0;
+    const double end = std::min((double)bell_.size() - 1, 28 * 32000.0 * 0x0CCC / 4096.0 / 60.0);   // 28 frames, as the theme holds it
+    const double fade = 0.008 * 32000.0 * 0x0CCC / 4096.0;   // then released, about 8 ms
+    for (int i = 0; i < frames && bellPos_ >= 0; i++) {
+      int k = (int)bellPos_; double u = bellPos_ - k;
+      double s = bell_[k] * (1 - u) + bell_[std::min(k + 1, (int)bell_.size() - 1)] * u;
+      double g = bellPos_ < end ? 1.0 : std::max(0.0, 1.0 - (bellPos_ - end) / fade);
+      int v = (int)(s * vol * g);
+      for (int ch = 0; ch < 2; ch++) out[2 * i + ch] = (int16_t)std::clamp((int)out[2 * i + ch] + v, -32768, 32767);
+      bellPos_ += step;
+      if (g <= 0 || bellPos_ >= bell_.size() - 1) bellPos_ = -1;
+    }
+  }
   if (ui_.takeTapSound()) clickAt_ = 0;
   if (clickAt_ < 0) return;
   // A tap on the lower screen: a short, soft blip a little like the game's own, falling

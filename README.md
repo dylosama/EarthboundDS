@@ -108,7 +108,7 @@ Modern controls (default; switch off in Settings for the original layout):
 |---|---|
 | D-pad / left stick | Move, move cursors |
 | A | Talk, check, read signs on the field; confirm in menus |
-| B | Cancel, back; hold on the field to run |
+| B | Cancel, back; hold on the field to run; ring the bell on the bicycle |
 | Start | Open / close the menu |
 | Y | Get on / off the bicycle (Ness alone, as in the game) |
 | X | Map tab on the bottom screen |
