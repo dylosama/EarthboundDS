@@ -1411,8 +1411,11 @@ void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w
     int ry = (int)(std::find(ys.begin(), ys.end(), it.y) - ys.begin());
     int x = x0 + cx * (bw + 4), y = y0 + ry * (bh + 4);
     if (y + bh > y0 + h + 2) continue;
-    bool cur = enabled && i == m.cur;
-    bool pressed = pressedTimer_ > 0 && pressedKey_ == 4000 + it.slot;
+    // Auto Fight running: its button stays lit, and tapping it again stops it (the
+    // command menu comes back on the next turn).
+    bool autoOn = tight && !enabled && battle_.autoFight && it.label == "Auto Fight";
+    bool cur = (enabled && i == m.cur) || autoOn;
+    bool pressed = pressedTimer_ > 0 && (pressedKey_ == 4000 + it.slot || (autoOn && pressedKey_ == 5000));
     c.panel(x, y, bw, bh, pressed ? kCursor : cur ? kWinHi : kWin, cur ? kCursor : enabled ? kWinBorder : 0x3a3458);
     int tx = x + 8;
     if (it.itemId) {
@@ -1442,6 +1445,7 @@ void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w
     c.text(lx, y + (bh - 13 * sc) / 2, it.label, tc, sc);
     c.resetClip();
     if (enabled) hit(x, y, bw, bh, HMenuItem, it.slot);
+    else if (autoOn) hit(x, y, bw, bh, HAutoStop, 0);
   }
 }
 
@@ -3809,6 +3813,7 @@ void BottomUI::tap(int x, int y) {
         t_.dirty = true;
         break;
       }
+      case HAutoStop: autoStop_ = true; pressedKey_ = 5000; pressedTimer_ = 8; break;
       case HMenuItem: menuChoice_ = h.arg; menuSel_ = h.arg; pressedKey_ = 4000 + h.arg; pressedTimer_ = 8; break;
       case HPad: keyReq_.push_back({-1, h.arg}); pressedKey_ = 3000 + h.arg; pressedTimer_ = 8; break;
       case HToast: {   // open what it is about; the rest of the queue follows 3 s later, one by one

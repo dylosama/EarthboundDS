@@ -119,6 +119,7 @@ struct BattleView {
   };
   std::vector<Foe> foes;          // enemies still standing, in the game's order (A, B, C...)
   bool menu = false;              // a party member's command menu is waiting for a choice
+  bool autoFight = false;         // Auto Fight is on ($98B1): the game picks everyone's commands
   MenuView cmd;                   // that command menu as last seen this battle (the game's layout)
   MenuView list;                  // another menu open in battle (Goods, PSI...)
   int active = 0;                 // character id whose turn it is (0 = not known yet)
@@ -223,6 +224,8 @@ class BottomUI {
   // Menu item the player tapped (its pool slot), -1 = none.
   int takeMenuChoice() { int r = menuChoice_; menuChoice_ = -1; return r; }
   void chooseMenu(int slot) { menuChoice_ = slot; }   // tests: as tapping that item does
+  bool takeAutoStop() { bool r = autoStop_; autoStop_ = false; return r; }   // the lit Auto Fight button was tapped
+  void stopAutoFight() { autoStop_ = true; }   // tests: as that tap does
   void requestEquip(const EquipRequest& r) { equipReq_ = r; }   // tests: as the Equip view does
   EquipRequest takeEquipRequest() { EquipRequest r = equipReq_; equipReq_ = EquipRequest(); return r; }
   void setEquipBusy(bool b) { if (equipBusy_ && !b) goodsAsk_ = 0; equipBusy_ = b; }
@@ -265,7 +268,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -365,6 +368,7 @@ class BottomUI {
   void drawSwirl(Canvas& c, double reveal);
   MenuView menu_;
   int menuChoice_ = -1, menuSel_ = -1;
+  bool autoStop_ = false;
   int goodsView_ = 0, equipSlotSel_ = -1;
   bool equipBusy_ = false;
   int pendingMember_ = 0, pendingSlot_ = -1, pendingItem_ = 0;   // shown while the game applies it

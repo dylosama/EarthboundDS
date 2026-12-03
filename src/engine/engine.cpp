@@ -750,6 +750,10 @@ bool Engine::updateBattle() {
   }
   v.cmd = lastCmd_;
   v.menu = cmd;
+  // Auto Fight: $98B1 set while it runs. Tapping its lit button clears it, as the game's
+  // own cancel does; the command menu comes back on the next turn.
+  if (ui_.takeAutoStop() && ram[0x98B1]) snes_->ram[0x98B1] = 0;
+  v.autoFight = ram[0x98B1] != 0;
   v.active = lastActive_;
   // Going between the PSI windows (into Recover, or back out with B) the game closes one
   // menu a couple of frames before the next takes input: keep the list up through that gap

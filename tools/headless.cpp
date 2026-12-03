@@ -265,6 +265,15 @@ int main(int argc, char** argv) {
              avg(eng.topPixels(), (size_t)eng.topW() * eng.topH()), avg(eng.bottomPixels(), (size_t)eng.bottomW() * eng.bottomH()),
              snes->ppu->brightness, snes->ppu->forcedBlank, (int)eng.ui().screen(), eng.ui().preBattle(), bv.won, bv.menu);
     }
+    else if (cmd == "bcmd") {   // bcmd [label]: print the battle command view; with a label, pick it as a tap does
+      std::string want; is >> want; for (auto& ch : want) if (ch == '_') ch = ' ';
+      const auto& bv = eng.ui().battleView();
+      printf("bcmd f%u menu %d auto %d active %d cur %d:", (unsigned)snes->frames, bv.menu, bv.autoFight, bv.active, bv.cmd.cur);
+      for (const auto& it : bv.cmd.items) printf(" [%s]", it.label.c_str());
+      printf("\n");
+      if (want == "stop") eng.ui().stopAutoFight();
+      for (const auto& it : bv.cmd.items) if (!want.empty() && it.label == want) eng.ui().chooseMenu(it.slot);
+    }
     else if (cmd == "bstate") { const auto& bv = eng.ui().battleView(); printf("bstate f%u screen %d won %d foes %zu bright %d blank %d st1 %d hp1 %d\n", (unsigned)snes->frames, (int)eng.ui().screen(), bv.won, bv.foes.size(), snes->ppu->brightness, (int)snes->ppu->forcedBlank, eng.game().character(1).status[0], eng.game().character(1).hp);
       { long s = 0; const uint32_t* bp = eng.bottomPixels(); int n = eng.bottomW() * eng.bottomH(); for (int i = 0; i < n; i++) s += (bp[i] >> 16 & 255) + (bp[i] >> 8 & 255) + (bp[i] & 255); printf("  bottom mean %ld\n", s / n / 3); } }
     else if (cmd == "pcprof") {   // pcprof on | pcprof off file: the set of code addresses run in between
@@ -715,7 +724,7 @@ int main(int argc, char** argv) {
     }
     else if (cmd == "tapsweep") {   // tapsweep label [depth] [maxnodes]: tap every target on the bottom screen, and on what those taps open
       std::string label; int depth = 2, maxNodes = 120; is >> label >> depth >> maxNodes;
-      static const char* kindName[] = {"Tab","Member","ChapPrev","ChapNext","ChapAuto","Objective","StatsPage","Key","Button","Check","Hint","Toast","Slot","Pin","Zoom","Recenter","ShowOnMap","StateSave","StateLoad","BattleCmd","Pad","Toggle","SetPage","Enemy","MenuItem","GoodsView","EquipSlot","EquipPick","ItemCell","Foe","Import","Cheat","MapHintOk","MapPopClose","AdvPage","Photo","PhotoClose","JTool","StoreItem","Travel","TravelPick","Ra"};
+      static const char* kindName[] = {"Tab","Member","ChapPrev","ChapNext","ChapAuto","Objective","StatsPage","Key","Button","Check","Hint","Toast","Slot","Pin","Zoom","Recenter","ShowOnMap","StateSave","StateLoad","BattleCmd","Pad","Toggle","SetPage","Enemy","MenuItem","GoodsView","EquipSlot","EquipPick","ItemCell","Foe","Import","Cheat","MapHintOk","MapPopClose","AdvPage","Photo","PhotoClose","JTool","StoreItem","Travel","TravelPick","Ra","Art","GoodsAct","AutoStop"};
       auto kn = [&](int k) { return k >= 0 && k < (int)(sizeof kindName / sizeof *kindName) ? kindName[k] : "?"; };
       auto skip = [&](int k) { return !strcmp(kn(k), "Import") || !strcmp(kn(k), "Ra"); };   // file picker, network sign-in
       auto undoable = [&](int k) { for (const char* n : {"Check","Hint","Toggle","Cheat"}) if (!strcmp(kn(k), n)) return true; return false; };
