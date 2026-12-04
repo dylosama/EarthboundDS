@@ -27,6 +27,7 @@ Apu* apu_init(Snes* snes) {
   apu->dsp = dsp_init(apu);
   apu->portWritten = 0;
   apu->iplSeen = false;
+  apu->portWrites = 0;
   return apu;
 }
 

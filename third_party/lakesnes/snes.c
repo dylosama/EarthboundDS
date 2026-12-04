@@ -285,6 +285,7 @@ void snes_writeBBus(Snes* snes, uint8_t adr, uint8_t val) {
     snes->apu->inPorts[adr & 0x3] = val;
     snes->apu->portWritten |= 1 << (adr & 0x3);
     snes->apu->portLog[adr & 0x3] = val;
+    snes->apu->portWrites++;
     return;
   }
   switch(adr) {

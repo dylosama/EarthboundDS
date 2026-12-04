@@ -28,8 +28,15 @@ enum : uint32_t {
   // under BG2's bushes and roofs) are worked out from the collision under them there and kept
   // while they stand still. Widening the ring by the full margin reached 49 tiles out, past the
   // loaded collision: a Shark entering on the right stood behind a bush. The ring is widened
-  // only as far as the 64-tile buffers allow (-120..368 px), and the right-hand loads move out
-  // to cover it: 41 + min(N, 6), which with the left load at -16 spans 63 tiles.
+  // only as far as the buffers allow, and the right-hand loads move out to cover it. The blocks
+  // buffer has 16 slots of 4-tile columns (slot = block x & 15), and a vertical scroll rebuilds
+  // each new collision row from all 16 slots (C00AC5 loads 16 blocks from 16 tiles left, then
+  // C00CF3). So the loads must stay within 16 blocks of the left load at -16 whatever the
+  // alignment: through 44 tiles. 0.2.1 loaded through 47; the rightmost columns of rows loaded
+  // while scrolling up or down then came from the block 64 tiles to the left, and as the view
+  // moved right they came into sight unrefreshed: invisible walls until a battle reloaded the
+  // map. Now: loads at 41 + min(N, 3), the ring -120..344 px (one tile inside, as the game's own
+  // 320 is with its load at 41).
   kBlockRightCall = 0xC015CE,   // JSR C00BDC, A = tile x (scrolling right)
   kCollRightCall = 0xC015DB,    // JSR C00D7E, A = tile x (scrolling right)
   // Sprite table writer: 8-bit A holds the high byte of a sprite piece's
@@ -134,7 +141,7 @@ void Patches::setWidescreen(int extraTiles) {
   poke(kEntityLeftImm, left & 0xff); poke(kEntityLeftImm + 1, left >> 8);
   poke(kNearRightImm, right & 0xff); poke(kNearRightImm + 1, right >> 8);
   poke(kNearLeftImm, left & 0xff); poke(kNearLeftImm + 1, left >> 8);
-  int ringR = std::min(right, 368), ringL = std::max(-64 - 8 * tiles_, -120) & 0xffff;   // see kBlockRightCall
+  int ringR = std::min(right, 344), ringL = std::max(-64 - 8 * tiles_, -120) & 0xffff;   // see kBlockRightCall
   poke(kSpawnRingRightImm, ringR & 0xff); poke(kSpawnRingRightImm + 1, ringR >> 8);
   poke(kSpawnRingLeftImm, ringL & 0xff); poke(kSpawnRingLeftImm + 1, ringL >> 8);
   int vis = 256 + 16 * tiles_;
@@ -200,7 +207,7 @@ void Patches::onExec(void* mem, uint32_t pc) {
       break;
     case kBlockRightCall:
     case kCollRightCall:
-      cpu->a += std::min(n, 6);   // the ring reaches 46 tiles out: loaded through 47
+      cpu->a += std::min(n, 3);   // the ring reaches 43 tiles out: loaded through 44 (16 blocks; see above)
       break;
     case kSpawnVisCmpA:
     case kSpawnVisCmpB:

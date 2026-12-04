@@ -651,6 +651,11 @@ int main(int argc, char** argv) {
         }
       }
     }
+    else if (cmd == "apuwatch") {   // apuwatch N: N frames; each frame with sound-chip uploads (port writes, boot ROM) and whether the music plays from the fast-forward copy
+      int n; is >> n;
+      for (int f = 0; f < n; f++) { frame(); const Apu* a = snes->apu; if (a->portWrites > 8 || a->iplSeen) printf("apu f%u writes %u ipl %d copy %d\n", (unsigned)snes->frames, a->portWrites, a->iplSeen, eng.shadowActive()); }
+      printf("apuwatch end copy %d\n", eng.shadowActive());
+    }
     else if (cmd == "oamstat") {   // oamstat: sprite pieces in use (y on screen) and the most on one line (the PPU keeps 32)
       const Ppu* p = snes->ppu; int used = 0, perLine[240] = {};
       for (int i = 0; i < 128; i++) {

@@ -214,6 +214,9 @@ class Engine {
   // played back in order), and the speaker hears that copy (see audio()).
   struct PortFrame { uint8_t mask; uint8_t val[4]; };
   Apu* shadowApu_ = nullptr;
+ public:
+  bool shadowActive() const { return shadowOn_; }   // (tests) the music plays from the copy
+ private:
   bool shadowOn_ = false;
   int apuFrame_ = 0;            // the real chip's cycles in the last game frame
   std::vector<PortFrame> shadowQ_;

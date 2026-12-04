@@ -37,6 +37,7 @@ struct Apu {
   uint8_t portWritten;
   uint8_t portLog[4];
   bool iplSeen;
+  uint32_t portWrites; // writes to the ports since last cleared (a data upload makes thousands)
 };
 
 Apu* apu_init(Snes* snes);

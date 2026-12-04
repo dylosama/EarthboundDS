@@ -1804,12 +1804,18 @@ void Engine::runFrame(bool shown) {
   if (fastForward() && !shadowOn_) { shadowSync(); shadowOn_ = true; }
   snes_->apu->portWritten = 0;
   snes_->apu->iplSeen = false;
+  snes_->apu->portWrites = 0;
   uint32_t apuAt = snes_->apu->cycles;
   snes_runFrame(snes_);
   apuFrame_ = (int)(snes_->apu->cycles - apuAt);   // the sound chip's cycles in a frame, as emulated
   if (shadowOn_) {
     const Apu* a = snes_->apu;
-    if (a->iplSeen) {   // new music data (a song, a sound pack): start the copy over from here
+    // New music data (a song, a sound pack): start the copy over from here. The game uploads
+    // through the boot ROM only at power-on; later uploads (battle music, a new area's pack) go
+    // through its own driver, a burst of thousands of port writes in a frame. The copy only
+    // sees each frame's last value per port, so it would take garbage and fall silent until
+    // the app restarted (0.2.1-0.2.2: no sound after a battle once fast-forward had been used).
+    if (a->iplSeen || a->portWrites > 64) {
       shadowSync();
       if (!fastForward()) shadowOn_ = false;
     } else {
