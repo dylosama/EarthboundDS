@@ -16,6 +16,8 @@
 extern "C" {
 #include "snes.h"
 #include "dsp.h"
+#include "spc.h"
+#include "apu.h"
 }
 
 namespace ebt {
@@ -29,6 +31,7 @@ static std::vector<uint8_t> readFile(const std::string& p) {
 Engine::Engine() : top_(512 * 224), canvas_(kBottomW, kBottomH), ui_(game_, tracker_, guide_) {}
 
 Engine::~Engine() {
+  if (shadowApu_) apu_free(shadowApu_);
   if (snes_) { flush(); snes_free(snes_); }
 }
 
@@ -903,6 +906,9 @@ bool Engine::updateBattle() {
   if (!cmd && m.active) listHold_ = std::max(listHold_, 6);
   bg3List_ = (!cmd && m.active) || listHold_ > 0;
   if (listHold_ > 0 && !(!cmd && m.active)) listHold_--;
+  // Once the battle is won, a menu is the game's own question (a present with the bag full:
+  // "What do you want to throw away?"): the bottom screen has no list for it, so it shows.
+  if (battleWon_) { bg3List_ = false; listHold_ = 0; }
   bg3Battle_ = ui_.settings().battleHideTop;
   applyBg3Mask();  // Won: enemies were there and are all gone, and the party is still standing.
   bool standing = false;
@@ -1076,6 +1082,12 @@ void Engine::applyBg3Mask() {
   std::memset(ppu->bg3CellSwap, 0, sizeof ppu->bg3CellSwap);
   for (int y = bg3List_ ? 0 : 14; y < 28; y++)   // the HP/PP boxes (the active one rises a little)
     for (int x = 0; x < 32; x++) ppu->bg3CellMask[y * 32 + x] = 1;
+  // After a win, a window of the game's own that runs down past row 14 (the Goods list to
+  // throw something away, with the bag full) shows whole: each column it covers from above,
+  // down to the gap before the HP/PP boxes.
+  if (battleWon_)
+    for (int x = 0; x < 32; x++)
+      for (int y = 14; y < 28 && tile((y - 1) * 32 + x) && tile(y * 32 + x); y++) ppu->bg3CellMask[y * 32 + x] = 0;
   // The battle message window, widened when a message runs over lines.
   wide_.prepare(ppu, wideExtra_ > 0, WideBox::kBattle);
   // "Not enough PP": the message and the PSI's "To one of us / PP Cost" window only. The game
@@ -1771,7 +1783,7 @@ void Engine::runFrame(bool shown) {
   if (!snes_) return;
   int req = ui_.takeStateRequest();   // between frames, never mid-frame
   if (req > 0) { saveState(statePath(req)); refreshStateSlots(); }
-  if (req == -BottomUI::kResetSlot) { flush(); snes_reset(snes_, true); patches_.setInGame(false); powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
+  if (req == -BottomUI::kResetSlot) { flush(); snes_reset(snes_, true); shadowOn_ = false; patches_.setInGame(false); powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
     std::remove((saveDir_ + "/resume.st").c_str()); ui_.setResume(false); startFlow_ = namingSeq_ = newGame_ = false; ach_.reset(); }
   if (req == -BottomUI::kResumeSlot) { if (loadState(saveDir_ + "/resume.st")) ui_.setResume(false); }
   else if (req < 0) loadState(statePath(-req));
@@ -1785,7 +1797,25 @@ void Engine::runFrame(bool shown) {
   if (ui_.takeSettingsChanged()) { applySettings(); writeSettings(setPath_, ui_.settings()); }
   auto t0 = std::chrono::steady_clock::now();
   snes_->ppu->skipRender = !shown;   // fast-forward frames nobody sees: no drawing
+  // Fast-forward: from its first frame the music comes from the real-time copy of the sound
+  // chip. After it ends the copy stays on (its song only trails the real one's; the commands
+  // reach both at once) until the game next sends music data, when the two are the same again.
+  if (fastForward() && !shadowOn_) { shadowSync(); shadowOn_ = true; }
+  snes_->apu->portWritten = 0;
+  snes_->apu->iplSeen = false;
+  uint32_t apuAt = snes_->apu->cycles;
   snes_runFrame(snes_);
+  apuFrame_ = (int)(snes_->apu->cycles - apuAt);   // the sound chip's cycles in a frame, as emulated
+  if (shadowOn_) {
+    const Apu* a = snes_->apu;
+    if (a->iplSeen) {   // new music data (a song, a sound pack): start the copy over from here
+      shadowSync();
+      if (!fastForward()) shadowOn_ = false;
+    } else {
+      PortFrame pf{a->portWritten, {a->portLog[0], a->portLog[1], a->portLog[2], a->portLog[3]}};
+      if (shadowQ_.size() < 16) shadowQ_.push_back(pf);
+    }
+  }
   snes_->ppu->skipRender = false;
   ach_.frame();
   ach_.tickPopup();
@@ -1984,9 +2014,37 @@ void Engine::drawAchievement() {
     }
 }
 
+// The copy made the same as the real sound chip: its RAM, registers, timers and voices.
+void Engine::shadowSync() {
+  Apu* m = snes_->apu;
+  if (!shadowApu_) shadowApu_ = apu_init(snes_);
+  Apu* s = shadowApu_;
+  Spc* spc = s->spc;
+  Dsp* dsp = s->dsp;
+  *s = *m;
+  s->spc = spc; s->dsp = dsp;
+  *spc = *m->spc; spc->mem = s;   // its own memory handlers
+  *dsp = *m->dsp; dsp->apu = s;
+  shadowQ_.clear();
+}
+
 void Engine::audio(int16_t* out, int frames) {
   if (!snes_) return;
-  snes_setSamples(snes_, out, frames);
+  if (shadowOn_ && shadowApu_) {
+    // One frame of real time on the copy (as many cycles as the real chip runs in a frame),
+    // shared out among the game frames run since the last call, each one's port writes given
+    // to it before its share.
+    const int perFrame = apuFrame_ > 16000 && apuFrame_ < 18000 ? apuFrame_ : 17060;
+    size_t n = shadowQ_.size();
+    if (n == 0) apu_runCycles(shadowApu_, perFrame);
+    for (size_t i = 0; i < n; i++) {
+      const PortFrame& pf = shadowQ_[i];
+      for (int q = 0; q < 4; q++) if (pf.mask & (1 << q)) shadowApu_->inPorts[q] = pf.val[q];
+      apu_runCycles(shadowApu_, (int)(perFrame * (i + 1) / n - perFrame * i / n));
+    }
+    shadowQ_.clear();
+    dsp_getSamples(shadowApu_->dsp, out, frames);
+  } else snes_setSamples(snes_, out, frames);
   if (bellPos_ >= 0) {   // the bicycle bell: as the bike theme plays it (pitch $0CCC, volume 28 of 127)
     const Dsp* d = snes_->apu->dsp;
     const double step = 0x0CCC / 4096.0 * 32000.0 / (frames * 60.0);
@@ -2115,6 +2173,7 @@ bool Engine::loadState(const std::string& path) {
   bool ok = !st.empty() && snes_loadState(snes_, st.data(), (int)st.size());
   if (ok && nb > 0) snes_loadBattery(snes_, battery.data(), nb);
   if (ok) {
+    shadowOn_ = false;   // the loaded game's own music from here
     tempBeta_ = false;   // the loaded game has its own PSI flags
     patches_.setInGame(game_.partyMember(0) != 0);
     patches_.forgetFrames();

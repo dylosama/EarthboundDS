@@ -572,6 +572,21 @@ int main(int argc, char** argv) {
       for (int f = 0; f < n; f++) { frame(); all.insert(all.end(), audio, audio + 2 * 800); }
       ebt::launcher_art::writeWav(outdir + nm + ".wav", all);
     }
+    else if (cmd == "ffwav") {   // ffwav refreshes k name: k game frames per refresh (R held when k > 1), the app's sound each refresh (outdir/name.wav)
+      int n, k; std::string nm; is >> n >> k >> nm;
+      std::vector<int16_t> all; std::vector<int16_t> buf(2 * 800);
+      if (k > 1) eng.setButton(btn.at("R"), true);
+      unsigned f0 = snes->frames;
+      for (int r = 0; r < n; r++) {
+        for (int j = 1; j < k; j++) eng.runFrame(false);
+        eng.runFrame(true);
+        eng.audio(buf.data(), 800);
+        all.insert(all.end(), buf.begin(), buf.end());
+      }
+      if (k > 1) eng.setButton(btn.at("R"), false);
+      printf("ffwav %s: %d refreshes, %u game frames\n", nm.c_str(), n, snes->frames - f0);
+      ebt::launcher_art::writeWav(outdir + nm + ".wav", all);
+    }
     else if (cmd == "dspwatch") {   // dspwatch srcn frames: each frame a voice plays that sample (hex), its pitch, volume and envelope registers
       int src, n; is >> std::hex >> src >> std::dec >> n;
       Dsp* d = snes->apu->dsp; std::string was[8];

@@ -31,6 +31,12 @@ struct Apu {
   uint8_t inPorts[6]; // includes 2 bytes of ram
   uint8_t outPorts[4];
   Timer timer[3];
+  // (eb-thor) for a second, real-time copy of the sound chip during fast-forward: the CPU's
+  // port writes since last asked (bit n: port n written, its last value in portLog[n]), and
+  // whether the SPC700 ran its boot ROM (the game sending new music data).
+  uint8_t portWritten;
+  uint8_t portLog[4];
+  bool iplSeen;
 };
 
 Apu* apu_init(Snes* snes);

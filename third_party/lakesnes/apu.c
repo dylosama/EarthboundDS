@@ -25,6 +25,8 @@ Apu* apu_init(Snes* snes) {
   apu->snes = snes;
   apu->spc = spc_init(apu, apu_spcRead, apu_spcWrite, apu_spcIdle);
   apu->dsp = dsp_init(apu);
+  apu->portWritten = 0;
+  apu->iplSeen = false;
   return apu;
 }
 
@@ -75,6 +77,7 @@ int apu_runCycles(Apu* apu, int wantedCycles) {
   uint32_t startCycles = apu->cycles;
   while(runCycles < wantedCycles) {
     spc_runOpcode(apu->spc);
+    if(apu->spc->pc >= 0xffc0 && apu->romReadable) apu->iplSeen = true;
     runCycles += (uint32_t) (apu->cycles - startCycles);
     startCycles = apu->cycles;
   }

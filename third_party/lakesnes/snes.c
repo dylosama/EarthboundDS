@@ -283,6 +283,8 @@ void snes_writeBBus(Snes* snes, uint8_t adr, uint8_t val) {
   if(adr < 0x80) {
     snes_catchupApu(snes); // catch up the apu before writing
     snes->apu->inPorts[adr & 0x3] = val;
+    snes->apu->portWritten |= 1 << (adr & 0x3);
+    snes->apu->portLog[adr & 0x3] = val;
     return;
   }
   switch(adr) {

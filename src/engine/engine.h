@@ -12,6 +12,7 @@
 #include "worldmap.h"
 
 struct Snes;
+struct Apu;
 
 namespace ebt {
 
@@ -208,6 +209,15 @@ class Engine {
   int clickAt_ = -1;            // the tap click being mixed in (samples into it; -1 none)
   std::vector<int16_t> bell_;   // the bicycle bell (the bike theme's own sample, decoded), 32 kHz
   double bellPos_ = -1;         // where in it the mix is (-1: not ringing)
+  // Fast-forward keeps the music at its own speed: a second copy of the sound chip runs in real
+  // time, given the same commands the game sends the real one (each game frame's port writes,
+  // played back in order), and the speaker hears that copy (see audio()).
+  struct PortFrame { uint8_t mask; uint8_t val[4]; };
+  Apu* shadowApu_ = nullptr;
+  bool shadowOn_ = false;
+  int apuFrame_ = 0;            // the real chip's cycles in the last game frame
+  std::vector<PortFrame> shadowQ_;
+  void shadowSync();            // the copy made the same as the real chip, now
   void ringBell();
   double clickPhase_ = 0;
   bool smoothScroll_ = true;

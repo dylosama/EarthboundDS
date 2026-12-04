@@ -1,5 +1,6 @@
 #include "patches.h"
 #include "cheats.h"
+#include <algorithm>
 extern "C" {
 #include "snes.h"
 }
@@ -20,6 +21,17 @@ enum : uint32_t {
   kColLeftCall = 0xC0163B,      // JSR column loader, A = tile x (scrolling left)
   kSpawnRightCall = 0xC015F4,   // JSL spawn check, A = tile x (scrolling right)
   kSpawnLeftCall = 0xC01647,    // JSL spawn check, A = tile x (scrolling left)
+  // Scrolling right, the game loads the map's blocks (C00BDC, into 7E:F000) and the collision
+  // map built from them (C00D7E, 7E:E000, 64x64 tiles) 41 tiles right of the view's left edge,
+  // and scrolling left 16 tiles left of it. People spawn (C0222B) within a ring around the view
+  // (-64..320 px), and their surface flags (7E:2BAA; "behind the foreground" puts their sprite
+  // under BG2's bushes and roofs) are worked out from the collision under them there and kept
+  // while they stand still. Widening the ring by the full margin reached 49 tiles out, past the
+  // loaded collision: a Shark entering on the right stood behind a bush. The ring is widened
+  // only as far as the 64-tile buffers allow (-120..368 px), and the right-hand loads move out
+  // to cover it: 41 + min(N, 6), which with the left load at -16 spans 63 tiles.
+  kBlockRightCall = 0xC015CE,   // JSR C00BDC, A = tile x (scrolling right)
+  kCollRightCall = 0xC015DB,    // JSR C00D7E, A = tile x (scrolling right)
   // Sprite table writer: 8-bit A holds the high byte of a sprite piece's
   // 16-bit screen x; the game keeps the piece only for $00 or $FF (-256..255).
   kSpriteXHighCheck = 0xC08D47,
@@ -111,8 +123,9 @@ void Patches::setWidescreen(int extraTiles) {
   poke(kEntityLeftImm, left & 0xff); poke(kEntityLeftImm + 1, left >> 8);
   poke(kNearRightImm, right & 0xff); poke(kNearRightImm + 1, right >> 8);
   poke(kNearLeftImm, left & 0xff); poke(kNearLeftImm + 1, left >> 8);
-  poke(kSpawnRingRightImm, right & 0xff); poke(kSpawnRingRightImm + 1, right >> 8);
-  poke(kSpawnRingLeftImm, left & 0xff); poke(kSpawnRingLeftImm + 1, left >> 8);
+  int ringR = std::min(right, 368), ringL = std::max(-64 - 8 * tiles_, -120) & 0xffff;   // see kBlockRightCall
+  poke(kSpawnRingRightImm, ringR & 0xff); poke(kSpawnRingRightImm + 1, ringR >> 8);
+  poke(kSpawnRingLeftImm, ringL & 0xff); poke(kSpawnRingLeftImm + 1, ringL >> 8);
   int vis = 256 + 16 * tiles_;
   for (uint32_t a : {kSpawnVisCmpA, kSpawnVisCmpB}) { poke(a + 1, vis & 0xff); poke(a + 2, vis >> 8); }
   snes_->cpu->execHook = &Patches::onExec;   // always on: also tracks game state
@@ -165,6 +178,10 @@ void Patches::onExec(void* mem, uint32_t pc) {
     case kColRightCall:
     case kSpawnRightCall:
       cpu->a += n;
+      break;
+    case kBlockRightCall:
+    case kCollRightCall:
+      cpu->a += std::min(n, 6);   // the ring reaches 46 tiles out: loaded through 47
       break;
     case kSpawnVisCmpA:
     case kSpawnVisCmpB:
