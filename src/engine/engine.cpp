@@ -827,10 +827,11 @@ bool Engine::updateBattle() {
     if (n > 50) battleTint_ = (uint32_t)(r / n) << 16 | (uint32_t)(g / n) << 8 | (uint32_t)(bl / n);
   }
   v.tint = battleTint_;
-  // Command menu: the open menu whose first item is "Bash" (every member's menu starts so),
-  // kept with the game's own layout (Paula's has Pray, Jeff's Spy...). $89CA = whose turn.
+  // Command menu: the open menu whose first item is "Bash" (every member's menu starts so;
+  // Jeff's says "Shoot" while he holds a gun), kept with the game's own layout (Paula's has
+  // Pray, Jeff's Spy...). $89CA = whose turn.
   const MenuView& m = menuNow_;
-  bool cmd = m.active && !m.items.empty() && m.items[0].label == "Bash";
+  bool cmd = m.active && !m.items.empty() && (m.items[0].label == "Bash" || m.items[0].label == "Shoot");
   if (cmd || (m.active && !lastActive_)) {   // (or any battle menu, until a command menu says who)
     if (cmd) lastCmd_ = m;
     int idx = ram[0x89CA];

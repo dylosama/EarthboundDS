@@ -283,6 +283,57 @@ int main(int argc, char** argv) {
       if (want == "stop") eng.ui().stopAutoFight();
       for (const auto& it : bv.cmd.items) if (!want.empty() && it.label == want) eng.ui().chooseMenu(it.slot);
     }
+    else if (cmd == "tpwith") {   // tpwith x y [hex text codes...]: run the codes (party changes...), then teleport to x,y
+      int x, y; is >> x >> y; std::vector<uint8_t> code; std::string hb;
+      while (is >> hb) code.push_back((uint8_t)std::stoi(hb, nullptr, 16));
+      uint8_t* rom = snes->cart->rom;
+      const uint8_t dest[4] = {(uint8_t)(x / 8), (uint8_t)(x / 8 >> 8), (uint8_t)(y / 8), (uint8_t)(y / 8 >> 8)};
+      for (int i = 0; i < 4; i++) rom[0x15EBAB + i] = dest[i];
+      for (uint8_t b : {(uint8_t)0x1f, (uint8_t)0x21, (uint8_t)0x00, (uint8_t)0x02}) code.push_back(b);
+      for (size_t i = 0; i < code.size(); i++) rom[0x07c58f + i] = code[i];
+      for (int i = 0; i < 5; i++) frame();
+      eng.setButton(btn.at("START"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("START"), false); for (int i = 0; i < 30; i++) frame();
+      eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false);
+      for (int i = 0; i < 200; i++) frame();
+      printf("tpwith pos %d,%d party", eng.game().posX(), eng.game().posY()); for (int s = 0; s < 6; s++) printf(" %d", eng.game().partyMember(s)); printf("\n");
+    }
+    else if (cmd == "colldump") {   // colldump file: camera x,y (words) then the 64x64 collision map 7E:E000 and entities' x,y,flags
+      std::string n; is >> n; std::ofstream o(n, std::ios::binary);
+      const uint8_t* r = snes->ram; o.write((const char*)r + 0x31, 2); o.write((const char*)r + 0x33, 2);
+      o.write((const char*)r + 0xE000, 0x1000);
+      for (int s = 0; s < 30; s++) { o.write((const char*)r + 0x0A62 + 2 * s, 2); o.write((const char*)r + 0x0B8E + 2 * s, 2); o.write((const char*)r + 0x0BCA + 2 * s, 2); o.write((const char*)r + 0x2BAA + 2 * s, 2); }
+    }
+    else if (cmd == "partywatch") {   // partywatch frames: print the party and leader position whenever the party changes
+      int n; is >> n; std::string last;
+      for (int f = 0; f <= n; f++) {
+        std::string s; for (int k = 0; k < 6; k++) s += std::to_string(eng.game().partyMember(k)) + " ";
+        if (s != last || f == n) { printf("partywatch f%d pos %d,%d cam %d party %s\n", f, eng.game().posX(), eng.game().posY(), snes->ram[0x31] | snes->ram[0x32] << 8, s.c_str()); last = s; }
+        if (f < n) frame();
+      }
+    }
+    else if (cmd == "waitcmd") {   // waitcmd id maxframes: run until member id's battle command menu is up
+      int id, n; is >> id >> n; int i = 0;
+      for (; i < n; i++) { const auto& bv = eng.ui().battleView(); if (bv.menu && bv.active == id) break; frame(); }
+      printf("waitcmd %d f%u after %d\n", id, (unsigned)snes->frames, i);
+    }
+    else if (cmd == "bg3vis") {   // bg3vis frames [tag]: each change of the top screen's visible text-layer cells (# shown, . hidden)
+      int n; std::string tag; is >> n >> tag; std::string last;
+      for (int f = 0; f < n; f++) {
+        frame();
+        const Ppu* p = snes->ppu; uint16_t map = p->bgLayer[p->textLayer].tilemapAdr;
+        std::map<int, int> cnt; for (int i = 0; i < 28 * 32; i++) cnt[p->vram[(map + i) & 0x7fff] & 0x3ff]++;
+        int blank = 0, best = -1; for (auto& kv : cnt) if (kv.second > best) { best = kv.second; blank = kv.first; }
+        std::string s;
+        for (int y = 0; y < 28; y++) { for (int x = 0; x < 32; x++) { int t = p->vram[(map + y * 32 + x) & 0x7fff] & 0x3ff; bool hid = p->bg3CellMaskOn && p->bg3CellMask[y * 32 + x]; s += t == blank ? ' ' : hid ? '.' : '#'; } s += '\n'; }
+        if (s != last) {
+          int vis = 0; for (char ch : s) vis += ch == '#';
+          printf("bg3vis %s f%u frame %d visible %d menu %d active %d\n", tag.c_str(), (unsigned)snes->frames, f, vis, eng.ui().battleView().menu, eng.ui().battleView().active);
+          std::istringstream ls(s); std::string row; int y = 0;
+          while (std::getline(ls, row)) { if (row.find('#') != std::string::npos) printf("  %2d |%s|\n", y, row.c_str()); y++; }
+          last = s;
+        }
+      }
+    }
     else if (cmd == "bstate") { const auto& bv = eng.ui().battleView(); printf("bstate f%u screen %d won %d foes %zu bright %d blank %d st1 %d hp1 %d\n", (unsigned)snes->frames, (int)eng.ui().screen(), bv.won, bv.foes.size(), snes->ppu->brightness, (int)snes->ppu->forcedBlank, eng.game().character(1).status[0], eng.game().character(1).hp);
       { long s = 0; const uint32_t* bp = eng.bottomPixels(); int n = eng.bottomW() * eng.bottomH(); for (int i = 0; i < n; i++) s += (bp[i] >> 16 & 255) + (bp[i] >> 8 & 255) + (bp[i] & 255); printf("  bottom mean %ld\n", s / n / 3); } }
     else if (cmd == "pcprof") {   // pcprof on | pcprof off file: the set of code addresses run in between
@@ -599,6 +650,18 @@ int main(int argc, char** argv) {
           if (was[c] != b) { if (*b) printf("dsp f%u %s dir %04x\n", (unsigned)snes->frames, b, d->dirPage); was[c] = b; }
         }
       }
+    }
+    else if (cmd == "oamstat") {   // oamstat: sprite pieces in use (y on screen) and the most on one line (the PPU keeps 32)
+      const Ppu* p = snes->ppu; int used = 0, perLine[240] = {};
+      for (int i = 0; i < 128; i++) {
+        int ix = 2 * i, y = p->oam[ix] >> 8; if (y >= 224 && y < 240) continue;
+        int big = (p->highOam[ix >> 3] >> ((ix & 7) + 1)) & 1;
+        static const int sz[8][2] = {{8, 16}, {8, 32}, {8, 64}, {16, 32}, {16, 64}, {32, 64}, {16, 32}, {16, 32}};
+        int h = sz[p->objSize][big]; used++;
+        for (int r = 0; r < h; r++) { int l = (y + r) & 255; if (l < 240) perLine[l]++; }
+      }
+      int mx = 0, at = 0; for (int l = 0; l < 224; l++) if (perLine[l] > mx) { mx = perLine[l]; at = l; }
+      printf("oamstat used %d maxline %d at %d\n", used, mx, at);
     }
     else if (cmd == "sprs") {   // sprs: each sprite piece's centre as the smooth scroll sees it (sprCx/sprCy)
       const Ppu* p = snes->ppu; printf("sprs");

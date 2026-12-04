@@ -73,6 +73,17 @@ enum : uint32_t {
   kBattleCode = 0xC2DCD8,          // runs every battle frame and only in battles (found by profiling battles against visions)
   kCreditsLoop = 0xC4E4F9,         // the ending's cast and staff credits: runs every frame of both, nowhere else (profiled)
   kMenuLoop = 0xC11BBB,            // menu selection: per-frame input check, D = its locals (D+0x20 = selected item)
+  // "Is the leader inside this entity's box?" (C46E74: 1 while |var0 - x| < var2 and |var1 - y| < var3,
+  // vars at $0E5E/$0E9A/$0ED6/$0F12 + 2 * entity $1A42; at C46E7C its locals are set up, and
+  // C46EEE answers 1 and returns). The lady monkey by the cave at Stonehenge (NPC 632, action
+  // 0x11C, there while Bubble Monkey is with you) waits with it until the leader is out of the box
+  // 432,4264, then sends Bubble Monkey away. In the game she only appears as you come out of that
+  // cave, inside the box, after he threw the rope (the gum under the coil, flag 0x137). The wide
+  // spawn ring (see kSpawnRingRightImm) made her appear from the path east of Stonehenge on the
+  // way from Tessie, outside the box: he left at once and the rope could never come down. Until
+  // the rope is down the box answers yes, so she keeps waiting.
+  kInBoxCheck = 0xC46E7C,
+  kInBoxYes = 0xC46EEE,
 };
 
 bool Patches::swirling() const {
@@ -147,6 +158,14 @@ void Patches::onExec(void* mem, uint32_t pc) {
     // with the colour window, so count it only then.
     Ppu* ppu = ((Snes*)mem)->ppu;
     if (ppu->windowLayer[5].window1enabled || ppu->windowLayer[5].window2enabled) gSelf->swirlFrame_ = ((Snes*)mem)->frames;
+    return;
+  }
+  if ((pc & 0x3fffff) == (kInBoxCheck & 0x3fffff)) {
+    Snes* s = (Snes*)mem;
+    int x = 2 * (s->ram[0x1A42] | s->ram[0x1A43] << 8);
+    auto w = [&](int a) { return s->ram[(a + x) & 0x1ffff] | s->ram[(a + x + 1) & 0x1ffff] << 8; };
+    bool ropeDown = s->ram[0x9C08 + ((0x137 - 1) >> 3)] & (1 << ((0x137 - 1) & 7));
+    if (w(0x0E5E) == 432 && w(0x0E9A) == 4264 && !ropeDown) s->cpu->pc = (uint16_t)(kInBoxYes & 0xffff);
     return;
   }
   if (pc == kBattleCode) { gSelf->battleFrame_ = ((Snes*)mem)->frames; return; }
