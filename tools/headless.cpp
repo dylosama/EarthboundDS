@@ -297,6 +297,11 @@ int main(int argc, char** argv) {
       for (int i = 0; i < 200; i++) frame();
       printf("tpwith pos %d,%d party", eng.game().posX(), eng.game().posY()); for (int s = 0; s < 6; s++) printf(" %d", eng.game().partyMember(s)); printf("\n");
     }
+    else if (cmd == "backups") {   // backups: the save backups, newest first
+      for (const auto& r : eng.backups().rows()) printf("backup %s %lld %s %s\n", r.id.c_str(), (long long)r.time, r.beforeRestore ? "r" : "s", r.label.c_str());
+      printf("backups end\n");
+    }
+    else if (cmd == "restore") { std::string id; is >> id; printf("restore %s -> %d\n", id.c_str(), eng.restoreBackup(id)); }
     else if (cmd == "colldump") {   // colldump file: camera x,y (words) then the 64x64 collision map 7E:E000 and entities' x,y,flags
       std::string n; is >> n; std::ofstream o(n, std::ios::binary);
       const uint8_t* r = snes->ram; o.write((const char*)r + 0x31, 2); o.write((const char*)r + 0x33, 2);

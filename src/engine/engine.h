@@ -6,6 +6,7 @@
 #include <vector>
 #include "achievements.h"
 #include "album.h"
+#include "backups.h"
 #include "bottom_ui.h"
 #include "patches.h"
 #include "widebox.h"
@@ -97,12 +98,20 @@ class Engine {
   // and the game restarts at its file select. 0 = done, 1 = not an EarthBound save,
   // 2 = could not be written.
   int importSave(const uint8_t* data, size_t size);
+  // Goes back to a save backup (Settings, Save file): the save now, and the moment the player
+  // is at, are kept as a backup first, then the game restarts at its file select with the
+  // backup's save. 0 = done, 2 = could not be written, 4 = no such backup.
+  int restoreBackup(const std::string& id);
+  const SaveBackups& backups() const { return backups_; }   // tests
   // Development: hold a pad button for a number of frames (for scripted testing).
   void holdButton(int button, int frames);
   bool saveState(const std::string& path);
 
  private:
   void saveBattery(bool later);
+  void backupSave(const std::vector<uint8_t>& srm, bool later, const std::string& label = "");   // a backup of a save just written
+  std::string saveLabel() const;   // who and where, for a backup's row
+  void restartAtTitle(const std::vector<uint8_t>& srm);   // as a reset, with this save in the cartridge
   void driveKeyboard();        // feeds queued bottom-keyboard taps to the game
   void chooseBottomScreen();   // companion / ambient / keyboard / battle
   bool updateBattle();         // battle on screen: fills the battle view, returns false otherwise
@@ -286,6 +295,7 @@ class Engine {
   void refreshStateSlots();
   int heldFrames_[12] = {};
   std::vector<uint8_t> lastSram_;
+  SaveBackups backups_;
   uint64_t frame_ = 0;
 };
 

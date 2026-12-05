@@ -1,4 +1,7 @@
 #include "engine.h"
+
+#include <ctime>
+#include "areas.h"
 #include "battlecmd_default.h"
 #include "cheats.h"
 #include <cctype>
@@ -142,6 +145,9 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
   }
   tracker_ = Tracker();
   if (!tracker_.load(trkPath_)) tracker_.catchUp = true;   // a save with no companion records yet
+  backups_.attach(saveDir_);
+  if (!lastSram_.empty()) backupSave(lastSram_, false, "Your save when the app started");   // (skipped if already kept)
+  ui_.setBackups(backups_.rows());
   map_.load(mapPath_);
   album_.load(albumPath_);
   ui_.setAlbum(&album_);
@@ -1788,6 +1794,8 @@ void Engine::runFrame(bool shown) {
     std::remove((saveDir_ + "/resume.st").c_str()); ui_.setResume(false); startFlow_ = namingSeq_ = newGame_ = false; ach_.reset(); }
   if (req == -BottomUI::kResumeSlot) { if (loadState(saveDir_ + "/resume.st")) ui_.setResume(false); }
   else if (req < 0) loadState(statePath(-req));
+  std::string back = ui_.takeRestoreRequest();   // going back to a save backup (Settings or title)
+  if (!back.empty()) ui_.setRestoreResult(restoreBackup(back));
   for (int b = 0; b < 12; b++)   // timed holds from the debug interface
     if (heldFrames_[b] > 0 && --heldFrames_[b] == 0) setButton(b, false);
   driveKeyboard();
@@ -2094,6 +2102,91 @@ void Engine::saveBattery(bool later) {
   // save that really reached storage counts as written (else it is tried again).
   if (later) { writeFileAtomicLater(srmPath_, std::string(buf.begin(), buf.end())); lastSram_ = buf; }
   else if (writeFileAtomic(srmPath_, buf.data(), buf.size())) lastSram_ = buf;
+  else return;
+  backupSave(buf, later);
+}
+
+// Each save the game writes is also kept as a backup (see SaveBackups), with the companion's
+// records as they are at that moment.
+void Engine::backupSave(const std::vector<uint8_t>& srm, bool later, const std::string& label) {
+  std::string id = backups_.add(srm, label.empty() ? saveLabel() : label, (int64_t)std::time(nullptr), later);
+  if (id.empty()) return;
+  Tracker t = tracker_;   // a copy: saving clears the live one's "needs writing" mark
+  t.save(backups_.path(id, ".ebt"), later);
+  ui_.setBackups(backups_.rows());
+}
+
+// The leading member's name and level and the area, e.g. "Ness Lv 23, Threed".
+std::string Engine::saveLabel() const {
+  if (!patches_.inGame() || !game_.partyMember(0)) return "At the title screen";
+  std::string s;
+  for (int i = 0; i < kMaxParty && s.empty(); i++) {
+    int id = game_.partyMember(i);
+    if (id < 1 || id > 4) continue;
+    CharInfo c = game_.character(id);
+    if (!c.name.empty()) s = c.name + " Lv " + std::to_string(c.level);
+  }
+  std::string a = areaName(game_, game_.posX(), game_.posY());
+  if (!a.empty()) s += (s.empty() ? "" : ", ") + a;
+  return s.empty() ? "In the game" : s;
+}
+
+int Engine::restoreBackup(const std::string& id) {
+  if (!snes_ || !backups_.find(id)) return 4;
+  // Everything the backup holds, read first: keeping the current save below can push the
+  // oldest backup (maybe this one) out.
+  std::vector<uint8_t> s = backups_.save(id);
+  std::vector<uint8_t> ebt = readFile(backups_.path(id, ".ebt")), st = readFile(backups_.path(id, ".st"));
+  if (s.size() < 0x2000) return 4;
+  flush();
+  waitForWrites();
+  // Where things stand now, kept so this can be undone: the save, the companion's records and
+  // the very moment the player is at (or the one waiting on the title screen).
+  std::vector<uint8_t> moment;
+  if (patches_.inGame() && game_.partyMember(0) && !startFlow_ && !namingSeq_ && !powerOff_) {
+    moment.resize(4 << 20);
+    int n = snes_saveState(snes_, moment.data());
+    moment.resize(n > 0 ? n : 0);
+  } else moment = readFile(saveDir_ + "/resume.st");
+  std::vector<uint8_t> cur = readFile(srmPath_);
+  if (!cur.empty()) {
+    std::string was = saveLabel();
+    if (!patches_.inGame() || !game_.partyMember(0)) {   // at the title: that save's own name if kept
+      std::string l = backups_.labelOf(cur);
+      if (!l.empty()) was = l;
+    }
+    std::string bid = backups_.add(cur, "Before going back: " + was, (int64_t)std::time(nullptr), false, true, moment);
+    if (bid.empty()) return 2;
+    Tracker t = tracker_;
+    if (!t.save(backups_.path(bid, ".ebt"))) return 2;
+  }
+  if (!writeFileAtomic(srmPath_, s.data(), s.size())) return 2;
+  lastSram_ = s;
+  tracker_ = Tracker();
+  if (!ebt.empty() && writeFileAtomic(trkPath_, ebt.data(), ebt.size()) && tracker_.load(trkPath_)) {}
+  else { std::remove(trkPath_.c_str()); tracker_ = Tracker(); tracker_.catchUp = true; }
+  bool resume = !st.empty() && writeFileAtomic(saveDir_ + "/resume.st", st.data(), st.size());
+  if (!resume) std::remove((saveDir_ + "/resume.st").c_str());
+  restartAtTitle(s);
+  ui_.setResume(resume);
+  ui_.setBackups(backups_.rows());
+  return 0;
+}
+
+// Back to the title, as a reset does, with the save `s` in the cartridge.
+void Engine::restartAtTitle(const std::vector<uint8_t>& s) {
+  for (int& lv : hapLevel_) lv = 0;
+  snes_reset(snes_, true);
+  std::vector<uint8_t> b = s;   // (the core takes a writable buffer)
+  snes_loadBattery(snes_, b.data(), (int)b.size());
+  shadowOn_ = false;
+  patches_.setInGame(false); patches_.forgetFrames();
+  powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
+  ui_.setResume(false);
+  startFlow_ = namingSeq_ = newGame_ = false;
+  creditsPhase_ = 0; preBattle_ = prePhase_ = 0; ui_.setPreBattle(0);
+  invKnown_ = false;
+  ach_.reset();
 }
 
 // The app is going to the background or closing: if a game is under way, keep an
@@ -2156,17 +2249,9 @@ int Engine::importSave(const uint8_t* d, size_t n) {
   applyMapFog();
   album_.clear(); std::remove(albumPath_.c_str());
   map_.setFlagReader([this](int f) { return game_.eventFlag(f); });
-  for (int& lv : hapLevel_) lv = 0;
   // Back to the title, as a reset does, with the new save in the cartridge.
-  snes_reset(snes_, true);
-  snes_loadBattery(snes_, s.data(), (int)s.size());
-  patches_.setInGame(false); patches_.forgetFrames();
-  powerOff_ = powerOffSaved_ = false; haltFrames_ = 0;
-  ui_.setResume(false);
-  startFlow_ = namingSeq_ = newGame_ = false;
-  creditsPhase_ = 0; preBattle_ = prePhase_ = 0; ui_.setPreBattle(0);
-  invKnown_ = false;
-  ach_.reset();
+  restartAtTitle(s);
+  backupSave(s, false, "Imported save");
   return 0;
 }
 

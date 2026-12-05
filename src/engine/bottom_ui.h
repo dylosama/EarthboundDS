@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "backups.h"
 #include "achievements.h"
 #include "album.h"
 #include "canvas.h"
@@ -167,7 +168,7 @@ class BottomUI {
     toasts_.push_back({"New in the enemy compendium", name + ": tap to see what you know about it.", 0xf06262, 480, false, id});
   }
   void setInGame(bool v) { inGame_ = v; }
-  void setScreen(Screen s) { if (s != screen_) { down_ = false; } screen_ = s; }
+  void setScreen(Screen s) { if (s != screen_) { down_ = false; titleBackups_ = false; } screen_ = s; }
   Screen screen() const { return screen_; }
   // No save loaded yet (title, its demo, file select): the moment the app may ask the player
   // something without getting in the way of play.
@@ -205,6 +206,18 @@ class BottomUI {
   // Importing a save from another playthrough: a confirmed tap asks the app for its file
   // chooser; the engine reports how it went (Engine::importSave's code).
   bool takeImportRequest() { bool r = importReq_; importReq_ = false; return r; }
+  // Save backups (Settings, Save file): the list to show, and the one the player chose to go
+  // back to (confirmed with a second tap; "" = none). The engine reports how it went
+  // (Engine::restoreBackup's code).
+  void setBackups(const std::vector<BackupRow>& rows) { backupRows_ = rows; }
+  std::string takeRestoreRequest() { std::string r; r.swap(restoreReq_); return r; }
+  void setRestoreResult(int code) {
+    backupMsg_ = code == 0 ? "Went back to your save from " + restoreWhen_ + ". Choose your file. To undo: Save backups, \"Before going back\"."
+               : code == 4 ? "That backup is missing. Nothing was changed."
+                           : "Could not write the save. Nothing was changed.";
+    backupMsgUntil_ = now_ + 600;
+    backupArm_.clear(); backupPage_ = 0; titleBackups_ = false;
+  }
   // Launcher art (Settings, Save file): the app makes it from the game in the background
   // and says how it went. 0 not yet, 1 making (artProgress 0..100), 2 ready, 3 failed,
   // 4 not made (the player said no, or has not answered).
@@ -273,7 +286,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop, HBackup, HBackupPage, HTitleBackups };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -339,6 +352,12 @@ class BottomUI {
   int haptic_ = 0;
   bool tapSound_ = false;
   bool importReq_ = false;
+  std::vector<BackupRow> backupRows_;
+  std::string restoreReq_, backupArm_, backupMsg_, restoreWhen_;   // backupArm_: the row tapped once
+  uint64_t backupArmUntil_ = 0, backupMsgUntil_ = 0;
+  int backupPage_ = 0;
+  bool titleBackups_ = false;   // the title screen shows the backups list
+  int drawBackups(Canvas& c, int top);   // returns the y below it
   SharedVal<int> artState_{0}, artPct_{0};
   SharedVal<bool> artReq_{false};
   void drawLauncherArt(Canvas& c, int y);

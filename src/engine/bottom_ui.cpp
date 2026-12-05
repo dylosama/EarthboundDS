@@ -1,4 +1,5 @@
 #include "bottom_ui.h"
+#include <ctime>
 #include "icons.h"
 #include "areas.h"
 #include <algorithm>
@@ -90,6 +91,14 @@ void BottomUI::drawAmbient(Canvas& c) {
   if (!credits_) return;
   int lum = (int)((ambient_ >> 16) & 0xff) * 3 + (int)((ambient_ >> 8) & 0xff) * 6 + (int)(ambient_ & 0xff);
   uint32_t fg = lum < 1280 ? 0x9a98b0 : 0x3a3850;
+  if (titleBackups_) {   // the save backups, opened from the title screen (a save that went wrong)
+    int y = drawBackups(c, 40) + 8, bw = 140;
+    c.panel((c.w() - bw) / 2, y, bw, 28, kWin, kWinBorder);
+    std::string t = "Close";
+    c.text((c.w() - c.textWidth(t)) / 2, y + 7, t, kWinText);
+    hit((c.w() - bw) / 2, y, bw, 28, HTitleBackups, 0);
+    return;
+  }
   if (resume_) {   // the app was closed mid-game: offer to pick up right there
     // in the pop-ups' style (see drawToast): accent edge and bar, heading top left, a tap
     // hint top right, the text under it
@@ -103,7 +112,15 @@ void BottomUI::drawAmbient(Canvas& c) {
     c.text(x + 12, y + 20, "Back to the moment you closed the game.", col::text);
     hit(x, y, w, h, HStateLoad, kResumeSlot);
   }
+  if (now_ < backupMsgUntil_) c.textWrap((c.w() - 300) / 2, 186, 300, backupMsg_, fg);   // just went back to a backup
   if (!resume_) drawImport(c, (c.w() - 300) / 2, 222, 300, fg);   // a save from another playthrough
+  if (!backupRows_.empty() && now_ >= importMsgUntil_) {   // go back to an earlier save
+    int bw = 200, bx = (c.w() - bw) / 2, by = 266;
+    c.panel(bx, by, bw, 26, kWin, kWinBorder);
+    std::string t = "Save backups";
+    c.text(bx + (bw - c.textWidth(t)) / 2, by + 6, t, kWinText);
+    hit(bx, by, bw, 26, HTitleBackups, 1);
+  }
   std::string a = "Made with Claude", b = "Prompted by dylosama";
   c.text((c.w() - c.textWidth(a)) / 2, c.h() - 44, a, fg);
   c.text((c.w() - c.textWidth(b)) / 2, c.h() - 28, b, fg);
@@ -119,6 +136,71 @@ void BottomUI::drawImport(Canvas& c, int x, int y, int w, uint32_t textCol) {
   c.text(x + (w - c.textWidth(t)) / 2, y + (h - 13) / 2, t, armed ? kCursor : kWinText);
   hit(x, y, w, h, HImport, 0);
   if (now_ < importMsgUntil_) c.textWrap(x, y + h + 8, w, importMsg_, textCol);
+}
+
+// "Today 2:41 PM", "Yesterday 9:05 AM", "Dec 2, 9:05 AM": when a backup was made.
+static std::string backupWhen(int64_t t) {
+  std::time_t a = (std::time_t)t, b = std::time(nullptr);
+  std::tm ta{}, tb{};
+#if defined(_WIN32)
+  localtime_s(&ta, &a); localtime_s(&tb, &b);
+#else
+  localtime_r(&a, &ta); localtime_r(&b, &tb);
+#endif
+  char clock[16], date[16];
+  int h12 = ta.tm_hour % 12 == 0 ? 12 : ta.tm_hour % 12;
+  std::snprintf(clock, sizeof clock, "%d:%02d %s", h12, ta.tm_min, ta.tm_hour < 12 ? "AM" : "PM");
+  std::tm ty = tb; ty.tm_mday -= 1; std::mktime(&ty);   // yesterday, months and years handled
+  if (ta.tm_year == tb.tm_year && ta.tm_yday == tb.tm_yday) return std::string("Today ") + clock;
+  if (ta.tm_year == ty.tm_year && ta.tm_yday == ty.tm_yday) return std::string("Yesterday ") + clock;
+  std::strftime(date, sizeof date, "%b %e", &ta);
+  std::string d = date;
+  for (size_t k; (k = d.find("  ")) != std::string::npos;) d.erase(k, 1);
+  return d + ", " + clock;
+}
+
+// Settings, Save file: a copy of the save each time the game saves, newest first. A tap marks
+// one, a second tap (within 4 s) goes back to it.
+int BottomUI::drawBackups(Canvas& c, int top) {
+  const int kRows = 4, rowH = 21;
+  int n = (int)backupRows_.size(), pages = std::max(1, (n + kRows - 1) / kRows);
+  if (backupPage_ >= pages) backupPage_ = pages - 1;
+  int y = top + 8;
+  c.text(12, y, "Save backups", col::accent);
+  if (pages > 1) {   // < 2/8 >
+    std::string pg = fmt("%d/%d", backupPage_ + 1, pages);
+    int pw = c.textWidth(pg), rx = c.w() - 12;
+    c.panel(rx - 26, y - 3, 26, 18, kWin, kWinBorder); c.text(rx - 26 + 9, y - 1, ">", kWinText);
+    hit(rx - 30, y - 6, 34, 24, HBackupPage, 1);
+    c.text(rx - 34 - pw, y - 1, pg, col::dim);
+    int lx = rx - 42 - pw - 26;
+    c.panel(lx, y - 3, 26, 18, kWin, kWinBorder); c.text(lx + 9, y - 1, "<", kWinText);
+    hit(lx - 4, y - 6, 34, 24, HBackupPage, -1);
+  }
+  y += 18;
+  std::string info = now_ < backupMsgUntil_ ? backupMsg_
+      : n == 0 ? "None yet. A copy is kept each time the game saves."
+               : "A copy is kept each time the game saves. Tap one, then tap again to go back to it.";
+  c.textWrap(12, y, c.w() - 24, info, now_ < backupMsgUntil_ ? col::text : col::dim);
+  y += 2 * 13 + 4;
+  if (now_ >= backupArmUntil_) backupArm_.clear();
+  for (int i = backupPage_ * kRows; i < n && i < (backupPage_ + 1) * kRows; i++, y += rowH) {
+    const BackupRow& r = backupRows_[i];
+    bool armed = r.id == backupArm_;
+    int x = 8, w = c.w() - 16, h = rowH - 3;
+    c.panel(x, y, w, h, armed ? kWinHi : kWin, armed ? kCursor : kWinBorder);
+    std::string when = backupWhen(r.time);
+    c.text(x + 6, y + 2, when, armed ? kCursor : kWinText);
+    std::string lab = armed ? std::string("Tap again to go back") : r.label;
+    int room = w - 18 - c.textWidth(when) - 10;
+    if (c.textWidth(lab) > room) {   // trimmed to fit, with "..."
+      while (!lab.empty() && c.textWidth(lab + "...") > room) lab.pop_back();
+      lab += "...";
+    }
+    c.text(x + w - 6 - c.textWidth(lab), y + 2, lab, armed ? kCursor : r.beforeRestore ? col::accent : col::dim);
+    hit(x, y, w, h, HBackup, i);
+  }
+  return top + 8 + 18 + 2 * 13 + 4 + kRows * rowH;
 }
 
 // Pictures for a launcher such as Cocoon, made from the player's own game.
@@ -3496,16 +3578,13 @@ void BottomUI::drawSettings(Canvas& c) {
   if (settingsPage_ == 1) { drawControls(c); return; }
   if (settingsPage_ == 2) { drawCheats(c, top); return; }
   if (settingsPage_ == 3) { drawAchievements(c, top); return; }
-  if (settingsPage_ == 4) {   // bring in a save from another playthrough
+  if (settingsPage_ == 4) {   // save backups, and bringing in a save from another playthrough
     c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
-    c.text(12, top + 8, "Import a save file", col::accent);
-    int lines = c.textWrap(12, top + 26, c.w() - 24,
-        "Carry on a playthrough from a console or another emulator: choose its EarthBound (USA) "
-        "battery save, usually a .srm file. It replaces the save here, which is kept as a backup, "
-        "and the game restarts at its file select. Missions, melodies and items you carry or "
-        "keep with Escargo Express catch up with your story. The map fills in as you explore, and "
-        "the enemy compendium as you fight: a save does not record them.", col::dim);
-    drawImport(c, 40, top + 26 + lines * 13 + 14, c.w() - 80, col::text);
+    int y = drawBackups(c, top);
+    // (an EarthBound (USA) battery save, usually a .srm, from a console or another emulator;
+    // it replaces the save here, which stays in the backups, and the game restarts at its
+    // file select)
+    drawImport(c, 40, y + 6, c.w() - 80, col::text);
     if (now_ >= importMsgUntil_) drawLauncherArt(c, c.h() - 98);   // the import result has the room while it shows
     return;
   }
@@ -3764,13 +3843,26 @@ void BottomUI::tap(int x, int y) {
         }
         break;
       }
-      case HSetPage: settingsPage_ = h.arg; importArmUntil_ = raOutArmUntil_ = 0; break;
+      case HSetPage: settingsPage_ = h.arg; importArmUntil_ = raOutArmUntil_ = backupArmUntil_ = 0; break;
+      case HBackupPage: {
+        int pages = std::max(1, ((int)backupRows_.size() + 3) / 4);
+        backupPage_ = (backupPage_ + h.arg + pages) % pages; backupArmUntil_ = 0;
+        break;
+      }
+      case HBackup:
+        if (h.arg < 0 || h.arg >= (int)backupRows_.size()) break;
+        if (now_ < backupArmUntil_ && backupArm_ == backupRows_[h.arg].id) {
+          restoreReq_ = backupArm_; backupArmUntil_ = 0; backupArm_.clear();
+          restoreWhen_ = backupWhen(backupRows_[h.arg].time);
+        } else { backupArm_ = backupRows_[h.arg].id; backupArmUntil_ = now_ + 240; backupMsgUntil_ = 0; }   // 4 s to confirm
+        break;
       case HRa:
         if (!ach_) break;
         if (h.arg == 0) ach_->askLogin();
         else if (now_ < raOutArmUntil_) { ach_->logout(); raOutArmUntil_ = 0; }
         else raOutArmUntil_ = now_ + 240;   // 4 s to confirm
         break;
+      case HTitleBackups: titleBackups_ = h.arg != 0; backupArmUntil_ = 0; backupPage_ = 0; break;
       case HImport:
         if (now_ < importArmUntil_) { importReq_ = true; importArmUntil_ = 0; }
         else { importArmUntil_ = now_ + 240; importMsgUntil_ = 0; }   // 4 s to confirm

@@ -84,6 +84,11 @@ anything is loaded, so a wrong file never touches your saves.
   confirms, so the game itself does everything as usual.
 - **Continue where you left off**: if the app is closed mid-game, the title screen
   offers to resume from that exact moment.
+- **Save backups**: each time the game saves, a copy is kept (the newest 30, labelled with
+  who and where, e.g. "Ness Lv 23, Threed"). If a save goes wrong, open **Save backups** on
+  the title screen or in Settings, Save file, and tap one twice to go back to it. Going back
+  is undoable: the save you left is kept as "Before going back", with the exact moment you
+  were at.
 
 ## RetroAchievements
 
@@ -140,7 +145,7 @@ store and does not need root, an unlocked bootloader or any system changes.
   they dim after 5 minutes without input on a still picture and let the device sleep after
   15 (10 and 30 minutes regardless of motion), so a paused game does not burn in.
 - **Your saves:** the game's battery save is written the way the cartridge writes it, and
-  importing a save keeps the one it replaces as a backup.
+  every save is also kept as a backup (the newest 30) that you can go back to.
 
 The app has been tested at length on the AYN Thor. Like all free software, it is provided
 "as is", without warranty (see the [licence](LICENSE)). It cannot damage working hardware
