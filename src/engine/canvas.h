@@ -31,6 +31,12 @@ struct DrawAudit {
 class Canvas {
  public:
   Canvas(int w, int h) : w_(w), h_(h), px_(w * h) {}
+  void resize(int w, int h) {
+    if (w <= 0 || h <= 0 || (w == w_ && h == h_)) return;
+    w_ = w; h_ = h;
+    px_.assign((size_t)w_ * h_, 0);
+    resetClip();
+  }
   void setAudit(DrawAudit* a) { audit_ = a; if (a) { *a = DrawAudit(); a->owner.assign((size_t)w_ * h_, -1); } }
   int w() const { return w_; }
   int h() const { return h_; }

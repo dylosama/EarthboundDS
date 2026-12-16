@@ -2,13 +2,16 @@
 // Surfaces, plays audio through AAudio and forwards input from Java.
 #include <jni.h>
 #include <aaudio/AAudio.h>
+#include <android/choreographer.h>
 #include <android/log.h>
+#include <android/looper.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <mutex>
@@ -31,6 +34,7 @@ std::mutex gLock;                 // guards the engine
 std::mutex gWinLock[2];           // guards each window (0 top, 1 bottom)
 ebt::Engine* gEngine = nullptr;
 ANativeWindow* gWin[2] = {nullptr, nullptr};   // 0 = top (game), 1 = bottom (companion)
+int gWinW[2] = {0, 0}, gWinH[2] = {0, 0};      // physical SurfaceView size in pixels
 std::thread gThread;
 std::atomic<bool> gRun{false}, gPaused{false};
 AAudioStream* gAudio = nullptr;
@@ -137,12 +141,28 @@ void openAudio() {
 }
 
 // Latest finished frame, handed from the emulation thread to the render thread.
-struct Frame { std::vector<uint32_t> px; std::vector<uint8_t> fixed; int sx = 0, sy = 0; int w = 0, h = 0; int64_t vsync = 0; };
+struct Frame {
+  std::vector<uint32_t> px;
+  std::vector<uint8_t> fixed;
+  int sx4 = 0, sy4 = 0;         // quarter-pixel shift for CPU fallback
+  float sx = 0, sy = 0;         // exact 8.8 float shift (SNES pixels)
+  float vx = 0, vy = 0;         // exact camera velocity per 60 Hz tick
+  int w = 0, h = 0;
+  int crt = 0;
+  int mode120 = 0;              // 0 = off (60 Hz), 1 = smooth interpolation, 2 = BFI
+  int64_t vsync = 0;
+};
 std::mutex gFrameLock;
 std::condition_variable gFrameCv;
-Frame gFrame[2];          // released for the screens at the current refresh
-Frame gPending[2];        // emulated during this refresh interval, released at the next
+Frame gFrame[2];          // released for the screens at the current 60 Hz game tick
+Frame gPending[2];        // emulated during this 60 Hz interval, released at the next
 bool gFrameNew = false, gHavePending = false;
+uint64_t gRenderVsCount = 0;   // increments on every Choreographer vsync (60 or 120 Hz)
+int64_t gRenderVsTime = 0;
+int64_t gRenderPeriodNs = 1000000000LL / 60;
+bool gRenderGameTick = false;  // true on 60 Hz game boundary (even refresh at 120 Hz)
+std::atomic<bool> gWant120Hz{true};
+std::atomic<int> gDisplayHz{0};
 std::thread gRenderThread;
 
 // Presenting can block on the compositor (ANativeWindow_lock waits for a free
@@ -167,7 +187,7 @@ void bottomLoop() {
   Frame local;
   std::vector<uint32_t> lastBottom;
   ANativeWindow* lastBottomWin = nullptr;
-  int lastOx = -1, lastOy = -1;
+  int lastOx = -1, lastOy = -1, lastW = 0, lastCrt = -1, lastWinW = 0, lastWinH = 0;
   bool lastDim = false;
   std::vector<uint32_t> dimmed;
   GlPresenter gl;
@@ -185,7 +205,9 @@ void bottomLoop() {
     std::lock_guard<std::mutex> g(gWinLock[1]);
     // The bottom screen often does not change between frames: skip identical ones.
     bool dim = gBottomDim.load();
-    if (gWin[1] == lastBottomWin && local.px == lastBottom && ox == lastOx && oy == lastOy && dim == lastDim) continue;
+    if (gWin[1] == lastBottomWin && local.px == lastBottom && local.w == lastW &&
+        local.crt == lastCrt && gWinW[1] == lastWinW && gWinH[1] == lastWinH &&
+        ox == lastOx && oy == lastOy && dim == lastDim) continue;
     const uint32_t* px = local.px.data();
     if (dim) {   // about a quarter of each colour: roughly 5% of the light
       dimmed.resize(local.px.size());
@@ -195,11 +217,12 @@ void bottomLoop() {
       }
       px = dimmed.data();
     }
-    if (gl.present(1, gWin[1], px, local.w, local.h, 3, nullptr, 0, 0, ox, oy)) { if (gWin[1]) gPresentOk[1]++; }
+    if (gl.present(1, gWin[1], px, local.w, local.h, 3, nullptr, 0, 0, ox, oy, local.crt, gWinW[1], gWinH[1])) { if (gWin[1]) gPresentOk[1]++; }
     else present(1, gWin[1], px, local.w, local.h, 3);
     lastDim = dim;
     lastBottom = local.px;
     lastBottomWin = gWin[1];
+    lastW = local.w; lastCrt = local.crt; lastWinW = gWinW[1]; lastWinH = gWinH[1];
     lastOx = ox; lastOy = oy;
   }
 }
@@ -210,28 +233,152 @@ void renderLoop() {
   gBottomThread = std::thread(bottomLoop);
   Frame local[2];
   GlPresenter gl;
+  uint64_t seenVs = 0;
+  bool needExactHalf = false;
+  bool wasBfi = false, bfiNextBlack = false;
+  bool texDirty = false;
+  int64_t lastTargetNs = 0;
   while (gRun) {
+    bool gotNew = false, gameTick = false;
+    int64_t vsNow = 0, periodNow = 1000000000LL / 60;
     {
       std::unique_lock<std::mutex> f(gFrameLock);
-      gFrameCv.wait_for(f, std::chrono::milliseconds(100), [] { return gFrameNew || !gRun; });
-      if (!gFrameNew) continue;
-      gFrameNew = false;
-      std::swap(local[0], gFrame[0]);
-      std::swap(local[1], gFrame[1]);
+      gFrameCv.wait_for(f, std::chrono::milliseconds(100), [&] {
+        return gRenderVsCount != seenVs || gFrameNew || !gRun;
+      });
+      if (gRenderVsCount == seenVs && !gFrameNew) continue;
+      seenVs = gRenderVsCount;
+      vsNow = gRenderVsTime;
+      periodNow = gRenderPeriodNs;
+      gameTick = gRenderGameTick;
+      if (gFrameNew) {
+        gFrameNew = false;
+        std::swap(local[0], gFrame[0]);
+        std::swap(local[1], gFrame[1]);
+        gotNew = true;
+        texDirty = true;
+      }
     }
-    {
-      std::lock_guard<std::mutex> b(gBottomLock);
-      std::swap(gBottomNext, local[1]);
-      gBottomNew = true;
+    if (gotNew) {
+      {
+        std::lock_guard<std::mutex> b(gBottomLock);
+        std::swap(gBottomNext, local[1]);
+        gBottomNew = true;
+      }
+      gBottomCv.notify_one();
     }
-    gBottomCv.notify_one();
+    if (local[0].px.empty()) continue;
+    // Require a true ~120 Hz panel (6.5 ms .. 9.5 ms refresh period, ~105-153 Hz)
+    // before activating 120 Hz Smooth interpolation or BFI (prevents 30/45 Hz strobe).
+    bool is120 = periodNow >= 6500000LL && periodNow <= 9500000LL;
+    bool bfiMode = is120 && local[0].mode120 == 2;
+    bool smoothMode = is120 && local[0].mode120 == 1;
+    if (!bfiMode) { wasBfi = false; bfiNextBlack = false; }
+    if (!smoothMode) needExactHalf = false;
+    if (!bfiMode && !smoothMode) lastTargetNs = 0;
+
+    // Target T_{k+2} (1.75 refreshes ahead of vsNow) for 120 Hz FIFO swaps so both heavy
+    // CRT frames (~3 ms) and light black frames (~0.1 ms) always finish well before their
+    // assigned scanout and SurfaceFlinger never merges two consecutive swaps.
+    // Bounded to <= 3 refreshes ahead of vsNow so slight period rounding can never drift.
+    auto next120Target = [&]() -> int64_t {
+      if (!vsNow) return 0;
+      int64_t t = vsNow + periodNow * 2 - periodNow / 4;
+      if (lastTargetNs > 0 && t < lastTargetNs + periodNow / 2) {
+        t = std::min(lastTargetNs + periodNow, vsNow + periodNow * 3);
+      }
+      lastTargetNs = t;
+      return t;
+    };
+
+    // Submit AT MOST ONE swap per hardware Vsync so Android BLASTBufferQueue /
+    // SurfaceFlinger never merges two transactions within the same Vsync window.
+    if (bfiMode) {
+      if (!wasBfi) { bfiNextBlack = !gameTick; wasBfi = true; }
+      int64_t targetNs = next120Target();
+      std::lock_guard<std::mutex> g(gWinLock[0]);
+      if (bfiNextBlack) {
+        // Odd 120 Hz refresh: pure black OLED-off frame (8.33 ms).
+        if (gl.presentBlack(0, gWin[0], targetNs, /*swapInterval=*/1) && gWin[0]) gPresentOk[0]++;
+        bfiNextBlack = false;
+      } else {
+        // Even 120 Hz refresh: real game frame (8.33 ms). Upload whenever texDirty is set,
+        // even if gotNew arrived on the preceding black refresh, so video never freezes.
+        auto p0 = std::chrono::steady_clock::now();
+        int tox, toy;
+        screenShift(0, tox, toy);
+        const uint8_t* fixedPtr = local[0].fixed.empty() ? nullptr : local[0].fixed.data();
+        bool usedGl = gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4,
+                                 fixedPtr, local[0].sx, local[0].sy, tox, toy, local[0].crt,
+                                 gWinW[0], gWinH[0], targetNs, /*upload=*/texDirty, /*swapInterval=*/1);
+        if (usedGl) {
+          texDirty = false;
+          if (gWin[0]) gPresentOk[0]++;
+          bfiNextBlack = true;
+        } else {
+          present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, fixedPtr, local[0].sx4, local[0].sy4);
+        }
+        int us = (int)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count();
+        if (us > gPresentMaxUs) gPresentMaxUs = us;
+      }
+      continue;
+    }
+    if (smoothMode) {
+      if (gotNew || (texDirty && !needExactHalf)) {
+        int64_t targetNs = next120Target();
+        std::lock_guard<std::mutex> g(gWinLock[0]);
+        auto p0 = std::chrono::steady_clock::now();
+        int tox, toy;
+        screenShift(0, tox, toy);
+        bool doInterp = (local[0].vx != 0.0f || local[0].vy != 0.0f) && !local[0].fixed.empty();
+        float s1x = doInterp ? (local[0].sx - local[0].vx * 0.5f) : local[0].sx;
+        float s1y = doInterp ? (local[0].sy - local[0].vy * 0.5f) : local[0].sy;
+        const uint8_t* fixedPtr = local[0].fixed.empty() ? nullptr : local[0].fixed.data();
+        bool usedGl = gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4,
+                                 fixedPtr, s1x, s1y, tox, toy, local[0].crt,
+                                 gWinW[0], gWinH[0], targetNs, /*upload=*/texDirty, /*swapInterval=*/1);
+        if (usedGl) {
+          texDirty = false;
+          if (gWin[0]) gPresentOk[0]++;
+          needExactHalf = doInterp;
+        } else {
+          present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, fixedPtr, local[0].sx4, local[0].sy4);
+          needExactHalf = false;
+        }
+        int us = (int)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count();
+        if (us > gPresentMaxUs) gPresentMaxUs = us;
+      } else if (needExactHalf && !gameTick) {
+        int64_t targetNs = next120Target();
+        std::lock_guard<std::mutex> g(gWinLock[0]);
+        int tox, toy;
+        screenShift(0, tox, toy);
+        const uint8_t* fixedPtr = local[0].fixed.empty() ? nullptr : local[0].fixed.data();
+        if (gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4,
+                       fixedPtr, local[0].sx, local[0].sy, tox, toy, local[0].crt,
+                       gWinW[0], gWinH[0], targetNs, /*upload=*/false, /*swapInterval=*/1) && gWin[0]) {
+          gPresentOk[0]++;
+        }
+        needExactHalf = false;
+      }
+      continue;
+    }
+    // 60 Hz path (or 120 Hz mode Off): present once per 60 Hz game frame.
+    if (!gotNew) continue;
     std::lock_guard<std::mutex> g(gWinLock[0]);
     auto p0 = std::chrono::steady_clock::now();
-    // GPU scaling when available (far cheaper), the CPU copy otherwise.
     int tox, toy;
     screenShift(0, tox, toy);
-    if (gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy, tox, toy)) { if (gWin[0]) gPresentOk[0]++; }
-    else present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy);
+    int64_t cadence = is120 ? (periodNow * 2) : periodNow;
+    int64_t targetNs = vsNow ? (vsNow + cadence - 1000000LL) : 0;
+    const uint8_t* fixedPtr = local[0].fixed.empty() ? nullptr : local[0].fixed.data();
+    if (gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4,
+                   fixedPtr, local[0].sx, local[0].sy, tox, toy, local[0].crt,
+                   gWinW[0], gWinH[0], targetNs, /*upload=*/true, /*swapInterval=*/0)) {
+      texDirty = false;
+      if (gWin[0]) gPresentOk[0]++;
+    } else {
+      present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, fixedPtr, local[0].sx4, local[0].sy4);
+    }
     if (local[0].vsync) {   // on time = posted early enough to be shown at the next refresh
       struct timespec ts;
       clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -278,17 +425,120 @@ void screenShift(int which, int& dx, int& dy) {
   dx = kOrbit[k][0]; dy = kOrbit[k][1];
 }
 
-void publish(int i, const uint32_t* src, int w, int h) {
-  Frame& f = gPending[i];
+void fillFrame(Frame& f, const uint32_t* src, int w, int h) {
   f.w = w; f.h = h;
   f.px.assign(src, src + (size_t)w * h);
 }
 
-// Display refreshes, posted from Java's Choreographer (one call per vsync).
+// Display refreshes, posted from a dedicated native AChoreographer thread (or Java fallback).
 std::mutex gVsLock;
 std::condition_variable gVsCv;
 int64_t gVsTime = 0;
+int64_t gVsPeriodNs = 1000000000LL / 60;
+int64_t gVsCandNs = 0;
+int gVsCandCount = 0;
+int64_t gVsAcc = 0;
 uint64_t gVsCount = 0;
+uint64_t gGameTickCount = 0;
+std::thread gVsyncThread;
+std::atomic<bool> gNativeChoreographer{false};
+std::atomic<ALooper*> gVsyncLooper{nullptr};
+
+void handleVsync(int64_t frameTimeNanos) {
+  const int64_t kFrameNs = 1000000000LL / 60;
+  int hz = 0;
+  bool gameTick = false;
+  int64_t periodNow = kFrameNs;
+  uint64_t vsSeq = 0;
+  {
+    std::lock_guard<std::mutex> l(gVsLock);
+    int64_t dt = gVsTime > 0 ? (frameTimeNanos - gVsTime) : kFrameNs;
+    if (dt >= 4000000LL && dt <= 25000000LL) {
+      if (std::llabs(dt - gVsPeriodNs) <= 2500000LL) {
+        gVsPeriodNs = (gVsPeriodNs * 7 + dt) / 8;
+        gVsCandCount = 0;
+      } else {
+        // Require 8 consecutive ticks at a new refresh rate before switching so a single
+        // skipped callback (16.67 ms on a 120 Hz panel) never falsely drops 120 Hz BFI.
+        if (gVsCandCount == 0 || std::llabs(dt - gVsCandNs) > 2500000LL) {
+          gVsCandNs = dt;
+          gVsCandCount = 1;
+        } else {
+          gVsCandNs = (gVsCandNs * 3 + dt) / 4;
+          if (++gVsCandCount >= 8) {
+            gVsPeriodNs = gVsCandNs;
+            gVsCandCount = 0;
+          }
+        }
+      }
+      hz = (int)((1000000000LL + gVsPeriodNs / 2) / gVsPeriodNs);
+    }
+    int64_t step = (dt >= 4000000LL && dt <= 50000000LL) ? dt : kFrameNs;
+    gVsAcc += step;
+    if (gVsAcc >= kFrameNs - 2000000LL) {
+      gVsAcc -= kFrameNs;
+      if (gVsAcc > kFrameNs) gVsAcc = 0;
+      gameTick = true;
+      gGameTickCount++;
+    }
+    gVsTime = frameTimeNanos;
+    gVsCount++;
+    vsSeq = gVsCount;
+    periodNow = gVsPeriodNs;
+  }
+  if (hz > 0) gDisplayHz.store(hz);
+  {
+    std::lock_guard<std::mutex> f(gFrameLock);
+    gRenderVsCount = vsSeq;
+    gRenderVsTime = frameTimeNanos;
+    gRenderPeriodNs = periodNow;
+    gRenderGameTick = gameTick;
+    if (gameTick && gHavePending) {
+      std::swap(gFrame[0], gPending[0]);
+      std::swap(gFrame[1], gPending[1]);
+      gFrame[0].vsync = frameTimeNanos;
+      gHavePending = false;
+      gFrameNew = true;
+    }
+  }
+  gFrameCv.notify_one();
+  if (gameTick) gVsCv.notify_one();
+}
+
+struct NativeVsyncState {
+  AChoreographer* chor = nullptr;
+  bool armed = false;
+};
+
+void onNativeVsync(long frameTimeNanos, void* data) {
+  auto* s = static_cast<NativeVsyncState*>(data);
+  if (!gRun || gPaused) { s->armed = false; return; }
+  AChoreographer_postFrameCallback(s->chor, onNativeVsync, s);
+  handleVsync((int64_t)frameTimeNanos);
+}
+
+void vsyncLoop() {
+  raisePriority();
+  pinToCores(3, 6);
+  ALooper* looper = ALooper_prepare(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS);
+  AChoreographer* chor = AChoreographer_getInstance();
+  if (!looper || !chor) {
+    LOGI("native AChoreographer unavailable, using Java Choreographer");
+    return;
+  }
+  gVsyncLooper.store(looper);
+  gNativeChoreographer.store(true);
+  LOGI("native AChoreographer active");
+  NativeVsyncState st{chor, false};
+  while (gRun) {
+    if (!gPaused && !st.armed) {
+      st.armed = true;
+      AChoreographer_postFrameCallback(chor, onNativeVsync, &st);
+    }
+    ALooper_pollOnce(gPaused ? 50 : 20, nullptr, nullptr, nullptr);
+  }
+  gVsyncLooper.store(nullptr);
+}
 
 // Frame pacing: one game frame per 1/60 s of display time, counted in vsyncs, so
 // every frame is shown for the same number of refreshes (no judder while
@@ -316,46 +566,21 @@ void loop() {
   raisePriority();
   pinToCores(3, 6);
   using clock = std::chrono::steady_clock;
-  const int64_t kFrameNs = 1000000000LL / 60;
   std::vector<int16_t> samples((kFramesPerTick + 16) * 2);
-  int64_t acc = 0, lastVs = 0;
-  uint64_t seen = 0;
+  Frame staged[2];
+  uint64_t seenTick = 0;
   auto statT = clock::now();
   double sumMs = 0, maxMs = 0;
   int statN = 0, statLate = 0;
   while (gRun) {
-    if (gPaused) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); lastVs = 0; continue; }
-    int64_t vs = 0;
+    if (gPaused) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue; }
     {
       std::unique_lock<std::mutex> l(gVsLock);
-      bool got = gVsCv.wait_for(l, std::chrono::milliseconds(50), [&] { return gVsCount != seen || !gRun; });
-      if (got) { seen = gVsCount; vs = gVsTime; }
+      bool got = gVsCv.wait_for(l, std::chrono::milliseconds(50), [&] { return gGameTickCount != seenTick || !gRun; });
+      if (got) seenTick = gGameTickCount;
     }
     if (!gRun) break;
-    if (vs) {
-      int64_t period = lastVs ? vs - lastVs : kFrameNs;
-      lastVs = vs;
-      if (period < 4000000 || period > 50000000) period = kFrameNs;   // ignore glitches and long gaps
-      acc += period;
-      if (acc < kFrameNs - 2000000) continue;   // 120 Hz panel: every other refresh
-      acc -= kFrameNs;
-      if (acc > kFrameNs) acc = 0;
-    }
-    // (no vsync for 50 ms, e.g. screen off: just keep going at about 60 Hz)
-    // Pipeline: at each refresh, first hand the frame emulated during the last interval
-    // to the screens, then emulate the next one. Copying and emulating then each have a
-    // whole refresh to themselves (one frame of extra latency, about 16 ms).
-    {
-      std::lock_guard<std::mutex> f(gFrameLock);
-      if (gHavePending) {
-        std::swap(gFrame[0], gPending[0]);
-        std::swap(gFrame[1], gPending[1]);
-        gFrame[0].vsync = vs;
-        gHavePending = false;
-        gFrameNew = true;
-      }
-    }
-    gFrameCv.notify_one();
+    // (no vsync for 50 ms, e.g. screen off: just keep going at about 20 Hz)
     auto t0 = clock::now();
     int n = kFramesPerTick;
     // Headphones unplugged or a Bluetooth headset gone: the stream is disconnected for good,
@@ -396,6 +621,7 @@ void loop() {
         }
       }
       auto f0 = clock::now();
+      gEngine->ui().setDisplayHz(gDisplayHz.load());
       gEngine->runFrame();
       gGameFrames++;
       if (int h = gEngine->ui().takeHaptic()) {   // the app plays the strongest one waiting
@@ -408,14 +634,28 @@ void loop() {
       { std::string j = gEngine->takeJudderNote(); if (!j.empty()) LOGI("%s", j.c_str()); }
       frameMs = frameMs * 0.8 + ms(f0) * 0.2;
       gEngine->audio(samples.data(), n);
-      std::lock_guard<std::mutex> f(gFrameLock);
-      publish(0, gEngine->topPixels(), gEngine->topW(), gEngine->topH());
-    gPending[0].sx = gEngine->topShiftX4(); gPending[0].sy = gEngine->topShiftY4();
-    if (gPending[0].sx || gPending[0].sy)
-      gPending[0].fixed.assign(gEngine->topFixed(), gEngine->topFixed() + (size_t)gEngine->topW() * gEngine->topH());
-      publish(1, gEngine->bottomPixels(), gEngine->bottomW(), gEngine->bottomH());
-      gHavePending = true;
+      // Copy frame data into thread-local staging buffers so gFrameLock is held only
+      // for pointer swaps (< 1 us) and never stalls the vsync callback.
+      fillFrame(staged[0], gEngine->topPixels(), gEngine->topW(), gEngine->topH());
+      staged[0].sx4 = gEngine->topShiftX4(); staged[0].sy4 = gEngine->topShiftY4();
+      staged[0].sx = gEngine->topShiftX();   staged[0].sy = gEngine->topShiftY();
+      staged[0].vx = gEngine->topVelX();     staged[0].vy = gEngine->topVelY();
+      staged[0].crt = gEngine->crtMode();
+      staged[0].mode120 = gEngine->mode120();
+      gWant120Hz.store(gEngine->want120Hz());
+      if (staged[0].sx != 0.0f || staged[0].sy != 0.0f || staged[0].vx != 0.0f || staged[0].vy != 0.0f)
+        staged[0].fixed.assign(gEngine->topFixed(), gEngine->topFixed() + (size_t)gEngine->topW() * gEngine->topH());
+      else
+        staged[0].fixed.clear();
+      fillFrame(staged[1], gEngine->bottomPixels(), gEngine->bottomW(), gEngine->bottomH());
+      staged[1].crt = gEngine->bottomCrt() ? 1 : 0;
       noteMotion(gEngine->topPixels(), gEngine->topW(), gEngine->topH());
+    }
+    {
+      std::lock_guard<std::mutex> f(gFrameLock);
+      std::swap(gPending[0], staged[0]);
+      std::swap(gPending[1], staged[1]);
+      gHavePending = true;
     }
     if (audioOn) {
       aaudio_result_t r = AAudioStream_write(gAudio, samples.data(), n, 0);   // never block the video clock
@@ -453,12 +693,14 @@ JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_start(JNIEnv* env, jclass,
     std::lock_guard<std::mutex> g(gLock);
     if (!gEngine) gEngine = new ebt::Engine();
     ok = !data.empty() && gEngine->loadRom(data.data(), data.size(), dir);
+    if (ok) gWant120Hz.store(gEngine->want120Hz());
   }
   env->ReleaseStringUTFChars(jrom, rom);
   env->ReleaseStringUTFChars(jdir, dir);
   if (ok && !gRun) {
     openAudio();
     gRun = true;
+    gVsyncThread = std::thread(vsyncLoop);
     gThread = std::thread(loop);
     gRenderThread = std::thread(renderLoop);
   }
@@ -466,12 +708,14 @@ JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_start(JNIEnv* env, jclass,
   return ok;
 }
 
-JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setSurface(JNIEnv* env, jclass, jint which, jobject surface) {
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setSurface(JNIEnv* env, jclass, jint which, jobject surface, jint w, jint h) {
   if (which < 0 || which > 1) return;
   std::lock_guard<std::mutex> g(gWinLock[which]);
   if (gWin[which]) { ANativeWindow_release(gWin[which]); gWin[which] = nullptr; }
   if (surface) gWin[which] = ANativeWindow_fromSurface(env, surface);
-  LOGI("setSurface %d -> %p", which, (void*)gWin[which]);
+  gWinW[which] = w;
+  gWinH[which] = h;
+  LOGI("setSurface %d -> %p (%dx%d)", which, (void*)gWin[which], (int)w, (int)h);
 }
 
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_button(JNIEnv*, jclass, jint button, jboolean down) {
@@ -496,6 +740,9 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_uiAction(JNIEnv*, jclass, jint
 
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setPaused(JNIEnv*, jclass, jboolean paused) {
   gPaused = paused;
+  if (!paused) {
+    if (ALooper* l = gVsyncLooper.load()) ALooper_wake(l);
+  }
   std::lock_guard<std::mutex> g(gLock);
   if (gEngine && paused) gEngine->suspend();
   if (gAudio) { if (paused) AAudioStream_requestPause(gAudio); else AAudioStream_requestStart(gAudio); }
@@ -543,8 +790,11 @@ JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_loadState(JNIEnv* env, jcl
 }
 
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_vsync(JNIEnv*, jclass, jlong frameTimeNanos) {
-  { std::lock_guard<std::mutex> l(gVsLock); gVsTime = frameTimeNanos; gVsCount++; }
-  gVsCv.notify_one();
+  if (!gNativeChoreographer.load()) handleVsync(frameTimeNanos);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_want120Hz(JNIEnv*, jclass) {
+  return gWant120Hz.load();
 }
 
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setBottomDim(JNIEnv*, jclass, jboolean on) {
@@ -663,7 +913,11 @@ JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_stillSeconds(JNIEnv*, jclass) 
 
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_topWidth(JNIEnv*, jclass) { return gEngine ? gEngine->topW() : 256; }
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_topHeight(JNIEnv*, jclass) { return gEngine ? gEngine->topH() : 224; }
-JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_bottomWidth(JNIEnv*, jclass) { return ebt::kBottomW; }
-JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_bottomHeight(JNIEnv*, jclass) { return ebt::kBottomH; }
+JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_bottomWidth(JNIEnv*, jclass) { return gEngine ? gEngine->bottomW() : ebt::kBottomW; }
+JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_bottomHeight(JNIEnv*, jclass) { return gEngine ? gEngine->bottomH() : ebt::kBottomH; }
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setBottomWidth(JNIEnv*, jclass, jint w) {
+  std::lock_guard<std::mutex> g(gLock);
+  if (gEngine) gEngine->setBottomWidth(w);
+}
 
 }  // extern "C"

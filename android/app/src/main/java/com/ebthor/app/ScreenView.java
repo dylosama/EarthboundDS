@@ -9,8 +9,10 @@ import android.widget.FrameLayout;
 
 /** A letterboxed SurfaceView bound to one of the engine's two screens. */
 final class ScreenView extends FrameLayout implements SurfaceHolder.Callback {
-    private final int which, srcW, srcH;
+    private final int which, srcH;
+    private int srcW;
     private final SurfaceView surface;
+    private float preferredHz;
 
     ScreenView(Context ctx, int which, int srcW, int srcH) {
         super(ctx);
@@ -24,9 +26,34 @@ final class ScreenView extends FrameLayout implements SurfaceHolder.Callback {
         if (which == 1) surface.setOnTouchListener((v, e) -> { forwardTouch(e); return true; });
     }
 
+    void setPreferredFrameRate(float hz) {
+        preferredHz = hz;
+        applyFrameRate(surface.getHolder().getSurface());
+    }
+
+    private void applyFrameRate(android.view.Surface s) {
+        if (s == null || !s.isValid() || preferredHz <= 0f) return;
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            s.setFrameRate(preferredHz, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    android.view.Surface.CHANGE_FRAME_RATE_ALWAYS);
+        } else if (android.os.Build.VERSION.SDK_INT >= 30) {
+            s.setFrameRate(preferredHz, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+        }
+    }
+
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
         if (w == 0 || h == 0) return;
+        // Bottom companion screen expands horizontally to match wider secondary displays
+        // (e.g. 480x360 for 4:3 on Retroid Pocket Duo; stays 412x360 on AYN Thor).
+        if (which == 1) {
+            int bw = Math.round((float) srcH * w / h);
+            bw = Math.max(412, Math.min(540, bw)) & ~1;
+            if (bw != srcW) {
+                srcW = bw;
+                Native.setBottomWidth(bw);
+            }
+        }
         // Largest size with the source aspect ratio that fits.
         int vw = w, vh = (int) ((long) w * srcH / srcW);
         if (vh > h) { vh = h; vw = (int) ((long) h * srcW / srcH); }
@@ -67,7 +94,10 @@ final class ScreenView extends FrameLayout implements SurfaceHolder.Callback {
         Native.touch(x, y, a);
     }
 
-    @Override public void surfaceCreated(SurfaceHolder h) {}
-    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { Native.setSurface(which, h.getSurface()); }
-    @Override public void surfaceDestroyed(SurfaceHolder h) { Native.setSurface(which, null); }
+    @Override public void surfaceCreated(SurfaceHolder h) { applyFrameRate(h.getSurface()); }
+    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {
+        applyFrameRate(h.getSurface());
+        Native.setSurface(which, h.getSurface(), w, hh);
+    }
+    @Override public void surfaceDestroyed(SurfaceHolder h) { Native.setSurface(which, null, 0, 0); }
 }

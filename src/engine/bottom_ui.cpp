@@ -285,16 +285,18 @@ void BottomUI::drawKeyboard(Canvas& c, uint64_t frame) {
   }
   if (!lim && blink) c.fill(nx + 2, ny + 4, 3, 24, kCursor);
 
-  // keys
+  // keys (centred when the bottom canvas is wider than 412, e.g. 480x360 on 4:3 screens)
   const auto& ks = keys();
+  int ox = (c.w() - kBottomW) / 2;
   for (size_t i = 0; i < ks.size(); i++) {
     const KeyDef& k = ks[i];
+    int kx = k.x + ox;
     bool atCursor = k.kind == KCase ? (entry_.curY == 4 && (entry_.curX == 0 || entry_.curX == 7))
                                     : (entry_.curX == k.gx && entry_.curY == k.gy);
     bool pressed = (int)i == pressedKey_ && pressedTimer_ > 0;
     uint32_t bg = pressed ? kWinBorder : atCursor ? kWinHi : kWin;
     uint32_t fg = pressed ? kWin : kWinText;
-    c.panel(k.x, k.y, k.w, k.h, bg, atCursor ? kCursor : kWinBorder);
+    c.panel(kx, k.y, k.w, k.h, bg, atCursor ? kCursor : kWinBorder);
     std::string label;
     int scale = 1;
     switch (k.kind) {
@@ -306,9 +308,9 @@ void BottomUI::drawKeyboard(Canvas& c, uint64_t frame) {
     }
     int lw = c.textWidth(label, scale);
     int ly = k.y + (k.h - 16 * scale) / 2 + (scale == 2 ? 1 : 0);
-    c.text(k.x + (k.w - lw) / 2, ly, label, fg, scale);
-    if (k.kind == KChar && k.code == 0x50) c.fill(k.x + 8, k.y + k.h - 9, k.w - 16, 2, fg);   // space bar mark
-    hit(k.x, k.y, k.w, k.h, HKey, (int)i);
+    c.text(kx + (k.w - lw) / 2, ly, label, fg, scale);
+    if (k.kind == KChar && k.code == 0x50) c.fill(kx + 8, k.y + k.h - 9, k.w - 16, 2, fg);   // space bar mark
+    hit(kx, k.y, k.w, k.h, HKey, (int)i);
   }
   if (pressedTimer_ > 0) pressedTimer_--;
 }
@@ -3284,7 +3286,8 @@ void BottomUI::drawJournal(Canvas& c, int y) {
   button(240, 52, "Erase", jInk_ == 3, 13);
   button(296, 50, "Undo", false, 20);
   bool armed = now_ < jClearArm_;
-  button(350, c.w() - 352, armed ? "Sure?" : "Clear", armed, 21);
+  int clearW = 60;
+  button(c.w() - 2 - clearW, clearW, armed ? "Sure?" : "Clear", armed, 21);
   paperX_ = 2; paperY_ = y + 26; paperW_ = c.w() - 4; paperH_ = c.h() - paperY_ - 2;
   if (paperOf_ != jPage_ || (int)paper_.size() != paperW_ * paperH_) paperRebuild();
   c.picture(paper_.data(), paperW_, paperH_, paperX_, paperY_);
@@ -3596,34 +3599,61 @@ void BottomUI::drawSettings(Canvas& c) {
     return;
   }
   c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
-  struct Opt { bool* v; const char* name; const char* desc; } opts[] = {
-      {&settings_.smooth, "Smooth scrolling", "Glides the camera between pixels as you walk."},
-      {&settings_.wide, "Widescreen", "More world on the top screen (from next start)."},
-      {&settings_.battleUi, "Touch battles", "Commands, enemies and HP on this screen."},
-      {&settings_.battleHideTop, "Clean battle view", "Hide the top command window in battles."},
-      {&settings_.popups, "Mission pop-ups", "Announce new and finished missions."},
-      {&settings_.modernControls, "Modern controls", "Start menu, A talk, B run, Y bike (see Controls)."},
-      {&settings_.menus, "Touch menus", "Game menus as buttons on this screen."},
-      {&settings_.haptics, "Tap feedback", "A click and a buzz on taps; a buzz on hits and wins."},
-      {&settings_.tabsBottom, "Tabs at the bottom", "These tabs along the lower edge."},
-      {&settings_.mapFog, "Map fog", "The map fills in as you explore. Off: all of it."},
+  int panelHz = displayHz_.load();
+  std::string mode120Name = panelHz > 0 ? fmt("120 Hz mode (%d Hz)", panelHz) : std::string("120 Hz mode");
+  struct Opt { bool* v; int kind; const char* name; const char* desc; } opts[] = {
+      {&settings_.smooth, HToggle, "Smooth scrolling", "Glides the camera between pixels as you walk."},
+      {nullptr, HMode120, mode120Name.c_str(), "Smooth: 120 fps scroll. BFI: black frames for CRT motion clarity."},
+      {&settings_.wide, HToggle, "Widescreen", "More world on the top screen (from next start)."},
+      {nullptr, HCrt, "CRT shader", "CRT-Lottes scanlines and shadow mask."},
+      {&settings_.bottomCrt, HToggle, "Bottom CRT", "Subtle flat CRT scanlines and mask on this screen."},
+      {&settings_.battleUi, HToggle, "Touch battles", "Commands, enemies and HP on this screen."},
+      {&settings_.battleHideTop, HToggle, "Clean battle view", "Hide the top command window in battles."},
+      {&settings_.popups, HToggle, "Mission pop-ups", "Announce new and finished missions."},
+      {&settings_.modernControls, HToggle, "Modern controls", "Start menu, A talk, B run, Y bike (see Controls)."},
+      {&settings_.menus, HToggle, "Touch menus", "Game menus as buttons on this screen."},
+      {&settings_.haptics, HToggle, "Tap feedback", "A click and a buzz on taps; a buzz on hits and wins."},
+      {&settings_.tabsBottom, HToggle, "Tabs at the bottom", "These tabs along the lower edge."},
+      {&settings_.mapFog, HToggle, "Map fog", "The map fills in as you explore. Off: all of it."},
   };
-  int y = top + 6;
+  const int listTop = top + 4, bottom = c.h() - 4;
+  c.setClip(0, listTop, c.w(), bottom);
+  int y = listTop + 2 - optScroll_;
+  int toggleIdx = 0;
   for (int i = 0; i < (int)(sizeof opts / sizeof opts[0]); i++) {
     const Opt& o = opts[i];
     int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
-    int h = 13 + lines * 13;   // ten fit with their switches
-    c.panel(6, y, c.w() - 12, h, col::bg2, col::dim);
-    c.text(14, y, o.name, col::text);
-    c.textWrap(14, y + 12, c.w() - 110, o.desc, col::dim);
-    // switch
-    int sx = c.w() - 70, sy = y + (h - 22) / 2;
-    c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
-    c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
-    c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
-    hit(6, y, c.w() - 12, h, HToggle, i);
+    int h = 13 + lines * 13;
+    int tidx = o.v ? toggleIdx++ : -1;
+    if (y + h >= listTop && y <= bottom) {
+      c.panel(6, y, c.w() - 12, h, col::bg2, col::dim);
+      c.text(14, y, o.name, col::text);
+      c.textWrap(14, y + 12, c.w() - 110, o.desc, col::dim);
+      if (o.v) {
+        int sx = c.w() - 70, sy = y + (h - 22) / 2;
+        c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
+        c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
+        c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
+      } else {
+        static const char* kCrtNames[3] = {"Off", "Curved", "Flat"};
+        static const char* k120Names[3] = {"Off", "Smooth", "BFI"};
+        int raw = o.kind == HCrt ? settings_.crt : settings_.mode120;
+        int mode = raw >= 0 && raw <= 2 ? raw : 0;
+        bool on = mode != 0;
+        int sw = 58, sx = c.w() - 16 - sw, sy = y + (h - 22) / 2;
+        c.panel(sx, sy, sw, 22, on ? 0x2f6b3a : col::barBg, on ? col::ok : col::dim);
+        const char* lbl = (o.kind == HCrt ? kCrtNames : k120Names)[mode];
+        c.text(sx + (sw - c.textWidth(lbl)) / 2, sy + 4, lbl, col::text);
+      }
+      int hy = std::max(y, listTop);
+      if (std::min(y + h, bottom) > hy)
+        hit(6, hy, c.w() - 12, std::min(y + h, bottom) - hy, o.kind, tidx);
+    }
     y += h + 2;
   }
+  c.resetClip();
+  optMax_ = std::max(0, y + optScroll_ - bottom);
+  optScroll_ = std::clamp(optScroll_, 0, optMax_);
 }
 
 // Jeff's toolbox (a cheat): the broken items waiting in Escargo Express storage, the IQ
@@ -3778,6 +3808,7 @@ void BottomUI::drawAchievements(Canvas& c, int top) {
 }
 
 int* BottomUI::scrollVar() {
+  if (tab_ == TabSettings && settingsPage_ == 0) return &optScroll_;
   if (tab_ == TabSettings && settingsPage_ == 3) return &raScroll_;
   if (tab_ == TabSettings && settingsPage_ == 2) return &cheatScroll_;
   if (tab_ == TabAdventure) return advPage_ == 0 ? &advScroll_ : advPage_ == 1 && photoOpen_ < 0 ? &albumScroll_ : nullptr;
@@ -3888,11 +3919,22 @@ void BottomUI::tap(int x, int y) {
       case HItemCell: itemSel_ = itemSel_ == h.arg ? 0 : h.arg; break;
       case HFoe: foeTap_ = h.arg; pressedTimer_ = 6; break;
       case HToggle: {
-        bool* v[10] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus, &settings_.haptics, &settings_.tabsBottom, &settings_.mapFog};
-        if (h.arg >= 0 && h.arg < 10) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
-        if (h.arg == 7 && settings_.haptics) haptic(HapClick);   // just turned on: a taste of it
+        bool* v[11] = {&settings_.smooth, &settings_.wide, &settings_.bottomCrt, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus, &settings_.haptics, &settings_.tabsBottom, &settings_.mapFog};
+        if (h.arg >= 0 && h.arg < 11) {
+          *v[h.arg] = !*v[h.arg];
+          settingsChanged_ = true;
+          if (v[h.arg] == &settings_.haptics && settings_.haptics) haptic(HapClick);   // just turned on: a taste of it
+        }
         break;
       }
+      case HCrt:
+        settings_.crt = (settings_.crt + 1) % 3;
+        settingsChanged_ = true;
+        break;
+      case HMode120:
+        settings_.mode120 = (settings_.mode120 + 1) % 3;
+        settingsChanged_ = true;
+        break;
       case HCheat: {
         bool* v[6] = {&settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater, &settings_.cheatToolbox, &settings_.cheatNoDadCall, &settings_.cheatTeleport};
         if (h.arg >= 0 && h.arg < 6) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
