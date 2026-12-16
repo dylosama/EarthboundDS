@@ -268,6 +268,8 @@ bool GlPresenter::presentBlack(int which, ANativeWindow* win, int64_t presentNs,
     swapInt_[which] = swapInterval;
   }
   glViewport(0, 0, surfW_[which], surfH_[which]);
+  const GLenum discardColor = GL_COLOR;
+  glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &discardColor);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
   if (which == 0 && eglPresentTime_ && presentNs > 0)

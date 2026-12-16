@@ -183,7 +183,9 @@ std::thread gBottomThread;
 std::atomic<bool> gBottomDim{false};
 
 void bottomLoop() {
-  pinToCores(3, 6);
+  // Keep companion updates on efficiency cores so performance cores stay dedicated
+  // to emulation, native AChoreographer vsync, and 120 Hz top-screen presentation.
+  pinToCores(0, 2);
   Frame local;
   std::vector<uint32_t> lastBottom;
   ANativeWindow* lastBottomWin = nullptr;
@@ -231,13 +233,23 @@ void renderLoop() {
   raisePriority();
   pinToCores(3, 6);
   gBottomThread = std::thread(bottomLoop);
-  Frame local[2];
+  Frame local[2], stagedBottom;
   GlPresenter gl;
   uint64_t seenVs = 0;
   bool needExactHalf = false;
   bool wasBfi = false, bfiNextBlack = false;
-  bool texDirty = false;
+  bool texDirty = false, bottomPending = false;
   int64_t lastTargetNs = 0;
+  auto flushBottom = [&]() {
+    if (!bottomPending) return;
+    {
+      std::lock_guard<std::mutex> b(gBottomLock);
+      std::swap(gBottomNext, stagedBottom);
+      gBottomNew = true;
+    }
+    bottomPending = false;
+    gBottomCv.notify_one();
+  };
   while (gRun) {
     bool gotNew = false, gameTick = false;
     int64_t vsNow = 0, periodNow = 1000000000LL / 60;
@@ -260,20 +272,16 @@ void renderLoop() {
       }
     }
     if (gotNew) {
-      {
-        std::lock_guard<std::mutex> b(gBottomLock);
-        std::swap(gBottomNext, local[1]);
-        gBottomNew = true;
-      }
-      gBottomCv.notify_one();
+      std::swap(stagedBottom, local[1]);
+      bottomPending = true;
     }
-    if (local[0].px.empty()) continue;
+    if (local[0].px.empty()) { flushBottom(); continue; }
     // Require a true ~120 Hz panel (6.5 ms .. 9.5 ms refresh period, ~105-153 Hz)
     // before activating 120 Hz Smooth interpolation or BFI (prevents 30/45 Hz strobe).
     bool is120 = periodNow >= 6500000LL && periodNow <= 9500000LL;
     bool bfiMode = is120 && local[0].mode120 == 2;
     bool smoothMode = is120 && local[0].mode120 == 1;
-    if (!bfiMode) { wasBfi = false; bfiNextBlack = false; }
+    if (!bfiMode) { wasBfi = false; bfiNextBlack = false; flushBottom(); }
     if (!smoothMode) needExactHalf = false;
     if (!bfiMode && !smoothMode) lastTargetNs = 0;
 
@@ -296,14 +304,20 @@ void renderLoop() {
     if (bfiMode) {
       if (!wasBfi) { bfiNextBlack = !gameTick; wasBfi = true; }
       int64_t targetNs = next120Target();
-      std::lock_guard<std::mutex> g(gWinLock[0]);
       if (bfiNextBlack) {
         // Odd 120 Hz refresh: pure black OLED-off frame (8.33 ms).
-        if (gl.presentBlack(0, gWin[0], targetNs, /*swapInterval=*/1) && gWin[0]) gPresentOk[0]++;
+        {
+          std::lock_guard<std::mutex> g(gWinLock[0]);
+          if (gl.presentBlack(0, gWin[0], targetNs, /*swapInterval=*/1) && gWin[0]) gPresentOk[0]++;
+        }
         bfiNextBlack = false;
+        // Stagger bottom-screen GPU/compositor work onto the lightweight black tick so it
+        // never contends with the top screen's CRT shader pass on the real frame tick.
+        flushBottom();
       } else {
         // Even 120 Hz refresh: real game frame (8.33 ms). Upload whenever texDirty is set,
         // even if gotNew arrived on the preceding black refresh, so video never freezes.
+        std::lock_guard<std::mutex> g(gWinLock[0]);
         auto p0 = std::chrono::steady_clock::now();
         int tox, toy;
         screenShift(0, tox, toy);
