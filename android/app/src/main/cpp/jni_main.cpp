@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <fstream>
 #include <mutex>
 #include <string>
@@ -159,6 +160,7 @@ Frame gPending[2];        // emulated during this 60 Hz interval, released at th
 bool gFrameNew = false, gHavePending = false;
 uint64_t gRenderVsCount = 0;   // increments on every Choreographer vsync (60 or 120 Hz)
 int64_t gRenderVsTime = 0;
+int64_t gRenderExpectedNs = 0; // exact SurfaceFlinger expected scanout time (API 33+, 0 = estimate)
 int64_t gRenderPeriodNs = 1000000000LL / 60;
 bool gRenderGameTick = false;  // true on 60 Hz game boundary (even refresh at 120 Hz)
 std::atomic<bool> gWant120Hz{true};
@@ -252,7 +254,7 @@ void renderLoop() {
   };
   while (gRun) {
     bool gotNew = false, gameTick = false;
-    int64_t vsNow = 0, periodNow = 1000000000LL / 60;
+    int64_t vsNow = 0, expectedNow = 0, periodNow = 1000000000LL / 60;
     {
       std::unique_lock<std::mutex> f(gFrameLock);
       gFrameCv.wait_for(f, std::chrono::milliseconds(100), [&] {
@@ -261,6 +263,7 @@ void renderLoop() {
       if (gRenderVsCount == seenVs && !gFrameNew) continue;
       seenVs = gRenderVsCount;
       vsNow = gRenderVsTime;
+      expectedNow = gRenderExpectedNs;
       periodNow = gRenderPeriodNs;
       gameTick = gRenderGameTick;
       if (gFrameNew) {
@@ -285,15 +288,17 @@ void renderLoop() {
     if (!smoothMode) needExactHalf = false;
     if (!bfiMode && !smoothMode) lastTargetNs = 0;
 
-    // Target T_{k+2} (1.75 refreshes ahead of vsNow) for 120 Hz FIFO swaps so both heavy
-    // CRT frames (~3 ms) and light black frames (~0.1 ms) always finish well before their
-    // assigned scanout and SurfaceFlinger never merges two consecutive swaps.
-    // Bounded to <= 3 refreshes ahead of vsNow so slight period rounding can never drift.
+    // On Android 13+ (API 33+), use SurfaceFlinger's exact preferred expectedPresentationTime
+    // minus quarter-period (~2.1 ms) so every swap lands dead-center in SurfaceFlinger's latch
+    // window without over-queuing a 3-buffer SurfaceView. Fall back to T_{k+2} on older APIs.
     auto next120Target = [&]() -> int64_t {
-      if (!vsNow) return 0;
-      int64_t t = vsNow + periodNow * 2 - periodNow / 4;
+      int64_t t = 0;
+      if (expectedNow > 0) t = expectedNow - periodNow / 4;
+      else if (vsNow > 0) t = vsNow + periodNow * 2 - periodNow / 4;
+      else return 0;
       if (lastTargetNs > 0 && t < lastTargetNs + periodNow / 2) {
-        t = std::min(lastTargetNs + periodNow, vsNow + periodNow * 3);
+        int64_t cap = expectedNow > 0 ? (expectedNow + periodNow) : (vsNow + periodNow * 3);
+        t = std::min(lastTargetNs + periodNow, cap);
       }
       lastTargetNs = t;
       return t;
@@ -457,17 +462,23 @@ uint64_t gGameTickCount = 0;
 std::thread gVsyncThread;
 std::atomic<bool> gNativeChoreographer{false};
 std::atomic<ALooper*> gVsyncLooper{nullptr};
+std::atomic<int64_t> gHwPeriodNs{0};   // exact hardware refresh period from API 30+ callback
 
-void handleVsync(int64_t frameTimeNanos) {
+void handleVsync(int64_t frameTimeNanos, int64_t expectedPresentNs = 0) {
   const int64_t kFrameNs = 1000000000LL / 60;
   int hz = 0;
   bool gameTick = false;
   int64_t periodNow = kFrameNs;
   uint64_t vsSeq = 0;
+  int64_t hwPeriod = gHwPeriodNs.load();
   {
     std::lock_guard<std::mutex> l(gVsLock);
     int64_t dt = gVsTime > 0 ? (frameTimeNanos - gVsTime) : kFrameNs;
-    if (dt >= 4000000LL && dt <= 25000000LL) {
+    if (hwPeriod >= 4000000LL && hwPeriod <= 25000000LL) {
+      gVsPeriodNs = hwPeriod;
+      gVsCandCount = 0;
+      hz = (int)((1000000000LL + hwPeriod / 2) / hwPeriod);
+    } else if (dt >= 4000000LL && dt <= 25000000LL) {
       if (std::llabs(dt - gVsPeriodNs) <= 2500000LL) {
         gVsPeriodNs = (gVsPeriodNs * 7 + dt) / 8;
         gVsCandCount = 0;
@@ -505,6 +516,7 @@ void handleVsync(int64_t frameTimeNanos) {
     std::lock_guard<std::mutex> f(gFrameLock);
     gRenderVsCount = vsSeq;
     gRenderVsTime = frameTimeNanos;
+    gRenderExpectedNs = expectedPresentNs;
     gRenderPeriodNs = periodNow;
     gRenderGameTick = gameTick;
     if (gameTick && gHavePending) {
@@ -519,16 +531,57 @@ void handleVsync(int64_t frameTimeNanos) {
   if (gameTick) gVsCv.notify_one();
 }
 
+// Runtime-resolved API 30+/33+ AChoreographer entry points (keeps minSdk 26 compatible).
+struct ChorApi {
+  using PostVsyncFn = void (*)(AChoreographer*, AChoreographer_vsyncCallback, void*);
+  using RegRefreshFn = void (*)(AChoreographer*, AChoreographer_refreshRateCallback, void*);
+  using FrameTimeFn = int64_t (*)(const AChoreographerFrameCallbackData*);
+  using LenFn = size_t (*)(const AChoreographerFrameCallbackData*);
+  using PrefFn = size_t (*)(const AChoreographerFrameCallbackData*);
+  using ExpPresentFn = int64_t (*)(const AChoreographerFrameCallbackData*, size_t);
+  PostVsyncFn postVsync = nullptr;
+  RegRefreshFn regRefresh = nullptr;
+  FrameTimeFn frameTime = nullptr;
+  LenFn timelinesLen = nullptr;
+  PrefFn prefIdx = nullptr;
+  ExpPresentFn expectedPresent = nullptr;
+  bool hasVsync33() const { return postVsync && frameTime && timelinesLen && prefIdx && expectedPresent; }
+};
+
 struct NativeVsyncState {
   AChoreographer* chor = nullptr;
+  ChorApi api;
   bool armed = false;
 };
+
+void onNativeRefreshRate(int64_t vsyncPeriodNanos, void*) {
+  if (vsyncPeriodNanos >= 4000000LL && vsyncPeriodNanos <= 25000000LL) {
+    gHwPeriodNs.store(vsyncPeriodNanos);
+    gDisplayHz.store((int)((1000000000LL + vsyncPeriodNanos / 2) / vsyncPeriodNanos));
+    LOGI("native refresh rate callback: %.2f Hz (%.3f ms)", 1e9 / (double)vsyncPeriodNanos, vsyncPeriodNanos / 1e6);
+  }
+}
+
+void onNativeVsync33(const AChoreographerFrameCallbackData* data, void* ctx) {
+  auto* s = static_cast<NativeVsyncState*>(ctx);
+  if (!gRun || gPaused) { s->armed = false; return; }
+  s->api.postVsync(s->chor, onNativeVsync33, s);
+  int64_t ft = s->api.frameTime(data);
+  int64_t expNs = 0;
+  size_t n = s->api.timelinesLen(data);
+  if (n > 0) {
+    size_t idx = s->api.prefIdx(data);
+    if (idx >= n) idx = 0;
+    expNs = s->api.expectedPresent(data, idx);
+  }
+  handleVsync(ft, expNs);
+}
 
 void onNativeVsync(long frameTimeNanos, void* data) {
   auto* s = static_cast<NativeVsyncState*>(data);
   if (!gRun || gPaused) { s->armed = false; return; }
   AChoreographer_postFrameCallback(s->chor, onNativeVsync, s);
-  handleVsync((int64_t)frameTimeNanos);
+  handleVsync((int64_t)frameTimeNanos, 0);
 }
 
 void vsyncLoop() {
@@ -540,14 +593,25 @@ void vsyncLoop() {
     LOGI("native AChoreographer unavailable, using Java Choreographer");
     return;
   }
+  NativeVsyncState st{chor, {}, false};
+  if (void* lib = dlopen("libandroid.so", RTLD_NOLOAD)) {
+    st.api.postVsync = reinterpret_cast<ChorApi::PostVsyncFn>(dlsym(lib, "AChoreographer_postVsyncCallback"));
+    st.api.regRefresh = reinterpret_cast<ChorApi::RegRefreshFn>(dlsym(lib, "AChoreographer_registerRefreshRateCallback"));
+    st.api.frameTime = reinterpret_cast<ChorApi::FrameTimeFn>(dlsym(lib, "AChoreographerFrameCallbackData_getFrameTimeNanos"));
+    st.api.timelinesLen = reinterpret_cast<ChorApi::LenFn>(dlsym(lib, "AChoreographerFrameCallbackData_getFrameTimelinesLength"));
+    st.api.prefIdx = reinterpret_cast<ChorApi::PrefFn>(dlsym(lib, "AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex"));
+    st.api.expectedPresent = reinterpret_cast<ChorApi::ExpPresentFn>(dlsym(lib, "AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos"));
+  }
+  if (st.api.regRefresh) st.api.regRefresh(chor, onNativeRefreshRate, nullptr);
   gVsyncLooper.store(looper);
   gNativeChoreographer.store(true);
-  LOGI("native AChoreographer active");
-  NativeVsyncState st{chor, false};
+  LOGI("native AChoreographer active (vsync33 %s, refreshCb %s)",
+       st.api.hasVsync33() ? "yes" : "no", st.api.regRefresh ? "yes" : "no");
   while (gRun) {
     if (!gPaused && !st.armed) {
       st.armed = true;
-      AChoreographer_postFrameCallback(chor, onNativeVsync, &st);
+      if (st.api.hasVsync33()) st.api.postVsync(chor, onNativeVsync33, &st);
+      else AChoreographer_postFrameCallback(chor, onNativeVsync, &st);
     }
     ALooper_pollOnce(gPaused ? 50 : 20, nullptr, nullptr, nullptr);
   }
