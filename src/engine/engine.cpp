@@ -1,5 +1,6 @@
 #include "engine.h"
 
+#include <algorithm>
 #include <ctime>
 #include "areas.h"
 #include "battlecmd_default.h"
@@ -47,6 +48,7 @@ static Settings readSettings(const std::string& path) {
   while (f >> k >> v) {
     if (k == "smooth") s.smooth = v;
     else if (k == "wide") s.wide = v;
+    else if (k == "crt") s.crt = v < 0 ? 0 : v > 2 ? 2 : v;
     else if (k == "battleUi") s.battleUi = v;
     else if (k == "battleHideTop") s.battleHideTop = v;
     else if (k == "popups") s.popups = v;
@@ -69,7 +71,7 @@ static Settings readSettings(const std::string& path) {
 
 static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
-  f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
+  f << "smooth " << s.smooth << "\nwide " << s.wide << "\ncrt " << s.crt << "\nbattleUi " << s.battleUi
     << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom << "\nmapFog " << s.mapFog
     << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\ncheatNoDadCall " << s.cheatNoDadCall << "\ncheatTeleport " << s.cheatTeleport << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
   writeFileAtomicLater(path, f.str());
@@ -178,6 +180,13 @@ void Engine::setWidescreen(int extra) {
   topW_ = 256 + 2 * wideExtra_;
   if (snes_) snes_->ppu->wideExtra = wideExtra_;
   patches_.setWidescreen((wideExtra_ + 7) / 8);
+}
+
+void Engine::cycleCrtMode() {
+  Settings s = ui_.settings();
+  s.crt = (s.crt + 1) % 3;
+  ui_.setSettings(s);
+  if (!setPath_.empty()) writeSettings(setPath_, s);
 }
 
 // On the open field with only the world on screen: no menu, no window, no text.

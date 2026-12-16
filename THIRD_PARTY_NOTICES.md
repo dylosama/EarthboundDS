@@ -61,3 +61,8 @@ SOFTWARE.
 
 `third_party/stb/stb_image_write.h` by Sean Barrett, used by the development tools
 to write screenshots. Public domain (or MIT, at your choice); see the end of the file.
+
+## CRT-Lottes (libretro/glsl-shaders)
+
+The optional CRT top-screen shader in `src/engine/crt_shader.h` is adapted from
+Timothy Lottes' `crt/shaders/crt-lottes.glsl` in `libretro/glsl-shaders`. Public domain.

@@ -10,7 +10,7 @@ final class Native {
     static final int UI_NEXT_TAB = 0, UI_PREV_TAB = 1, UI_SCROLL_UP = 2, UI_SCROLL_DOWN = 3, UI_PAGE_LEFT = 4, UI_PAGE_RIGHT = 5;
 
     static native boolean start(String romPath, String saveDir);
-    static native void setSurface(int which, Surface surface);
+    static native void setSurface(int which, Surface surface, int width, int height);
     static native void button(int button, boolean down);
     static native void touch(int x, int y, int action);
     static native void pinch(int cx, int cy, int dist, int phase);   // two fingers: centre and spread (0 start, 1 move, 2 end)

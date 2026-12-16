@@ -68,6 +68,6 @@ final class ScreenView extends FrameLayout implements SurfaceHolder.Callback {
     }
 
     @Override public void surfaceCreated(SurfaceHolder h) {}
-    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { Native.setSurface(which, h.getSurface()); }
-    @Override public void surfaceDestroyed(SurfaceHolder h) { Native.setSurface(which, null); }
+    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { Native.setSurface(which, h.getSurface(), w, hh); }
+    @Override public void surfaceDestroyed(SurfaceHolder h) { Native.setSurface(which, null, 0, 0); }
 }

@@ -31,6 +31,7 @@ std::mutex gLock;                 // guards the engine
 std::mutex gWinLock[2];           // guards each window (0 top, 1 bottom)
 ebt::Engine* gEngine = nullptr;
 ANativeWindow* gWin[2] = {nullptr, nullptr};   // 0 = top (game), 1 = bottom (companion)
+int gWinW[2] = {0, 0}, gWinH[2] = {0, 0};      // physical SurfaceView size in pixels
 std::thread gThread;
 std::atomic<bool> gRun{false}, gPaused{false};
 AAudioStream* gAudio = nullptr;
@@ -137,7 +138,7 @@ void openAudio() {
 }
 
 // Latest finished frame, handed from the emulation thread to the render thread.
-struct Frame { std::vector<uint32_t> px; std::vector<uint8_t> fixed; int sx = 0, sy = 0; int w = 0, h = 0; int64_t vsync = 0; };
+struct Frame { std::vector<uint32_t> px; std::vector<uint8_t> fixed; int sx = 0, sy = 0; int w = 0, h = 0; int crt = 0; int64_t vsync = 0; };
 std::mutex gFrameLock;
 std::condition_variable gFrameCv;
 Frame gFrame[2];          // released for the screens at the current refresh
@@ -230,7 +231,7 @@ void renderLoop() {
     // GPU scaling when available (far cheaper), the CPU copy otherwise.
     int tox, toy;
     screenShift(0, tox, toy);
-    if (gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy, tox, toy)) { if (gWin[0]) gPresentOk[0]++; }
+    if (gl.present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy, tox, toy, local[0].crt, gWinW[0], gWinH[0])) { if (gWin[0]) gPresentOk[0]++; }
     else present(0, gWin[0], local[0].px.data(), local[0].w, local[0].h, 4, local[0].fixed.data(), local[0].sx, local[0].sy);
     if (local[0].vsync) {   // on time = posted early enough to be shown at the next refresh
       struct timespec ts;
@@ -411,6 +412,7 @@ void loop() {
       std::lock_guard<std::mutex> f(gFrameLock);
       publish(0, gEngine->topPixels(), gEngine->topW(), gEngine->topH());
     gPending[0].sx = gEngine->topShiftX4(); gPending[0].sy = gEngine->topShiftY4();
+    gPending[0].crt = gEngine->crtMode();
     if (gPending[0].sx || gPending[0].sy)
       gPending[0].fixed.assign(gEngine->topFixed(), gEngine->topFixed() + (size_t)gEngine->topW() * gEngine->topH());
       publish(1, gEngine->bottomPixels(), gEngine->bottomW(), gEngine->bottomH());
@@ -466,12 +468,14 @@ JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_start(JNIEnv* env, jclass,
   return ok;
 }
 
-JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setSurface(JNIEnv* env, jclass, jint which, jobject surface) {
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setSurface(JNIEnv* env, jclass, jint which, jobject surface, jint w, jint h) {
   if (which < 0 || which > 1) return;
   std::lock_guard<std::mutex> g(gWinLock[which]);
   if (gWin[which]) { ANativeWindow_release(gWin[which]); gWin[which] = nullptr; }
   if (surface) gWin[which] = ANativeWindow_fromSurface(env, surface);
-  LOGI("setSurface %d -> %p", which, (void*)gWin[which]);
+  gWinW[which] = w;
+  gWinH[which] = h;
+  LOGI("setSurface %d -> %p (%dx%d)", which, (void*)gWin[which], (int)w, (int)h);
 }
 
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_button(JNIEnv*, jclass, jint button, jboolean down) {

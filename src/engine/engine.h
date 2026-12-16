@@ -63,6 +63,8 @@ class Engine {
   int topShiftY4() const { return shiftY4_; }
   const uint8_t* topFixed() const { return topFixed_.data(); }
   void setSmoothScroll(bool on) { smoothScroll_ = on; }
+  int crtMode() const { return ui_.settings().crt; }
+  void cycleCrtMode();
   // R1 held (modern controls): the frontend runs extra game frames per refresh.
   // also while Equip / bicycle automation runs: its menus are hidden, so finish it fast
   bool fastForward() const { return fastForward_ || !equipSteps_.empty(); }
