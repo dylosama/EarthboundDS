@@ -3599,6 +3599,7 @@ void BottomUI::drawSettings(Canvas& c) {
   struct Opt { bool* v; const char* name; const char* desc; } opts[] = {
       {&settings_.smooth, "Smooth scrolling", "Glides the camera between pixels as you walk."},
       {&settings_.wide, "Widescreen", "More world on the top screen (from next start)."},
+      {nullptr, "CRT shader", "CRT-Lottes scanlines and shadow mask."},
       {&settings_.battleUi, "Touch battles", "Commands, enemies and HP on this screen."},
       {&settings_.battleHideTop, "Clean battle view", "Hide the top command window in battles."},
       {&settings_.popups, "Mission pop-ups", "Announce new and finished missions."},
@@ -3608,22 +3609,42 @@ void BottomUI::drawSettings(Canvas& c) {
       {&settings_.tabsBottom, "Tabs at the bottom", "These tabs along the lower edge."},
       {&settings_.mapFog, "Map fog", "The map fills in as you explore. Off: all of it."},
   };
-  int y = top + 6;
+  const int listTop = top + 4, bottom = c.h() - 4;
+  c.setClip(0, listTop, c.w(), bottom);
+  int y = listTop + 2 - optScroll_;
+  int toggleIdx = 0;
   for (int i = 0; i < (int)(sizeof opts / sizeof opts[0]); i++) {
     const Opt& o = opts[i];
     int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
-    int h = 13 + lines * 13;   // ten fit with their switches
-    c.panel(6, y, c.w() - 12, h, col::bg2, col::dim);
-    c.text(14, y, o.name, col::text);
-    c.textWrap(14, y + 12, c.w() - 110, o.desc, col::dim);
-    // switch
-    int sx = c.w() - 70, sy = y + (h - 22) / 2;
-    c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
-    c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
-    c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
-    hit(6, y, c.w() - 12, h, HToggle, i);
+    int h = 13 + lines * 13;
+    int tidx = o.v ? toggleIdx++ : -1;
+    if (y + h >= listTop && y <= bottom) {
+      c.panel(6, y, c.w() - 12, h, col::bg2, col::dim);
+      c.text(14, y, o.name, col::text);
+      c.textWrap(14, y + 12, c.w() - 110, o.desc, col::dim);
+      if (o.v) {
+        int sx = c.w() - 70, sy = y + (h - 22) / 2;
+        c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
+        c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
+        c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
+      } else {
+        static const char* kCrtNames[3] = {"Off", "Curved", "Flat"};
+        int mode = settings_.crt >= 0 && settings_.crt <= 2 ? settings_.crt : 0;
+        bool on = mode != 0;
+        int sw = 58, sx = c.w() - 16 - sw, sy = y + (h - 22) / 2;
+        c.panel(sx, sy, sw, 22, on ? 0x2f6b3a : col::barBg, on ? col::ok : col::dim);
+        const char* lbl = kCrtNames[mode];
+        c.text(sx + (sw - c.textWidth(lbl)) / 2, sy + 4, lbl, col::text);
+      }
+      int hy = std::max(y, listTop);
+      if (std::min(y + h, bottom) > hy)
+        hit(6, hy, c.w() - 12, std::min(y + h, bottom) - hy, o.v ? HToggle : HCrt, tidx);
+    }
     y += h + 2;
   }
+  c.resetClip();
+  optMax_ = std::max(0, y + optScroll_ - bottom);
+  optScroll_ = std::clamp(optScroll_, 0, optMax_);
 }
 
 // Jeff's toolbox (a cheat): the broken items waiting in Escargo Express storage, the IQ
@@ -3778,6 +3799,7 @@ void BottomUI::drawAchievements(Canvas& c, int top) {
 }
 
 int* BottomUI::scrollVar() {
+  if (tab_ == TabSettings && settingsPage_ == 0) return &optScroll_;
   if (tab_ == TabSettings && settingsPage_ == 3) return &raScroll_;
   if (tab_ == TabSettings && settingsPage_ == 2) return &cheatScroll_;
   if (tab_ == TabAdventure) return advPage_ == 0 ? &advScroll_ : advPage_ == 1 && photoOpen_ < 0 ? &albumScroll_ : nullptr;
@@ -3893,6 +3915,10 @@ void BottomUI::tap(int x, int y) {
         if (h.arg == 7 && settings_.haptics) haptic(HapClick);   // just turned on: a taste of it
         break;
       }
+      case HCrt:
+        settings_.crt = (settings_.crt + 1) % 3;
+        settingsChanged_ = true;
+        break;
       case HCheat: {
         bool* v[6] = {&settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater, &settings_.cheatToolbox, &settings_.cheatNoDadCall, &settings_.cheatTeleport};
         if (h.arg >= 0 && h.arg < 6) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
