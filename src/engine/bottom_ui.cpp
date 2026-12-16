@@ -285,16 +285,18 @@ void BottomUI::drawKeyboard(Canvas& c, uint64_t frame) {
   }
   if (!lim && blink) c.fill(nx + 2, ny + 4, 3, 24, kCursor);
 
-  // keys
+  // keys (centred when the bottom canvas is wider than 412, e.g. 480x360 on 4:3 screens)
   const auto& ks = keys();
+  int ox = (c.w() - kBottomW) / 2;
   for (size_t i = 0; i < ks.size(); i++) {
     const KeyDef& k = ks[i];
+    int kx = k.x + ox;
     bool atCursor = k.kind == KCase ? (entry_.curY == 4 && (entry_.curX == 0 || entry_.curX == 7))
                                     : (entry_.curX == k.gx && entry_.curY == k.gy);
     bool pressed = (int)i == pressedKey_ && pressedTimer_ > 0;
     uint32_t bg = pressed ? kWinBorder : atCursor ? kWinHi : kWin;
     uint32_t fg = pressed ? kWin : kWinText;
-    c.panel(k.x, k.y, k.w, k.h, bg, atCursor ? kCursor : kWinBorder);
+    c.panel(kx, k.y, k.w, k.h, bg, atCursor ? kCursor : kWinBorder);
     std::string label;
     int scale = 1;
     switch (k.kind) {
@@ -306,9 +308,9 @@ void BottomUI::drawKeyboard(Canvas& c, uint64_t frame) {
     }
     int lw = c.textWidth(label, scale);
     int ly = k.y + (k.h - 16 * scale) / 2 + (scale == 2 ? 1 : 0);
-    c.text(k.x + (k.w - lw) / 2, ly, label, fg, scale);
-    if (k.kind == KChar && k.code == 0x50) c.fill(k.x + 8, k.y + k.h - 9, k.w - 16, 2, fg);   // space bar mark
-    hit(k.x, k.y, k.w, k.h, HKey, (int)i);
+    c.text(kx + (k.w - lw) / 2, ly, label, fg, scale);
+    if (k.kind == KChar && k.code == 0x50) c.fill(kx + 8, k.y + k.h - 9, k.w - 16, 2, fg);   // space bar mark
+    hit(kx, k.y, k.w, k.h, HKey, (int)i);
   }
   if (pressedTimer_ > 0) pressedTimer_--;
 }
@@ -3284,7 +3286,8 @@ void BottomUI::drawJournal(Canvas& c, int y) {
   button(240, 52, "Erase", jInk_ == 3, 13);
   button(296, 50, "Undo", false, 20);
   bool armed = now_ < jClearArm_;
-  button(350, c.w() - 352, armed ? "Sure?" : "Clear", armed, 21);
+  int clearW = 60;
+  button(c.w() - 2 - clearW, clearW, armed ? "Sure?" : "Clear", armed, 21);
   paperX_ = 2; paperY_ = y + 26; paperW_ = c.w() - 4; paperH_ = c.h() - paperY_ - 2;
   if (paperOf_ != jPage_ || (int)paper_.size() != paperW_ * paperH_) paperRebuild();
   c.picture(paper_.data(), paperW_, paperH_, paperX_, paperY_);
@@ -3600,6 +3603,7 @@ void BottomUI::drawSettings(Canvas& c) {
       {&settings_.smooth, "Smooth scrolling", "Glides the camera between pixels as you walk."},
       {&settings_.wide, "Widescreen", "More world on the top screen (from next start)."},
       {nullptr, "CRT shader", "CRT-Lottes scanlines and shadow mask."},
+      {&settings_.bottomCrt, "Bottom CRT", "Subtle flat CRT scanlines and mask on this screen."},
       {&settings_.battleUi, "Touch battles", "Commands, enemies and HP on this screen."},
       {&settings_.battleHideTop, "Clean battle view", "Hide the top command window in battles."},
       {&settings_.popups, "Mission pop-ups", "Announce new and finished missions."},
@@ -3910,9 +3914,12 @@ void BottomUI::tap(int x, int y) {
       case HItemCell: itemSel_ = itemSel_ == h.arg ? 0 : h.arg; break;
       case HFoe: foeTap_ = h.arg; pressedTimer_ = 6; break;
       case HToggle: {
-        bool* v[10] = {&settings_.smooth, &settings_.wide, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus, &settings_.haptics, &settings_.tabsBottom, &settings_.mapFog};
-        if (h.arg >= 0 && h.arg < 10) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
-        if (h.arg == 7 && settings_.haptics) haptic(HapClick);   // just turned on: a taste of it
+        bool* v[11] = {&settings_.smooth, &settings_.wide, &settings_.bottomCrt, &settings_.battleUi, &settings_.battleHideTop, &settings_.popups, &settings_.modernControls, &settings_.menus, &settings_.haptics, &settings_.tabsBottom, &settings_.mapFog};
+        if (h.arg >= 0 && h.arg < 11) {
+          *v[h.arg] = !*v[h.arg];
+          settingsChanged_ = true;
+          if (v[h.arg] == &settings_.haptics && settings_.haptics) haptic(HapClick);   // just turned on: a taste of it
+        }
         break;
       }
       case HCrt:

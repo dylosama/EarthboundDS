@@ -168,7 +168,7 @@ void bottomLoop() {
   Frame local;
   std::vector<uint32_t> lastBottom;
   ANativeWindow* lastBottomWin = nullptr;
-  int lastOx = -1, lastOy = -1;
+  int lastOx = -1, lastOy = -1, lastW = 0, lastCrt = -1, lastWinW = 0, lastWinH = 0;
   bool lastDim = false;
   std::vector<uint32_t> dimmed;
   GlPresenter gl;
@@ -186,7 +186,9 @@ void bottomLoop() {
     std::lock_guard<std::mutex> g(gWinLock[1]);
     // The bottom screen often does not change between frames: skip identical ones.
     bool dim = gBottomDim.load();
-    if (gWin[1] == lastBottomWin && local.px == lastBottom && ox == lastOx && oy == lastOy && dim == lastDim) continue;
+    if (gWin[1] == lastBottomWin && local.px == lastBottom && local.w == lastW &&
+        local.crt == lastCrt && gWinW[1] == lastWinW && gWinH[1] == lastWinH &&
+        ox == lastOx && oy == lastOy && dim == lastDim) continue;
     const uint32_t* px = local.px.data();
     if (dim) {   // about a quarter of each colour: roughly 5% of the light
       dimmed.resize(local.px.size());
@@ -196,11 +198,12 @@ void bottomLoop() {
       }
       px = dimmed.data();
     }
-    if (gl.present(1, gWin[1], px, local.w, local.h, 3, nullptr, 0, 0, ox, oy)) { if (gWin[1]) gPresentOk[1]++; }
+    if (gl.present(1, gWin[1], px, local.w, local.h, 3, nullptr, 0, 0, ox, oy, local.crt, gWinW[1], gWinH[1])) { if (gWin[1]) gPresentOk[1]++; }
     else present(1, gWin[1], px, local.w, local.h, 3);
     lastDim = dim;
     lastBottom = local.px;
     lastBottomWin = gWin[1];
+    lastW = local.w; lastCrt = local.crt; lastWinW = gWinW[1]; lastWinH = gWinH[1];
     lastOx = ox; lastOy = oy;
   }
 }
@@ -416,6 +419,7 @@ void loop() {
     if (gPending[0].sx || gPending[0].sy)
       gPending[0].fixed.assign(gEngine->topFixed(), gEngine->topFixed() + (size_t)gEngine->topW() * gEngine->topH());
       publish(1, gEngine->bottomPixels(), gEngine->bottomW(), gEngine->bottomH());
+      gPending[1].crt = gEngine->bottomCrt() ? 1 : 0;
       gHavePending = true;
       noteMotion(gEngine->topPixels(), gEngine->topW(), gEngine->topH());
     }
@@ -667,7 +671,11 @@ JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_stillSeconds(JNIEnv*, jclass) 
 
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_topWidth(JNIEnv*, jclass) { return gEngine ? gEngine->topW() : 256; }
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_topHeight(JNIEnv*, jclass) { return gEngine ? gEngine->topH() : 224; }
-JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_bottomWidth(JNIEnv*, jclass) { return ebt::kBottomW; }
-JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_bottomHeight(JNIEnv*, jclass) { return ebt::kBottomH; }
+JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_bottomWidth(JNIEnv*, jclass) { return gEngine ? gEngine->bottomW() : ebt::kBottomW; }
+JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_bottomHeight(JNIEnv*, jclass) { return gEngine ? gEngine->bottomH() : ebt::kBottomH; }
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setBottomWidth(JNIEnv*, jclass, jint w) {
+  std::lock_guard<std::mutex> g(gLock);
+  if (gEngine) gEngine->setBottomWidth(w);
+}
 
 }  // extern "C"

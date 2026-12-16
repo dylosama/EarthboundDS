@@ -65,14 +65,19 @@ class Engine {
   void setSmoothScroll(bool on) { smoothScroll_ = on; }
   int crtMode() const { return ui_.settings().crt; }
   void cycleCrtMode();
+  bool bottomCrt() const { return ui_.settings().bottomCrt; }
+  void toggleBottomCrt();
+  // Resize the bottom companion canvas width (clamped 412..540, height fixed at 360)
+  // to fill wider secondary panels such as 4:3 (480x360 on Retroid Pocket Duo).
+  void setBottomWidth(int w);
   // R1 held (modern controls): the frontend runs extra game frames per refresh.
   // also while Equip / bicycle automation runs: its menus are hidden, so finish it fast
   bool fastForward() const { return fastForward_ || !equipSteps_.empty(); }
   // Test builds: the last judder recorded (see watchJudder), once.
   std::string takeJudderNote() { std::string s = judderLog_; judderLog_.clear(); return s; }
   const uint32_t* bottomPixels() const { return canvas_.data(); }
-  int bottomW() const { return kBottomW; }
-  int bottomH() const { return kBottomH; }
+  int bottomW() const { return canvas_.w(); }
+  int bottomH() const { return canvas_.h(); }
 
   // Audio: interleaved stereo for the frame just run (sampleRate / 60 frames).
   void audio(int16_t* out, int frames);

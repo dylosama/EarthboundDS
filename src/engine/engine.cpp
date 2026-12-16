@@ -49,6 +49,7 @@ static Settings readSettings(const std::string& path) {
     if (k == "smooth") s.smooth = v;
     else if (k == "wide") s.wide = v;
     else if (k == "crt") s.crt = v < 0 ? 0 : v > 2 ? 2 : v;
+    else if (k == "bottomCrt") s.bottomCrt = v;
     else if (k == "battleUi") s.battleUi = v;
     else if (k == "battleHideTop") s.battleHideTop = v;
     else if (k == "popups") s.popups = v;
@@ -71,7 +72,7 @@ static Settings readSettings(const std::string& path) {
 
 static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
-  f << "smooth " << s.smooth << "\nwide " << s.wide << "\ncrt " << s.crt << "\nbattleUi " << s.battleUi
+  f << "smooth " << s.smooth << "\nwide " << s.wide << "\ncrt " << s.crt << "\nbottomCrt " << s.bottomCrt << "\nbattleUi " << s.battleUi
     << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom << "\nmapFog " << s.mapFog
     << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\ncheatNoDadCall " << s.cheatNoDadCall << "\ncheatTeleport " << s.cheatTeleport << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
   writeFileAtomicLater(path, f.str());
@@ -187,6 +188,18 @@ void Engine::cycleCrtMode() {
   s.crt = (s.crt + 1) % 3;
   ui_.setSettings(s);
   if (!setPath_.empty()) writeSettings(setPath_, s);
+}
+
+void Engine::toggleBottomCrt() {
+  Settings s = ui_.settings();
+  s.bottomCrt = !s.bottomCrt;
+  ui_.setSettings(s);
+  if (!setPath_.empty()) writeSettings(setPath_, s);
+}
+
+void Engine::setBottomWidth(int w) {
+  int clamped = std::clamp(w, (int)kBottomW, 540) & ~1;
+  canvas_.resize(clamped, kBottomH);
 }
 
 // On the open field with only the world on screen: no menu, no window, no text.

@@ -36,6 +36,7 @@ struct Settings {
   bool smooth = true;          // sub-pixel scrolling
   bool wide = true;            // 16:9 top screen (applies on the next start)
   int crt = 0;                 // CRT-Lottes shader on the top screen: 0 = off, 1 = curved, 2 = flat
+  bool bottomCrt = false;      // simplified flat CRT filter on the bottom companion screen
   bool battleUi = true;        // touch battle screen on the bottom
   bool battleHideTop = true;   // hide the game's command window up top while the bottom offers it
   bool popups = true;          // mission pop-ups on other tabs

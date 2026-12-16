@@ -113,6 +113,18 @@ bool GlPresenter::crtProgram() {
   return true;
 }
 
+bool GlPresenter::bottomCrtProgram() {
+  if (bottomCrtProg_) return true;
+  bottomCrtProg_ = linkProgram(ebt::kBottomCrtFragBody);
+  if (!bottomCrtProg_) return false;
+  ubImg_ = glGetUniformLocation(bottomCrtProg_, "img");
+  ubSize_ = glGetUniformLocation(bottomCrtProg_, "size");
+  ubOutSize_ = glGetUniformLocation(bottomCrtProg_, "outSize");
+  ubOrigin_ = glGetUniformLocation(bottomCrtProg_, "origin");
+  ubVpOrigin_ = glGetUniformLocation(bottomCrtProg_, "vpOrigin");
+  return true;
+}
+
 void GlPresenter::dropSurface(int which) {
   if (surf_[which] != EGL_NO_SURFACE) {
     eglMakeCurrent(dpy_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -130,7 +142,9 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
                           int crtMode, int winW, int winH) {
   if (failed_) return false;
   if (ctx_ == EGL_NO_CONTEXT && !init()) { failed_ = true; GLOG("gl: unavailable, using CPU copy"); return false; }
-  bool useCrt = which == 0 && crtMode != 0 && !crtFailed_ && winW > 0 && winH > 0;
+  bool useTopCrt = which == 0 && crtMode != 0 && !crtFailed_ && winW > 0 && winH > 0;
+  bool useBotCrt = which == 1 && crtMode != 0 && !bottomCrtFailed_ && winW > 0 && winH > 0;
+  bool useCrt = useTopCrt || useBotCrt;
   int bufW = useCrt ? winW : w * scale;
   int bufH = useCrt ? winH : h * scale;
   if (surfWin_[which] != win || surfW_[which] != bufW || surfH_[which] != bufH) dropSurface(which);
@@ -167,8 +181,10 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
     eglSwapInterval(dpy_, 0);
     noWait_[which] = true;
   }
-  if (useCrt) {
+  if (useTopCrt) {
     if (!crtProgram()) { crtFailed_ = true; dropSurface(which); return false; }
+  } else if (useBotCrt) {
+    if (!bottomCrtProgram()) { bottomCrtFailed_ = true; dropSurface(which); return false; }
   }
   if (!useCrt && !program()) { failed_ = true; dropSurface(which); return false; }
 
@@ -205,7 +221,7 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
   // buffer from DRAM before our fullscreen pass overwrites every pixel.
   const GLenum discardColor = GL_COLOR;
   glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &discardColor);
-  if (useCrt) {
+  if (useTopCrt) {
     glUseProgram(crtProg_);
     glUniform1i(ucImg_, 0);
     glUniform1i(ucMask_, 1);
@@ -216,6 +232,13 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
     glUniform2i(ucOrigin_, originX, originY);
     glUniform2i(ucVpOrigin_, 0, 0);
     glUniform1i(ucCurvature_, crtMode == 1 ? 1 : 0);
+  } else if (useBotCrt) {
+    glUseProgram(bottomCrtProg_);
+    glUniform1i(ubImg_, 0);
+    glUniform2i(ubSize_, w, h);
+    glUniform2i(ubOutSize_, bufW, bufH);
+    glUniform2i(ubOrigin_, originX, originY);
+    glUniform2i(ubVpOrigin_, 0, 0);
   } else {
     glUseProgram(prog_);
     glUniform1i(uImg_, 0);
@@ -244,6 +267,8 @@ void GlPresenter::shutdown() {
   dpy_ = EGL_NO_DISPLAY;
   prog_ = 0;
   crtProg_ = 0;
+  bottomCrtProg_ = 0;
   crtFailed_ = false;
+  bottomCrtFailed_ = false;
   for (int i = 0; i < 2; i++) tex_[i] = mask_[i] = 0, texW_[i] = texH_[i] = maskW_[i] = maskH_[i] = 0;
 }

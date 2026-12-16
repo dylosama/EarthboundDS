@@ -197,4 +197,85 @@ void main() {
 }
 )";
 
+// Simplified flat CRT filter for the bottom companion screen (412x360 / 480x360):
+// - Always flat so touch hitboxes stay 1:1 edge-to-edge.
+// - Sharp-bilinear upscaling eliminates uneven 1px stroke widths at non-integer
+//   ratios (e.g. 480x360 -> 1280x960 on Retroid Pocket Duo).
+// - Gentle 4-physical-pixel scanline grille (240 lines at 960p, 270 at 1080p)
+//   avoids Moire while keeping small UI text legible and matching the top screen.
+// - Subtle matching shadow mask + gentle corner vignette + unclipped 2.4 -> 2.2 gamma.
+inline constexpr const char* kBottomCrtFragBody = R"(
+uniform sampler2D img;
+uniform ivec2 size;
+uniform ivec2 outSize;
+uniform ivec2 origin;
+uniform ivec2 vpOrigin;
+out vec4 color;
+
+const float kScanDepth = 0.78;
+const float kMaskDark = 0.78;
+const float kMaskLight = 1.00;
+const float kDisplayGammaInv = 1.0 / 2.2;
+
+vec3 toLinear(vec3 c) {
+  return c * c * (0.48 * c + 0.52);
+}
+
+vec3 toDisplay(vec3 c) {
+  return pow(max(c, vec3(0.0)), vec3(kDisplayGammaInv));
+}
+
+vec3 fetchRgb(ivec2 cell, ivec2 maxCell) {
+  return texelFetch(img, clamp(cell, ivec2(0), maxCell), 0).bgr;
+}
+
+vec3 shadowMask(vec2 pos) {
+  float p = fract((pos.x + pos.y * 3.0) * 0.16666667);
+  float r = step(p, 0.33333334);
+  float b = step(0.66666667, p);
+  float g = 1.0 - r - b;
+  return vec3(kMaskDark) + vec3(r, g, b) * (kMaskLight - kMaskDark);
+}
+
+void main() {
+  vec2 outF = vec2(outSize);
+  vec2 op = gl_FragCoord.xy - vec2(vpOrigin);
+  op.y = outF.y - op.y;
+  op -= vec2(origin);
+  if (op.x < 0.0 || op.y < 0.0 || op.x >= outF.x || op.y >= outF.y) {
+    color = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+
+  vec2 uv = op / outF;
+  vec2 texSize = vec2(size);
+  vec2 scale = outF / texSize;
+
+  // Sharp-bilinear sampling keeps pixel edges crisp at non-integer ratios (2.67x).
+  vec2 sp = uv * texSize - vec2(0.5);
+  ivec2 b = ivec2(floor(sp));
+  vec2 f = sp - vec2(b);
+  vec2 sf = clamp((f - vec2(0.5)) * scale + vec2(0.5), 0.0, 1.0);
+
+  ivec2 maxCell = size - 1;
+  vec3 c00 = fetchRgb(b, maxCell);
+  vec3 c10 = fetchRgb(b + ivec2(1, 0), maxCell);
+  vec3 c01 = fetchRgb(b + ivec2(0, 1), maxCell);
+  vec3 c11 = fetchRgb(b + ivec2(1, 1), maxCell);
+  vec3 rgb = mix(mix(c00, c10, sf.x), mix(c01, c11, sf.x), sf.y);
+
+  // Clean 4-physical-pixel scanline grille (Moire-free at 720p, 960p & 1080p).
+  float ph = fract(op.y * 0.25);
+  float wave = 0.5 - 0.5 * cos(ph * 6.2831853);
+  float scan = 1.0 - kScanDepth * (wave * wave);
+
+  // Subtle corner vignette for cohesive CRT glass feel without darkening controls.
+  vec2 vc = uv * 2.0 - 1.0;
+  float vig = 1.0 - 0.08 * dot(vc * vc, vec2(0.5));
+
+  vec3 res = toLinear(rgb) * (scan * vig) * shadowMask(op);
+  color = vec4(clamp(toDisplay(res), 0.0, 1.0), 1.0);
+}
+)";
+
 }  // namespace ebt

@@ -37,6 +37,7 @@ final class Native {
     static native int topHeight();
     static native int bottomWidth();
     static native int bottomHeight();
+    static native void setBottomWidth(int width);
     // Development: snapshot / restore the whole emulator (used over adb, see MainActivity).
     static native void vsync(long frameTimeNanos);   // one call per display refresh
     static native boolean saveState(String path);
