@@ -1,52 +1,20 @@
 #include "gl_present.h"
+#include "crt_shader.h"
 #include <android/data_space.h>
 #include <dlfcn.h>
 #include <cstring>
+#include <string>
 #include <android/log.h>
 
 #define GLOG(...) __android_log_print(ANDROID_LOG_INFO, "ebthor", __VA_ARGS__)
 
 namespace {
 
-const char* kVert = R"(#version 300 es
-void main() {
-  // one triangle covering the whole viewport
-  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-})";
-
-// Pixels are 0x00RRGGBB words, so in memory B,G,R,X: read them back with .bgr.
-// Sub-pixel scrolling: scenery is sampled `shift` screen pixels further on; pixels
-// tagged in the mask (text windows, party sprites) stay put, and where the shifted
-// sample lands on a tagged pixel the unshifted scenery stands in.
-const char* kFrag = R"(#version 300 es
-precision highp float;
-precision highp int;
-uniform sampler2D img;
-uniform sampler2D mask;
-uniform int scale;
-uniform ivec2 shift;
-uniform ivec2 size;
-uniform int useMask;
-uniform ivec2 origin;
-out vec4 color;
-void main() {
-  ivec2 op = ivec2(gl_FragCoord.xy);
-  op.y = size.y * scale - 1 - op.y;
-  op -= origin;
-  if (any(lessThan(op, ivec2(0))) || any(greaterThanEqual(op, size * scale))) { color = vec4(0.0, 0.0, 0.0, 1.0); return; }
-  ivec2 f = op / scale;
-  vec3 c = texelFetch(img, f, 0).bgr;
-  if (useMask == 1) {
-    ivec2 s = clamp((op + shift + scale * 64) / scale - 64, ivec2(0), size - 1);   // floor division, any sign
-    if (texelFetch(mask, f, 0).r == 0.0 && texelFetch(mask, s, 0).r == 0.0) c = texelFetch(img, s, 0).bgr;
-  }
-  color = vec4(c, 1.0);
-})";
-
-GLuint compile(GLenum type, const char* src) {
+GLuint compile(GLenum type, const char* header, const char* body) {
+  std::string src = std::string(header) + body;
+  const char* p = src.c_str();
   GLuint s = glCreateShader(type);
-  glShaderSource(s, 1, &src, nullptr);
+  glShaderSource(s, 1, &p, nullptr);
   glCompileShader(s);
   GLint ok = 0;
   glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
@@ -58,6 +26,32 @@ GLuint compile(GLenum type, const char* src) {
     return 0;
   }
   return s;
+}
+
+GLuint linkProgram(const char* fragBody) {
+  const char* kVertHdr = "#version 300 es\n";
+  const char* kFragHdr = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
+  GLuint v = compile(GL_VERTEX_SHADER, kVertHdr, ebt::kPresentVertBody);
+  GLuint f = compile(GL_FRAGMENT_SHADER, kFragHdr, fragBody);
+  if (!v || !f) {
+    if (v) glDeleteShader(v);
+    if (f) glDeleteShader(f);
+    return 0;
+  }
+  GLuint prog = glCreateProgram();
+  glAttachShader(prog, v);
+  glAttachShader(prog, f);
+  glLinkProgram(prog);
+  glDeleteShader(v);
+  glDeleteShader(f);
+  GLint ok = 0;
+  glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    GLOG("gl: link failed");
+    glDeleteProgram(prog);
+    return 0;
+  }
+  return prog;
 }
 
 }  // namespace
@@ -91,17 +85,8 @@ bool GlPresenter::init() {
 
 bool GlPresenter::program() {
   if (prog_) return true;
-  GLuint v = compile(GL_VERTEX_SHADER, kVert), f = compile(GL_FRAGMENT_SHADER, kFrag);
-  if (!v || !f) return false;
-  prog_ = glCreateProgram();
-  glAttachShader(prog_, v);
-  glAttachShader(prog_, f);
-  glLinkProgram(prog_);
-  glDeleteShader(v);
-  glDeleteShader(f);
-  GLint ok = 0;
-  glGetProgramiv(prog_, GL_LINK_STATUS, &ok);
-  if (!ok) { GLOG("gl: link failed"); glDeleteProgram(prog_); prog_ = 0; return false; }
+  prog_ = linkProgram(ebt::kSharpFragBody);
+  if (!prog_) return false;
   uScale_ = glGetUniformLocation(prog_, "scale");
   uShift_ = glGetUniformLocation(prog_, "shift");
   uSize_ = glGetUniformLocation(prog_, "size");
@@ -112,6 +97,34 @@ bool GlPresenter::program() {
   return true;
 }
 
+bool GlPresenter::crtProgram() {
+  if (crtProg_) return true;
+  crtProg_ = linkProgram(ebt::kCrtFragBody);
+  if (!crtProg_) return false;
+  ucShift_ = glGetUniformLocation(crtProg_, "shift");
+  ucSize_ = glGetUniformLocation(crtProg_, "size");
+  ucOutSize_ = glGetUniformLocation(crtProg_, "outSize");
+  ucUseMask_ = glGetUniformLocation(crtProg_, "useMask");
+  ucImg_ = glGetUniformLocation(crtProg_, "img");
+  ucMask_ = glGetUniformLocation(crtProg_, "mask");
+  ucOrigin_ = glGetUniformLocation(crtProg_, "origin");
+  ucVpOrigin_ = glGetUniformLocation(crtProg_, "vpOrigin");
+  ucCurvature_ = glGetUniformLocation(crtProg_, "curvature");
+  return true;
+}
+
+bool GlPresenter::bottomCrtProgram() {
+  if (bottomCrtProg_) return true;
+  bottomCrtProg_ = linkProgram(ebt::kBottomCrtFragBody);
+  if (!bottomCrtProg_) return false;
+  ubImg_ = glGetUniformLocation(bottomCrtProg_, "img");
+  ubSize_ = glGetUniformLocation(bottomCrtProg_, "size");
+  ubOutSize_ = glGetUniformLocation(bottomCrtProg_, "outSize");
+  ubOrigin_ = glGetUniformLocation(bottomCrtProg_, "origin");
+  ubVpOrigin_ = glGetUniformLocation(bottomCrtProg_, "vpOrigin");
+  return true;
+}
+
 void GlPresenter::dropSurface(int which) {
   if (surf_[which] != EGL_NO_SURFACE) {
     eglMakeCurrent(dpy_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -119,19 +132,28 @@ void GlPresenter::dropSurface(int which) {
   }
   surf_[which] = EGL_NO_SURFACE;
   surfWin_[which] = nullptr;
+  surfW_[which] = 0;
+  surfH_[which] = 0;
   noWait_[which] = false;
 }
 
 bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int w, int h, int scale,
-                          const uint8_t* fixed, int shiftX, int shiftY, int originX, int originY) {
+                          const uint8_t* fixed, int shiftX, int shiftY, int originX, int originY,
+                          int crtMode, int winW, int winH) {
   if (failed_) return false;
   if (ctx_ == EGL_NO_CONTEXT && !init()) { failed_ = true; GLOG("gl: unavailable, using CPU copy"); return false; }
-  if (surfWin_[which] != win) dropSurface(which);
+  bool useTopCrt = which == 0 && crtMode != 0 && !crtFailed_ && winW > 0 && winH > 0;
+  bool useBotCrt = which == 1 && crtMode != 0 && !bottomCrtFailed_ && winW > 0 && winH > 0;
+  bool useCrt = useTopCrt || useBotCrt;
+  int bufW = useCrt ? winW : w * scale;
+  int bufH = useCrt ? winH : h * scale;
+  if (surfWin_[which] != win || surfW_[which] != bufW || surfH_[which] != bufH) dropSurface(which);
   if (!win) return true;
   if (win == badWin_[which]) return false;
   if (surf_[which] == EGL_NO_SURFACE) {
-    // A whole-number multiple of the frame; the compositor fits it to the panel.
-    ANativeWindow_setBuffersGeometry(win, w * scale, h * scale, visual_);
+    // CRT mode renders at the SurfaceView's native pixel resolution so scanlines and the
+    // aperture mask align 1:1 with display pixels; sharp mode uses an integer multiple.
+    ANativeWindow_setBuffersGeometry(win, bufW, bufH, visual_);
     // Display P3 as is (see tagColourSpace) when EGL offers it; EGL sets the window's
     // colour space from this, and would otherwise reset it to none.
     const char* ext = eglQueryString(dpy_, EGL_EXTENSIONS);
@@ -139,7 +161,8 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
     const EGLint p3Attrs[] = {0x309D /* EGL_GL_COLORSPACE_KHR */, 0x3490 /* ..._DISPLAY_P3_PASSTHROUGH_EXT */, EGL_NONE};
     surf_[which] = eglCreateWindowSurface(dpy_, cfg_, win, p3 ? p3Attrs : nullptr);
     if (surf_[which] == EGL_NO_SURFACE && p3) surf_[which] = eglCreateWindowSurface(dpy_, cfg_, win, nullptr);
-    GLOG("gl: screen %d surface, Display P3 %s", which, p3 ? "through EGL" : "set on the window");
+    GLOG("gl: screen %d surface (%dx%d%s), Display P3 %s", which, bufW, bufH, useCrt ? " CRT" : "",
+         p3 ? "through EGL" : "set on the window");
     if (surf_[which] == EGL_NO_SURFACE) {
       GLOG("gl: no surface for screen %d (0x%x), using CPU copy", which, eglGetError());
       badWin_[which] = win;
@@ -147,6 +170,8 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
     }
     tagColourSpace(win);   // after the surface: creating it sets the colour space itself
     surfWin_[which] = win;
+    surfW_[which] = bufW;
+    surfH_[which] = bufH;
   }
   if (!eglMakeCurrent(dpy_, surf_[which], surf_[which], ctx_)) { dropSurface(which); badWin_[which] = win; return false; }
   if (!noWait_[which]) {
@@ -156,7 +181,12 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
     eglSwapInterval(dpy_, 0);
     noWait_[which] = true;
   }
-  if (!program()) { failed_ = true; dropSurface(which); return false; }
+  if (useTopCrt) {
+    if (!crtProgram()) { crtFailed_ = true; dropSurface(which); return false; }
+  } else if (useBotCrt) {
+    if (!bottomCrtProgram()) { bottomCrtFailed_ = true; dropSurface(which); return false; }
+  }
+  if (!useCrt && !program()) { failed_ = true; dropSurface(which); return false; }
 
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
   if (!tex_[which]) {
@@ -186,15 +216,39 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
       glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RED, GL_UNSIGNED_BYTE, fixed);
     }
   }
-  glViewport(0, 0, w * scale, h * scale);
-  glUseProgram(prog_);
-  glUniform1i(uImg_, 0);
-  glUniform1i(uMask_, 1);
-  glUniform1i(uScale_, scale);
-  glUniform2i(uShift_, shiftX, shiftY);
-  glUniform2i(uSize_, w, h);
-  glUniform1i(uUseMask_, useMask ? 1 : 0);
-  glUniform2i(uOrigin_, originX, originY);
+  glViewport(0, 0, bufW, bufH);
+  // Tell tile-based mobile GPUs (Adreno TBDR) not to load the previous frame's color
+  // buffer from DRAM before our fullscreen pass overwrites every pixel.
+  const GLenum discardColor = GL_COLOR;
+  glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &discardColor);
+  if (useTopCrt) {
+    glUseProgram(crtProg_);
+    glUniform1i(ucImg_, 0);
+    glUniform1i(ucMask_, 1);
+    glUniform2i(ucShift_, shiftX, shiftY);
+    glUniform2i(ucSize_, w, h);
+    glUniform2i(ucOutSize_, bufW, bufH);
+    glUniform1i(ucUseMask_, useMask ? 1 : 0);
+    glUniform2i(ucOrigin_, originX, originY);
+    glUniform2i(ucVpOrigin_, 0, 0);
+    glUniform1i(ucCurvature_, crtMode == 1 ? 1 : 0);
+  } else if (useBotCrt) {
+    glUseProgram(bottomCrtProg_);
+    glUniform1i(ubImg_, 0);
+    glUniform2i(ubSize_, w, h);
+    glUniform2i(ubOutSize_, bufW, bufH);
+    glUniform2i(ubOrigin_, originX, originY);
+    glUniform2i(ubVpOrigin_, 0, 0);
+  } else {
+    glUseProgram(prog_);
+    glUniform1i(uImg_, 0);
+    glUniform1i(uMask_, 1);
+    glUniform1i(uScale_, scale);
+    glUniform2i(uShift_, shiftX, shiftY);
+    glUniform2i(uSize_, w, h);
+    glUniform1i(uUseMask_, useMask ? 1 : 0);
+    glUniform2i(uOrigin_, originX, originY);
+  }
   glDrawArrays(GL_TRIANGLES, 0, 3);
   if (!eglSwapBuffers(dpy_, surf_[which])) {
     GLOG("gl: swap failed on screen %d (0x%x)", which, eglGetError());
@@ -212,5 +266,9 @@ void GlPresenter::shutdown() {
   eglTerminate(dpy_);
   dpy_ = EGL_NO_DISPLAY;
   prog_ = 0;
+  crtProg_ = 0;
+  bottomCrtProg_ = 0;
+  crtFailed_ = false;
+  bottomCrtFailed_ = false;
   for (int i = 0; i < 2; i++) tex_[i] = mask_[i] = 0, texW_[i] = texH_[i] = maskW_[i] = maskH_[i] = 0;
 }

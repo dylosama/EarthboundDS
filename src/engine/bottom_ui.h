@@ -35,6 +35,8 @@ enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabSettings, TabCount
 struct Settings {
   bool smooth = true;          // sub-pixel scrolling
   bool wide = true;            // 16:9 top screen (applies on the next start)
+  int crt = 0;                 // CRT-Lottes shader on the top screen: 0 = off, 1 = curved, 2 = flat
+  bool bottomCrt = false;      // simplified flat CRT filter on the bottom companion screen
   bool battleUi = true;        // touch battle screen on the bottom
   bool battleHideTop = true;   // hide the game's command window up top while the bottom offers it
   bool popups = true;          // mission pop-ups on other tabs
@@ -286,7 +288,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop, HBackup, HBackupPage, HTitleBackups };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HCrt, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop, HBackup, HBackupPage, HTitleBackups };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -446,6 +448,7 @@ class BottomUI {
   const Album* album_ = nullptr;
   Achievements* ach_ = nullptr;
   int raScroll_ = 0, raMax_ = 0;
+  int optScroll_ = 0, optMax_ = 0;
   int cheatScroll_ = 0, cheatMax_ = 0;
   uint64_t raOutArmUntil_ = 0;
   int albumScroll_ = 0, albumMax_ = 0, photoOpen_ = -1;
