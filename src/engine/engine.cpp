@@ -47,6 +47,7 @@ static Settings readSettings(const std::string& path) {
   int v;
   while (f >> k >> v) {
     if (k == "smooth") s.smooth = v;
+    else if (k == "mode120") s.mode120 = v < 0 ? 0 : v > 2 ? 2 : v;
     else if (k == "wide") s.wide = v;
     else if (k == "crt") s.crt = v < 0 ? 0 : v > 2 ? 2 : v;
     else if (k == "bottomCrt") s.bottomCrt = v;
@@ -72,7 +73,7 @@ static Settings readSettings(const std::string& path) {
 
 static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
-  f << "smooth " << s.smooth << "\nwide " << s.wide << "\ncrt " << s.crt << "\nbottomCrt " << s.bottomCrt << "\nbattleUi " << s.battleUi
+  f << "smooth " << s.smooth << "\nmode120 " << s.mode120 << "\nwide " << s.wide << "\ncrt " << s.crt << "\nbottomCrt " << s.bottomCrt << "\nbattleUi " << s.battleUi
     << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom << "\nmapFog " << s.mapFog
     << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\ncheatNoDadCall " << s.cheatNoDadCall << "\ncheatTeleport " << s.cheatTeleport << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
   writeFileAtomicLater(path, f.str());
@@ -1730,9 +1731,14 @@ void Engine::watchJudder(int px, int fx, int py, int fy, bool followX, bool foll
 
 void Engine::computeSmoothScroll() {
   shiftX4_ = shiftY4_ = 0;
+  shiftX_ = shiftY_ = 0.0f;
+  velX_ = velY_ = 0.0f;
   const Ppu* ppu = snes_->ppu;
   // Field map only: mode 1 with the wide tilemap the map loader uses.
-  if (!smoothScroll_ || ppu->mode != 1 || !ppu->bgLayer[0].tilemapWider || ppu->forcedBlank) return;
+  if (!smoothScroll_ || ppu->mode != 1 || !ppu->bgLayer[0].tilemapWider || ppu->forcedBlank) {
+    camPrevValid_ = false;
+    return;
+  }
   // Everything read here was captured as this frame started drawing, so it matches
   // the scroll the frame was drawn with.
   const uint8_t* p = ppu->snapBuf[0];   // from $9870: player position, 8.8 fixed point
@@ -1745,10 +1751,39 @@ void Engine::computeSmoothScroll() {
   // the PPU): the whole picture then moves by that much more.
   bool followX = ((ppu->snapH + ppu->scrollFixX) & 0x3ff) == ((px - 128) & 0x3ff);
   bool followY = ((ppu->snapV + ppu->scrollFixY) & 0x3ff) == ((py - 112) & 0x3ff);
-  if (followX) shiftX4_ = ppu->scrollFixX * 4 + ((fx * 4 + 128) >> 8);
-  if (followY) shiftY4_ = ppu->scrollFixY * 4 + ((fy * 4 + 128) >> 8);
+  if (followX) {
+    shiftX_ = (float)ppu->scrollFixX + (float)fx / 256.0f;
+    shiftX4_ = ppu->scrollFixX * 4 + ((fx * 4 + 128) >> 8);
+  }
+  if (followY) {
+    shiftY_ = (float)ppu->scrollFixY + (float)fy / 256.0f;
+    shiftY4_ = ppu->scrollFixY * 4 + ((fy * 4 + 128) >> 8);
+  }
+  // Exact per-60Hz-frame camera delta for 120 Hz backward half-frame interpolation
+  // (clamped to real walking/running/bicycle speeds; zeroed across warps/doors/stops).
+  double curX = (double)ppu->snapH + (double)shiftX_;
+  double curY = (double)ppu->snapV + (double)shiftY_;
+  if (camPrevValid_) {
+    auto wrap1024 = [](double d) {
+      d = std::fmod(d, 1024.0);
+      if (d >= 512.0) d -= 1024.0;
+      if (d < -512.0) d += 1024.0;
+      return d;
+    };
+    double dx = (followX && camPrevFollowX_) ? wrap1024(curX - camPrevX_) : 0.0;
+    double dy = (followY && camPrevFollowY_) ? wrap1024(curY - camPrevY_) : 0.0;
+    if (std::fabs(dx) <= 4.0 && std::fabs(dy) <= 4.0) {
+      if (std::fabs(dx) >= 0.004) velX_ = (float)dx;
+      if (std::fabs(dy) >= 0.004) velY_ = (float)dy;
+    }
+  }
+  camPrevX_ = curX;
+  camPrevY_ = curY;
+  camPrevFollowX_ = followX;
+  camPrevFollowY_ = followY;
+  camPrevValid_ = true;
   if (ui_.debugTools()) watchJudder(px, fx, py, fy, followX, followY);
-  if (!shiftX4_ && !shiftY4_) return;
+  if (shiftX_ == 0.0f && shiftY_ == 0.0f && velX_ == 0.0f && velY_ == 0.0f) return;
   // Sprites belonging to the party (entity slots 24-29) move with the camera, so they
   // already sit where they should; only world-fixed things need the offset.
   // Party members are drawn centred on their position, in pieces stacked above it, and the

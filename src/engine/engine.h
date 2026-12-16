@@ -61,6 +61,14 @@ class Engine {
   bool menuDebugActive() const { return patches_.menuActive(); }
   int topShiftX4() const { return shiftX4_; }
   int topShiftY4() const { return shiftY4_; }
+  // Exact 8.8 fixed-point sub-pixel scroll offset and per-60Hz-frame camera velocity
+  // (in SNES pixels) for continuous GPU presentation and 120 Hz half-frame interpolation.
+  float topShiftX() const { return shiftX_; }
+  float topShiftY() const { return shiftY_; }
+  float topVelX() const { return velX_; }
+  float topVelY() const { return velY_; }
+  int mode120() const { return ui_.settings().mode120; }
+  bool want120Hz() const { int m = ui_.settings().mode120; return m == 2 || (m == 1 && smoothScroll_); }
   const uint8_t* topFixed() const { return topFixed_.data(); }
   void setSmoothScroll(bool on) { smoothScroll_ = on; }
   int crtMode() const { return ui_.settings().crt; }
@@ -222,6 +230,10 @@ class Engine {
   std::vector<uint32_t> top_;
   std::vector<uint8_t> topFixed_ = std::vector<uint8_t>(512 * 224);
   int shiftX4_ = 0, shiftY4_ = 0;
+  float shiftX_ = 0.0f, shiftY_ = 0.0f;
+  float velX_ = 0.0f, velY_ = 0.0f;
+  bool camPrevValid_ = false, camPrevFollowX_ = false, camPrevFollowY_ = false;
+  double camPrevX_ = 0.0, camPrevY_ = 0.0;
   int clickAt_ = -1;            // the tap click being mixed in (samples into it; -1 none)
   std::vector<int16_t> bell_;   // the bicycle bell (the bike theme's own sample, decoded), 32 kHz
   double bellPos_ = -1;         // where in it the mix is (-1: not ringing)

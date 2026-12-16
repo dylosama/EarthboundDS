@@ -40,6 +40,7 @@ final class Native {
     static native void setBottomWidth(int width);
     // Development: snapshot / restore the whole emulator (used over adb, see MainActivity).
     static native void vsync(long frameTimeNanos);   // one call per display refresh
+    static native boolean want120Hz();               // top display wants 120 Hz scroll interpolation
     static native boolean saveState(String path);
     static native boolean loadState(String path);
     static native void dumpFrames(String dir);

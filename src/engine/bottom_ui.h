@@ -34,6 +34,7 @@ enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabSettings, TabCount
 // Player options (Settings tab), saved next to the game save.
 struct Settings {
   bool smooth = true;          // sub-pixel scrolling
+  int mode120 = 1;             // 120 Hz panel mode: 0 = off (60 Hz), 1 = smooth interpolation, 2 = BFI
   bool wide = true;            // 16:9 top screen (applies on the next start)
   int crt = 0;                 // CRT-Lottes shader on the top screen: 0 = off, 1 = curved, 2 = flat
   bool bottomCrt = false;      // simplified flat CRT filter on the bottom companion screen
@@ -226,6 +227,7 @@ class BottomUI {
   void setArtState(int s) { artState_ = s; }
   std::atomic<int>* artProgress() { return &artPct_; }
   bool takeArtRequest() { return artReq_.exchange(false); }
+  void setDisplayHz(int hz) { displayHz_ = hz; }
   void setImportResult(int code) {
     importMsg_ = code == 0 ? "Save imported. Choose your file on the title screen."
                : code == 1 ? "That file is not an EarthBound (USA) save."
@@ -288,7 +290,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HCrt, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop, HBackup, HBackupPage, HTitleBackups };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HCrt, HMode120, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop, HBackup, HBackupPage, HTitleBackups };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -360,7 +362,7 @@ class BottomUI {
   int backupPage_ = 0;
   bool titleBackups_ = false;   // the title screen shows the backups list
   int drawBackups(Canvas& c, int top);   // returns the y below it
-  SharedVal<int> artState_{0}, artPct_{0};
+  SharedVal<int> artState_{0}, artPct_{0}, displayHz_{0};
   SharedVal<bool> artReq_{false};
   void drawLauncherArt(Canvas& c, int y);
   uint64_t now_ = 0, importArmUntil_ = 0, importMsgUntil_ = 0;   // frames

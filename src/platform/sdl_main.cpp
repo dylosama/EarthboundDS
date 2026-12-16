@@ -44,6 +44,7 @@ struct DesktopGl {
   PFNGLGETUNIFORMLOCATIONPROC pGetUniformLocation = nullptr;
   PFNGLUNIFORM1IPROC pUniform1i = nullptr;
   PFNGLUNIFORM2IPROC pUniform2i = nullptr;
+  PFNGLUNIFORM2FPROC pUniform2f = nullptr;
   PFNGLACTIVETEXTUREPROC pActiveTexture = nullptr;
   PFNGLGENVERTEXARRAYSPROC pGenVertexArrays = nullptr;
   PFNGLBINDVERTEXARRAYPROC pBindVertexArray = nullptr;
@@ -61,7 +62,7 @@ struct DesktopGl {
            load(pLinkProgram, "glLinkProgram") && load(pGetProgramiv, "glGetProgramiv") &&
            load(pDeleteProgram, "glDeleteProgram") && load(pUseProgram, "glUseProgram") &&
            load(pGetUniformLocation, "glGetUniformLocation") && load(pUniform1i, "glUniform1i") &&
-           load(pUniform2i, "glUniform2i") && load(pActiveTexture, "glActiveTexture") &&
+           load(pUniform2i, "glUniform2i") && load(pUniform2f, "glUniform2f") && load(pActiveTexture, "glActiveTexture") &&
            load(pGenVertexArrays, "glGenVertexArrays") && load(pBindVertexArray, "glBindVertexArray") &&
            load(pDeleteVertexArrays, "glDeleteVertexArrays");
   }
@@ -116,7 +117,7 @@ struct DesktopGl {
     static const char* kDesktopSharpFrag = R"(
 uniform sampler2D img;
 uniform sampler2D mask;
-uniform ivec2 shift;
+uniform vec2 shift;
 uniform ivec2 size;
 uniform ivec2 outSize;
 uniform ivec2 vpOrigin;
@@ -134,7 +135,7 @@ void main() {
   ivec2 f = clamp(ivec2(floor(p)), ivec2(0), size - 1);
   vec3 c = texelFetch(img, f, 0).bgr;
   if (useMask == 1) {
-    ivec2 s = clamp(ivec2(floor(p + vec2(shift) * 0.25)), ivec2(0), size - 1);
+    ivec2 s = clamp(ivec2(floor(p + shift)), ivec2(0), size - 1);
     if (texelFetch(mask, f, 0).r == 0.0 && texelFetch(mask, s, 0).r == 0.0)
       c = texelFetch(img, s, 0).bgr;
   }
@@ -178,7 +179,7 @@ void main() {
 
   // crtMode: 0 = sharp, 1 = top CRT-Lottes curved, 2 = top CRT-Lottes flat, 3 = bottom CRT filter
   void present(SDL_Window* win, const uint32_t* px, int w, int h, const uint8_t* fixed,
-               int shiftX, int shiftY, int crtMode) {
+               float shiftX, float shiftY, int crtMode) {
     SDL_GL_MakeCurrent(win, ctx);
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(win, &dw, &dh);
@@ -204,7 +205,7 @@ void main() {
       glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
     }
 
-    bool useMask = fixed && (shiftX || shiftY);
+    bool useMask = fixed && (shiftX != 0.0f || shiftY != 0.0f);
     pActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, mask);
     if (useMask) {
@@ -224,7 +225,7 @@ void main() {
       pUseProgram(crtProg);
       pUniform1i(ucImg, 0);
       pUniform1i(ucMask, 1);
-      pUniform2i(ucShift, shiftX, shiftY);
+      pUniform2f(ucShift, shiftX, shiftY);
       pUniform2i(ucSize, w, h);
       pUniform2i(ucOutSize, vpW, vpH);
       pUniform1i(ucUseMask, useMask ? 1 : 0);
@@ -242,7 +243,7 @@ void main() {
       pUseProgram(sharpProg);
       pUniform1i(usImg, 0);
       pUniform1i(usMask, 1);
-      pUniform2i(usShift, shiftX, shiftY);
+      pUniform2f(usShift, shiftX, shiftY);
       pUniform2i(usSize, w, h);
       pUniform2i(usOutSize, vpW, vpH);
       pUniform2i(usVpOrigin, vpX, vpY);
@@ -392,7 +393,7 @@ int main(int argc, char** argv) {
 #ifdef EBT_HAS_GL
     if (useGlTop) {
       glTop.present(wTop, eng.topPixels(), eng.topW(), eng.topH(), eng.topFixed(),
-                    eng.topShiftX4(), eng.topShiftY4(), eng.crtMode());
+                    eng.topShiftX(), eng.topShiftY(), eng.crtMode());
     } else
 #endif
     {

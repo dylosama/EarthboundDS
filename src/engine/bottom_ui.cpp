@@ -3599,19 +3599,22 @@ void BottomUI::drawSettings(Canvas& c) {
     return;
   }
   c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
-  struct Opt { bool* v; const char* name; const char* desc; } opts[] = {
-      {&settings_.smooth, "Smooth scrolling", "Glides the camera between pixels as you walk."},
-      {&settings_.wide, "Widescreen", "More world on the top screen (from next start)."},
-      {nullptr, "CRT shader", "CRT-Lottes scanlines and shadow mask."},
-      {&settings_.bottomCrt, "Bottom CRT", "Subtle flat CRT scanlines and mask on this screen."},
-      {&settings_.battleUi, "Touch battles", "Commands, enemies and HP on this screen."},
-      {&settings_.battleHideTop, "Clean battle view", "Hide the top command window in battles."},
-      {&settings_.popups, "Mission pop-ups", "Announce new and finished missions."},
-      {&settings_.modernControls, "Modern controls", "Start menu, A talk, B run, Y bike (see Controls)."},
-      {&settings_.menus, "Touch menus", "Game menus as buttons on this screen."},
-      {&settings_.haptics, "Tap feedback", "A click and a buzz on taps; a buzz on hits and wins."},
-      {&settings_.tabsBottom, "Tabs at the bottom", "These tabs along the lower edge."},
-      {&settings_.mapFog, "Map fog", "The map fills in as you explore. Off: all of it."},
+  int panelHz = displayHz_.load();
+  std::string mode120Name = panelHz > 0 ? fmt("120 Hz mode (%d Hz)", panelHz) : std::string("120 Hz mode");
+  struct Opt { bool* v; int kind; const char* name; const char* desc; } opts[] = {
+      {&settings_.smooth, HToggle, "Smooth scrolling", "Glides the camera between pixels as you walk."},
+      {nullptr, HMode120, mode120Name.c_str(), "Smooth: 120 fps scroll. BFI: black frames for CRT motion clarity."},
+      {&settings_.wide, HToggle, "Widescreen", "More world on the top screen (from next start)."},
+      {nullptr, HCrt, "CRT shader", "CRT-Lottes scanlines and shadow mask."},
+      {&settings_.bottomCrt, HToggle, "Bottom CRT", "Subtle flat CRT scanlines and mask on this screen."},
+      {&settings_.battleUi, HToggle, "Touch battles", "Commands, enemies and HP on this screen."},
+      {&settings_.battleHideTop, HToggle, "Clean battle view", "Hide the top command window in battles."},
+      {&settings_.popups, HToggle, "Mission pop-ups", "Announce new and finished missions."},
+      {&settings_.modernControls, HToggle, "Modern controls", "Start menu, A talk, B run, Y bike (see Controls)."},
+      {&settings_.menus, HToggle, "Touch menus", "Game menus as buttons on this screen."},
+      {&settings_.haptics, HToggle, "Tap feedback", "A click and a buzz on taps; a buzz on hits and wins."},
+      {&settings_.tabsBottom, HToggle, "Tabs at the bottom", "These tabs along the lower edge."},
+      {&settings_.mapFog, HToggle, "Map fog", "The map fills in as you explore. Off: all of it."},
   };
   const int listTop = top + 4, bottom = c.h() - 4;
   c.setClip(0, listTop, c.w(), bottom);
@@ -3633,16 +3636,18 @@ void BottomUI::drawSettings(Canvas& c) {
         c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
       } else {
         static const char* kCrtNames[3] = {"Off", "Curved", "Flat"};
-        int mode = settings_.crt >= 0 && settings_.crt <= 2 ? settings_.crt : 0;
+        static const char* k120Names[3] = {"Off", "Smooth", "BFI"};
+        int raw = o.kind == HCrt ? settings_.crt : settings_.mode120;
+        int mode = raw >= 0 && raw <= 2 ? raw : 0;
         bool on = mode != 0;
         int sw = 58, sx = c.w() - 16 - sw, sy = y + (h - 22) / 2;
         c.panel(sx, sy, sw, 22, on ? 0x2f6b3a : col::barBg, on ? col::ok : col::dim);
-        const char* lbl = kCrtNames[mode];
+        const char* lbl = (o.kind == HCrt ? kCrtNames : k120Names)[mode];
         c.text(sx + (sw - c.textWidth(lbl)) / 2, sy + 4, lbl, col::text);
       }
       int hy = std::max(y, listTop);
       if (std::min(y + h, bottom) > hy)
-        hit(6, hy, c.w() - 12, std::min(y + h, bottom) - hy, o.v ? HToggle : HCrt, tidx);
+        hit(6, hy, c.w() - 12, std::min(y + h, bottom) - hy, o.kind, tidx);
     }
     y += h + 2;
   }
@@ -3924,6 +3929,10 @@ void BottomUI::tap(int x, int y) {
       }
       case HCrt:
         settings_.crt = (settings_.crt + 1) % 3;
+        settingsChanged_ = true;
+        break;
+      case HMode120:
+        settings_.mode120 = (settings_.mode120 + 1) % 3;
         settingsChanged_ = true;
         break;
       case HCheat: {

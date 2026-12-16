@@ -12,6 +12,7 @@ final class ScreenView extends FrameLayout implements SurfaceHolder.Callback {
     private final int which, srcH;
     private int srcW;
     private final SurfaceView surface;
+    private float preferredHz;
 
     ScreenView(Context ctx, int which, int srcW, int srcH) {
         super(ctx);
@@ -23,6 +24,21 @@ final class ScreenView extends FrameLayout implements SurfaceHolder.Callback {
         surface.getHolder().addCallback(this);
         addView(surface, new LayoutParams(1, 1, Gravity.CENTER));
         if (which == 1) surface.setOnTouchListener((v, e) -> { forwardTouch(e); return true; });
+    }
+
+    void setPreferredFrameRate(float hz) {
+        preferredHz = hz;
+        applyFrameRate(surface.getHolder().getSurface());
+    }
+
+    private void applyFrameRate(android.view.Surface s) {
+        if (s == null || !s.isValid() || preferredHz <= 0f) return;
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            s.setFrameRate(preferredHz, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    android.view.Surface.CHANGE_FRAME_RATE_ALWAYS);
+        } else if (android.os.Build.VERSION.SDK_INT >= 30) {
+            s.setFrameRate(preferredHz, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+        }
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
@@ -78,7 +94,10 @@ final class ScreenView extends FrameLayout implements SurfaceHolder.Callback {
         Native.touch(x, y, a);
     }
 
-    @Override public void surfaceCreated(SurfaceHolder h) {}
-    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { Native.setSurface(which, h.getSurface(), w, hh); }
+    @Override public void surfaceCreated(SurfaceHolder h) { applyFrameRate(h.getSurface()); }
+    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {
+        applyFrameRate(h.getSurface());
+        Native.setSurface(which, h.getSurface(), w, hh);
+    }
     @Override public void surfaceDestroyed(SurfaceHolder h) { Native.setSurface(which, null, 0, 0); }
 }

@@ -28,7 +28,7 @@ inline constexpr const char* kSharpFragBody = R"(
 uniform sampler2D img;
 uniform sampler2D mask;
 uniform int scale;
-uniform ivec2 shift;
+uniform vec2 shift;
 uniform ivec2 size;
 uniform int useMask;
 uniform ivec2 origin;
@@ -44,7 +44,8 @@ void main() {
   ivec2 f = op / scale;
   vec3 c = texelFetch(img, f, 0).bgr;
   if (useMask == 1) {
-    ivec2 s = clamp((op + shift + scale * 64) / scale - 64, ivec2(0), size - 1);
+    vec2 p = (vec2(op) + vec2(0.5)) / float(scale);
+    ivec2 s = clamp(ivec2(floor(p + shift)), ivec2(0), size - 1);
     if (texelFetch(mask, f, 0).r == 0.0 && texelFetch(mask, s, 0).r == 0.0)
       c = texelFetch(img, s, 0).bgr;
   }
@@ -69,7 +70,7 @@ void main() {
 inline constexpr const char* kCrtFragBody = R"(
 uniform sampler2D img;
 uniform sampler2D mask;
-uniform ivec2 shift;
+uniform vec2 shift;
 uniform ivec2 size;
 uniform ivec2 outSize;
 uniform int useMask;
@@ -165,7 +166,7 @@ void main() {
   ivec2 baseCell = clamp(ivec2(floor(pos * texSize)), ivec2(0), maxCell);
   bool scrollBg = (useMask == 1) && (texelFetch(mask, baseCell, 0).r == 0.0);
   vec3 fallback = scrollBg ? texelFetch(img, baseCell, 0).bgr : vec3(0.0);
-  vec2 samplePos = scrollBg ? (pos + vec2(shift) * 0.25 / texSize) : pos;
+  vec2 samplePos = scrollBg ? (pos + shift / texSize) : pos;
 
   vec2 sp = samplePos * texSize;
   vec2 fl = floor(sp);

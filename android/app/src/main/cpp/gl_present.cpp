@@ -79,7 +79,8 @@ bool GlPresenter::init() {
   const EGLint ctxAttrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
   ctx_ = eglCreateContext(dpy_, cfg_, EGL_NO_CONTEXT, ctxAttrs);
   if (ctx_ == EGL_NO_CONTEXT) return false;
-  GLOG("gl: ready (visual %d)", visual_);
+  eglPresentTime_ = reinterpret_cast<EglPresentTimeFn>(eglGetProcAddress("eglPresentationTimeANDROID"));
+  GLOG("gl: ready (visual %d, presentTime %s)", visual_, eglPresentTime_ ? "yes" : "no");
   return true;
 }
 
@@ -134,12 +135,12 @@ void GlPresenter::dropSurface(int which) {
   surfWin_[which] = nullptr;
   surfW_[which] = 0;
   surfH_[which] = 0;
-  noWait_[which] = false;
+  swapInt_[which] = -1;
 }
 
 bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int w, int h, int scale,
-                          const uint8_t* fixed, int shiftX, int shiftY, int originX, int originY,
-                          int crtMode, int winW, int winH) {
+                          const uint8_t* fixed, float shiftX, float shiftY, int originX, int originY,
+                          int crtMode, int winW, int winH, int64_t presentNs, bool upload, int swapInterval) {
   if (failed_) return false;
   if (ctx_ == EGL_NO_CONTEXT && !init()) { failed_ = true; GLOG("gl: unavailable, using CPU copy"); return false; }
   bool useTopCrt = which == 0 && crtMode != 0 && !crtFailed_ && winW > 0 && winH > 0;
@@ -174,12 +175,11 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
     surfH_[which] = bufH;
   }
   if (!eglMakeCurrent(dpy_, surf_[which], surf_[which], ctx_)) { dropSurface(which); badWin_[which] = win; return false; }
-  if (!noWait_[which]) {
-    // Hand frames off without waiting for a free buffer: each frame is already posted at
-    // the display's refresh, and the compositor shows the newest one. Waiting instead let
-    // the queue fall a whole refresh behind and stay there.
-    eglSwapInterval(dpy_, 0);
-    noWait_[which] = true;
+  if (swapInt_[which] != swapInterval) {
+    // 0: hand off without waiting at 60 Hz; 1: strict FIFO vsync lock for 120 Hz paired
+    // Smooth/BFI swaps so SurfaceFlinger never drops or overwrites a frame in the queue.
+    eglSwapInterval(dpy_, swapInterval);
+    swapInt_[which] = swapInterval;
   }
   if (useTopCrt) {
     if (!crtProgram()) { crtFailed_ = true; dropSurface(which); return false; }
@@ -200,13 +200,13 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     texW_[which] = w; texH_[which] = h;
-  } else {
+  } else if (upload) {
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
   }
-  bool useMask = fixed && (shiftX || shiftY);
+  bool useMask = fixed && (shiftX != 0.0f || shiftY != 0.0f);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, mask_[which]);
-  if (useMask) {
+  if (fixed && (upload || maskW_[which] != w || maskH_[which] != h)) {
     if (maskW_[which] != w || maskH_[which] != h) {
       glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, fixed);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -225,7 +225,7 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
     glUseProgram(crtProg_);
     glUniform1i(ucImg_, 0);
     glUniform1i(ucMask_, 1);
-    glUniform2i(ucShift_, shiftX, shiftY);
+    glUniform2f(ucShift_, shiftX, shiftY);
     glUniform2i(ucSize_, w, h);
     glUniform2i(ucOutSize_, bufW, bufH);
     glUniform1i(ucUseMask_, useMask ? 1 : 0);
@@ -244,15 +244,38 @@ bool GlPresenter::present(int which, ANativeWindow* win, const uint32_t* px, int
     glUniform1i(uImg_, 0);
     glUniform1i(uMask_, 1);
     glUniform1i(uScale_, scale);
-    glUniform2i(uShift_, shiftX, shiftY);
+    glUniform2f(uShift_, shiftX, shiftY);
     glUniform2i(uSize_, w, h);
     glUniform1i(uUseMask_, useMask ? 1 : 0);
     glUniform2i(uOrigin_, originX, originY);
   }
   glDrawArrays(GL_TRIANGLES, 0, 3);
+  if (which == 0 && eglPresentTime_ && presentNs > 0)
+    eglPresentTime_(dpy_, surf_[which], presentNs);
   if (!eglSwapBuffers(dpy_, surf_[which])) {
     GLOG("gl: swap failed on screen %d (0x%x)", which, eglGetError());
     dropSurface(which);
+  }
+  return true;
+}
+
+bool GlPresenter::presentBlack(int which, ANativeWindow* win, int64_t presentNs, int swapInterval) {
+  if (failed_ || dpy_ == EGL_NO_DISPLAY || ctx_ == EGL_NO_CONTEXT || !win) return false;
+  if (surfWin_[which] != win || surf_[which] == EGL_NO_SURFACE) return false;
+  if (!eglMakeCurrent(dpy_, surf_[which], surf_[which], ctx_)) { dropSurface(which); return false; }
+  if (swapInt_[which] != swapInterval) {
+    eglSwapInterval(dpy_, swapInterval);
+    swapInt_[which] = swapInterval;
+  }
+  glViewport(0, 0, surfW_[which], surfH_[which]);
+  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  if (which == 0 && eglPresentTime_ && presentNs > 0)
+    eglPresentTime_(dpy_, surf_[which], presentNs);
+  if (!eglSwapBuffers(dpy_, surf_[which])) {
+    GLOG("gl: black swap failed on screen %d (0x%x)", which, eglGetError());
+    dropSurface(which);
+    return false;
   }
   return true;
 }
