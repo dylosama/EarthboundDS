@@ -29,7 +29,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     private BottomPresentation presentation;
     private DisplayManager displays;
     private LinearLayout root;
-    private ScreenView inlineBottom;
+    private ScreenView topView, inlineBottom;
     // analog state, so stick/hat movement becomes clean press/release pairs
     private final boolean[] dir = new boolean[4];
     private int scrollDir;
@@ -79,20 +79,63 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         Native.setBottomDim(dim);
     }
 
-    // The game draws 60 pictures a second: run each panel at 60 Hz, not 120, which halves its
-    // refresh and the compositor's work for it (less power and heat, same smoothness).
-    static void prefer60Hz(android.view.Window w, Display d) {
+    private boolean top120Applied;
+    // Choose the display mode closest to targetHz at the current physical resolution
+    // (120 Hz when 120 Hz Smooth or BFI is enabled; 60 Hz otherwise).
+    static void preferRefreshRate(android.view.Window w, Display d, float targetHz) {
         if (w == null || d == null) return;
         Display.Mode best = null;
+        float bestDiff = Float.MAX_VALUE;
         Display.Mode cur = d.getMode();
-        for (Display.Mode m : d.getSupportedModes())
-            if (Math.abs(m.getRefreshRate() - 60f) < 1f && m.getPhysicalWidth() == cur.getPhysicalWidth()
-                    && m.getPhysicalHeight() == cur.getPhysicalHeight()) best = m;
+        for (Display.Mode m : d.getSupportedModes()) {
+            if (m.getPhysicalWidth() != cur.getPhysicalWidth()
+                    || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
+            float diff = Math.abs(m.getRefreshRate() - targetHz);
+            if (diff < bestDiff) { bestDiff = diff; best = m; }
+        }
         if (best == null) return;
         WindowManager.LayoutParams lp = w.getAttributes();
-        if (lp.preferredDisplayModeId == best.getModeId()) return;
+        if (lp.preferredDisplayModeId == best.getModeId() && lp.preferredRefreshRate == best.getRefreshRate()) return;
         lp.preferredDisplayModeId = best.getModeId();
+        lp.preferredRefreshRate = best.getRefreshRate();
         w.setAttributes(lp);
+        android.util.Log.i("ebthor", "display " + d.getDisplayId() + " target " + targetHz
+                + " Hz -> mode " + best.getModeId() + " (" + best.getRefreshRate() + " Hz)");
+    }
+
+    static void prefer60Hz(android.view.Window w, Display d) {
+        preferRefreshRate(w, d, 60f);
+    }
+
+    private void applyRefreshRate(boolean want120) {
+        float hz = want120 ? 120f : 60f;
+        preferRefreshRate(getWindow(), getDisplay(), hz);
+        if (topView != null) topView.setPreferredFrameRate(hz);
+        if (presentation != null) applyBottomRefreshRate(presentation.getWindow(), presentation.getDisplay(), want120);
+    }
+
+    // If top wants 120 Hz and the lower panel only supports 60 Hz, clear the lower
+    // window's refresh vote (0) instead of actively voting for 60 Hz on a shared display group.
+    static void applyBottomRefreshRate(android.view.Window w, Display d, boolean want120) {
+        if (w == null || d == null) return;
+        if (!want120) { prefer60Hz(w, d); return; }
+        Display.Mode cur = d.getMode();
+        float maxHz = 0f;
+        for (Display.Mode m : d.getSupportedModes()) {
+            if (m.getPhysicalWidth() == cur.getPhysicalWidth()
+                    && m.getPhysicalHeight() == cur.getPhysicalHeight()
+                    && m.getRefreshRate() > maxHz) maxHz = m.getRefreshRate();
+        }
+        if (maxHz >= 105f) {
+            preferRefreshRate(w, d, 120f);
+        } else {
+            WindowManager.LayoutParams lp = w.getAttributes();
+            if (lp.preferredDisplayModeId == 0 && lp.preferredRefreshRate == 0f) return;
+            lp.preferredDisplayModeId = 0;
+            lp.preferredRefreshRate = 0f;
+            w.setAttributes(lp);
+            android.util.Log.i("ebthor", "display " + d.getDisplayId() + " cleared 60 Hz vote (top wants 120 Hz)");
+        }
     }
 
     private void applyIdleTo(android.view.Window w) {
@@ -108,6 +151,11 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         @Override public void doFrame(long t) {
             if (!running) return;
             Native.vsync(t);
+            boolean want120 = Native.want120Hz();
+            if (want120 != top120Applied) {
+                top120Applied = want120;
+                applyRefreshRate(want120);
+            }
             int h = Native.takeHaptic();
             if (h != 0) playHaptic(h);
             pumpAchievements();
@@ -482,13 +530,15 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             return;
         }
         running = true;
+        top120Applied = Native.want120Hz();
         hidePickerBottom();
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xff000000);
-        root.addView(new ScreenView(this, 0, Native.topWidth(), Native.topHeight()),
-                new LinearLayout.LayoutParams(-1, 0, 1f));
+        topView = new ScreenView(this, 0, Native.topWidth(), Native.topHeight());
+        root.addView(topView, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
+        applyRefreshRate(top120Applied);
         hideSystemUi();
         displays.registerDisplayListener(this, null);
         attachBottom();
@@ -555,7 +605,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             try {
                 presentation = new BottomPresentation(this, second);
                 presentation.show();
-                prefer60Hz(presentation.getWindow(), second);
+                applyBottomRefreshRate(presentation.getWindow(), second, top120Applied);
                 if (dimmed || sleepAllowed) applyIdleTo(presentation.getWindow());
             } catch (WindowManager.InvalidDisplayException e) {
                 presentation = null;
