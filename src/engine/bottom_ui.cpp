@@ -425,7 +425,11 @@ int BottomUI::heroSprite(int id) const {
 }
 
 bool BottomUI::anyUnseen() const {
-  for (auto& id : t_.unlocked) if (!t_.seen.count(id)) return true;
+  // Only what the tab can show: a step can open before its mission does (Fly Honey turns up
+  // before anyone speaks of Belch), and is drawn, and so seen, only on the mission's card.
+  for (auto& ch : guide_.chapters())
+    for (auto& o : ch.objs)
+      if (t_.unlocked.count(o.id) && !t_.seen.count(o.id) && (!o.step() || t_.unlocked.count(o.parent))) return true;
   return false;
 }
 

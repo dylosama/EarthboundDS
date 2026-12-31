@@ -18,6 +18,10 @@ namespace ebt {
 // dialogue, matched as the game prints them, so a mission appears exactly when
 // the game hands the player that goal. An empty done list means the mission
 // is ticked by hand, or completes once a later main mission unlocks.
+// The Hint Shop's lines are paid for and easily never heard: a mission that opens on one
+// also needs a trigger the story itself gives. The same goes for a line only one passer-by
+// says. Check where in the ROM a phrase is spoken: Tony's "Hi, it's me" and Brick Road's
+// "I'm Brick Road" are both from much later than Winters.
 // Mission text says only what the player has just been told; anything more
 // goes in the hint, which stays hidden until the player asks for it.
 static const char* kGuideData = R"GUIDE(
@@ -61,10 +65,10 @@ T|tw_p_free||party:2|Free the missing girl.|He leaves a key behind; take it to t
 M|tw_sanct2|party:2||Find the second sanctuary, the Lilliput Steps.|A cave near the village drugstore leads there.|3976,1104
 T|tw_s_mole||beat:Mondo Mole|Get through the cave near the village.|A huge mole guards the end. It can be paralysed.
 T|tw_s_mel||text:recorded the melody of the Lilliput Steps|Record the melody of the Lilliput Steps.
-M|tw_band|text:is up to their eyes in debt||The band at the Chaos Theater is buried in debt. Help them, and they can help you.|Someone in Twoson owes you a reward. Spend it at the theatre.|2176,6568
+M|tw_band|text:is up to their eyes in debt;text:we're really deep in debt;item:Backstage pass;item:Wad of bills||The band at the Chaos Theater is buried in debt. Help them, and they can help you.|Someone in Twoson owes you a reward. Spend it at the theatre.|2176,6568
 T|tw_b_pass||item:Backstage pass|Get into the Chaos Theater.|Two band members wait by the black van outside.
 T|tw_b_money||item:Wad of bills|Find the money to clear the band's debt.|Someone who wanted to see you in Burglin Park has a reward waiting.
-T|tw_b_bus||text:We can take you to Threed in our tour bus|Pay off the band's debt at the Chaos Theater.|The manager's room is on the far left.
+T|tw_b_bus||text:now the Runaway Five are free to leave;text:Our tour bus is too loud for|Pay off the band's debt at the Chaos Theater.|The manager's room is on the far left.
 S|tw_parents|party:2||Let her parents know she is safe.|Their house is next to the preschool in Twoson. There is a present upstairs.|1408,6560
 S|tw_bike|after:on_road|item:Bicycle|Get a bicycle to get around faster.|The bike shop in Twoson. Ride it with Y when you are on your own.
 S|tw_teddy|after:on_road|item:Teddy bear|Get a teddy bear: it takes hits for the party.|One waits upstairs in a house in Twoson; the department store sells them too.
@@ -78,19 +82,19 @@ S|tw_items|open:tw_band|found:25|Fill your bag: hold 25 different items.
 S|tw_gifts|open:tw_paula|flags:329,32a,32e,32f,330,331,332,333,334,335,336,35c,35d|Open every present around here.|Twoson, Peaceful Rest Valley, Happy Happy Village and the Lilliput Steps. Trash cans do not count.
 S|tw_photos|open:tw_paula|flags:2bc,2bd,2be,2bf|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 3-6. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
 C|Threed and Winters|A gloomy town past a haunted tunnel, and a cold school far to the north.
-M|th_town|after:tw_band||Look around Threed. Something is very wrong with this town.|Things will not go to plan at the hotel. When the story moves somewhere else, follow it there.|5536,9008
-M|wi_jeff|text:Hi, it's me--Tony||A boy far to the north has heard the call. Help him on his way.|Raid the school lockers, then head south across the lake.|496,2312
+M|th_town|after:tw_band;flags:d3||Look around Threed. Something is very wrong with this town.|Things will not go to plan at the hotel. When the story moves somewhere else, follow it there.|5536,9008
+M|wi_jeff|party:3||A boy far to the north has heard the call. Help him on his way.|Raid the school lockers, then head south across the lake.|496,2312
 T|wi_j_key||item:Bad key machine|Get past the school's locked gate.|Your roommate's friend downstairs has a key. It does not quite work, so ask again.
 T|wi_j_lake||text:The Bubble Monkey joins you|Find a way across the lake south of the school.|A monkey who loves bubble gum can help. Wait on the dirt circle by the shore.
-T|wi_j_maze||text:I'm Brick Road|Make your way through the maze cave beyond the lake.|Its builder is somewhere inside.
+T|wi_j_maze||text:Way to go. Please come back again;after:wi_j_lab|Make your way through the maze cave beyond the lake.|Its builder is somewhere inside.
 T|wi_j_lab||text:I call the Sky Runner|Reach the laboratory past the stone circle.|Sneak past the cave boys. The scientist there has an old invention for you.
 M|th_zombies|after:wi_jeff||Threed is overrun by zombies. Find a way to drive them out.|Your Twoson inventor sends a trap by delivery. Put it inside the big tent and sleep at the hotel.|5536,9008
 T|th_z_tent||beat:Boogey Tent|Something lurks in the tent at the south of town.|Go in ready for a fight. Check the trash can it leaves behind.
 T|th_z_paper||item:Zombie paper|Get the trap your inventor friend is sending.|Wait for the phone call, then collect the delivery.
 T|th_z_barf||beat:Mini Barf|Set the trap in the circus tent, then clear the way under the graveyard.|Lay it out in the tent, sleep at the hotel, then go down the ladder the zombies were blocking.
-M|th_saturn|text:Belch really loves Fly Honey;text:The zombies' leader likes Fly Honey||Find the way through the waterfall to the factory beyond.|Stand in front of Grapefruit Falls and do nothing at all for three minutes.|272,7776
+M|th_saturn|after:th_zombies;text:Belch really loves Fly Honey;text:The zombies' leader likes Fly Honey;text:Base behind Grapefruit Falls;text:Say the password||The zombies' leader, Belch, is still out there. Find his base.|Go north from the tunnel under the graveyard. The people of Saturn Valley know the way in, behind Grapefruit Falls.|272,7776
 T|th_s_honey||item:Jar of Fly Honey|Make sure you have some Fly Honey.|It was in the trash can left after the fight in the tent. Keep it.
-T|th_s_wait||text:Mr. Saturn must have told you to wait for three minutes|Find out how to pass Grapefruit Falls.|The people of Saturn Valley know. Then stand still at the falls.
+T|th_s_wait||text:Mr. Saturn must have told you to wait for three minutes;text:Then stand still, wait for three minutes;text:Okay... you may enter;after:th_s_belch|Find out how to pass Grapefruit Falls.|The people of Saturn Valley know. Then stand still at the falls.
 T|th_s_belch||beat:Master Belch|Defeat the boss of the factory.|Use the Fly Honey in battle.
 M|th_sanct3|after:th_saturn|text:recorded the melody of the Milky Well|Find the third sanctuary, the Milky Well.|The cave at the upper right of Saturn Valley.|272,7776
 T|th_m_sprout||beat:Trillionage Sprout|Get to the end of the cave.|A giant sprout guards it.
@@ -111,14 +115,14 @@ M|de_road|after:th_sanct3||Head for the big city of Fourside.|Take the bus from 
 S|de_lens|text:I lost a pair of contact lenses here in the Dusty Dunes Desert|item:Contact lens|Someone lost a contact lens in the desert sand.|It glints near a buried Double Burger in the west. The owner waits at the Fourside bakery, second floor.|2960,9040
 S|de_worm|after:th_sanct3|beat:Criminal Caterpillar|A rare caterpillar roams the desert. Catch it for a lot of experience.|Sneak up on it from behind.
 S|de_bat|after:th_sanct3|item:Mr. Baseball bat;item:Big league bat|Buy the bat sold at the desert drugstore.|The drugstore where the bus got stuck.
-M|fs_diamond|text:there is someone who's starving||The band is in trouble again, and a miner in the desert needs help.|The man digging near the desert drugstore. Feed him, then visit his mine.|1280,10008
+M|fs_diamond|text:there is someone who's starving;text:someone asked me to dig for buried gold;item:Diamond||The band is in trouble again, and a miner in the desert needs help.|The man digging near the desert drugstore. Feed him, then visit his mine.|1280,10008
 T|fs_d_moles||beat:Guardian Digger|Clear the mine of the giant moles.|There are five; they bounce back physical attacks, so use PSI and items.
 T|fs_d_gem||item:Diamond|Collect the miners' reward.|Talk to the miner outside, then cross the bridge to Fourside.
 M|fs_store|after:fs_diamond||Something strange is going on in Fourside.|Free the band at the theatre, then go shopping at the department store.|3040,4040
 T|fs_s_spook||beat:Dept. Store Spook|Find out what happened at the department store.|Go shopping; stay to the end. Then up to the fourth-floor office.
 T|fs_s_moon||met:Abstract Art|Find the way into the strange town behind the cafe.|Help the crowd in the alley, then check behind the cafe counter.
 T|fs_s_mani||beat:Evil Mani-Mani|Find the source of the strangeness.|Not everything there means what it says: yes is no.
-M|fs_tower|text:To meet Geldegarde Monotoli, you'll need our help||Reach the top of the Monotoli building.|A cave of monkeys in the desert ends with a teacher. With the band's help, the lifts take you to the 48th floor.|3040,4040
+M|fs_tower|after:fs_store;text:To meet Geldegarde Monotoli, you'll need our help||Reach the top of the Monotoli building.|A cave of monkeys in the desert ends with a teacher. With the band's help, the lifts take you to the 48th floor.|3040,4040
 T|fs_t_yogurt||item:Yogurt dispenser|Find the teacher at the end of the monkey caves.|The ladder north of the desert drugstore. Bring food, the Pencil eraser and patience: the monkeys trade.
 T|fs_t_robot||beat:Clumsy Robot|Get to the 48th floor of the Monotoli building.|Bring the maid what she wants, then follow her. Its PSI shield bounces magic: just bash.
 M|fs_sanct4|after:fs_tower|text:recorded the melody of the Rainy Circle|Find the fourth sanctuary, the Rainy Circle.|It is back in Winters, in the cave north of the stone circle.|496,2312
@@ -135,7 +139,7 @@ S|fs_mel|after:fs_sanct4|melodies:4|Collect half of the eight melodies.
 S|fs_gifts|open:de_road|flags:372,373,374,375,376,377,378,379,37a,37c,37d,37f,380,381,382,383,384,385,386,387,37b,37e,38b,38c,38d,38e,38f,389,38a,363,365,367,368,369,36a,36b,36c,36d,36e,36f,370,371,35b|Open every present around here.|The desert, the gold mine, the Monotoli building, the strange town behind the cafe, the monkey caves and the Rainy Circle. Trash cans do not count.
 S|fs_photos|open:de_road|flags:2c6,2c7,2c8,2c9,2ca,2cb,2cc|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 13-19. One needs a lost seed returned, another the mine cleared. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
 C|Summers and Dalaam|A seaside resort, and a kingdom in the clouds.
-M|su_stoic|text:You need to make a reservation by phone to go to the Stoic Club||Get into the Stoic Club. You need a reservation by phone.|A man in a house near the harbour knows the number. Inside the club, someone has a cake you should eat.|4432,2824
+M|su_stoic|flags:d7;text:You need to make a reservation by phone to go to the Stoic Club;text:Do you know the Stoic Club, in Summers;text:this is the Stoic Club;party:4||Get into the Stoic Club. You need a reservation by phone.|A man in a house near the harbour knows the number. Inside the club, someone has a cake you should eat.|4432,2824
 M|da_poo|after:su_stoic|party:4|Follow the prince of Dalaam through his training.|Accept every trial, however strange it sounds. He joins you in Summers afterwards.|4560,3592
 M|su_museum|party:4|item:Hieroglyph copy|Visit the museum in Summers.|The guard loves jewellery: the prince is carrying a small gem. Ask for a copy of what you read on the wall.|6000,2712
 M|fs_venus|text:It's me, Mr. Spoon from the Fourside Museum||The man from the Fourside museum wants something from you.|He is a fan of the singer at the Topolla Theater. Watch her show, then go backstage.|3040,4040
@@ -157,7 +161,7 @@ S|su_gifts|open:su_stoic|flags:39b,39c,39d,39e,39f,3a0,3a1,3a2,3a3,3a4,3a5,3a6,3
 S|su_photos|open:su_stoic|flags:2cd,2ce,2d0,2d1,2d2,2d3|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 20, 21 and 23-26. Some need the prince with you. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
 C|Scaraba and Deep Darkness|Across the sea to the desert kingdom, and into the swamp.
 M|sc_sail|after:su_sanct6|beat:Kraken|Find a way across the sea to Scaraba.|Ships leave from the Summers harbour; the fare is per person. Something big waits at sea.|4432,2824
-M|sc_pyramid|text:You need to be able to read hieroglyphs to solve the mystery of the Pyramid||Solve the mystery of the Pyramid.|The copy from the museum shows the way: step on the stones in front of the sphinx in its order.|1784,4888
+M|sc_pyramid|flags:d9;text:You need to be able to read hieroglyphs to solve the mystery of the Pyramid||Solve the mystery of the Pyramid.|The copy from the museum shows the way: step on the stones in front of the sphinx in its order.|1784,4888
 T|sc_p_general||beat:Guardian General|Get through the Pyramid to its guard.|Head right through each room. Its defence is high but its HP is low.
 T|sc_p_eye||item:Hawk eye|Find what the old coffin was hiding.|Step on the odd tile in the last room, then go back to the altar.
 M|sc_sub|item:Key to the tower;text:There's an old submarine at the back of the dungeon||Find a way across to the swamp beyond Scaraba.|The key opens the walking tower to the north-west. Take the third rope on the first floor; at the top, the second hole.|1216,4208
@@ -176,7 +180,7 @@ S|sc_items|open:dd_swamp|found:90|Fill your bag: hold 90 different items.
 S|sc_gifts|open:sc_sail|flags:395,396,397,398,399,39a,3b1,3b2,3b3,3b4,3b5,3b6|Open every present around here.|The stone guards inside the Pyramid, and Deep Darkness.
 S|sc_photos|open:sc_sail|flags:2d4,2d5,2d6,2d7|The photographer turns up at special spots as you travel. Get every picture he takes around here.|Album photos 27-30. He appears as you pass his spot, and some spots only work for a while, so a missed picture can be gone for good. Adventure > Album shows which numbers you still need.
 C|Tenda Village and the Underworld|A shy people, and a land of giants beneath them.
-M|te_book|text:To correct shyness, you should let that person read a self-help book;text:Please use the book to help the shy Tenda tribe|item:Shyness book|The Tenda are too shy to help. They need a self-help book.|Your inventor friend had it. Things to do in Winters come first: a new eraser machine, and the base under the stone circle.|4512,7112
+M|te_book|flags:db;text:To correct shyness, you should let that person read a self-help book;text:Please use the book to help the shy Tenda tribe|item:Shyness book|The Tenda are too shy to help. They need a self-help book.|Your inventor friend had it. Things to do in Winters come first: a new eraser machine, and the base under the stone circle.|4512,7112
 T|te_b_eraser||item:Eraser eraser|Get the new machine from the laboratory in Winters.|A mouse by the table has it.
 T|te_b_base||beat:Starman Deluxe|Investigate the base under the stone circle in Winters.|Use the new machine on the statue inside. Get rid of the leader's shield and ignore the helpers it calls.
 T|te_b_book||item:Shyness book|Find the self-help book.|It was returned to the Onett library: the far-left bookcase.
@@ -205,10 +209,10 @@ S|te_star|open:te_f_dog|item:Star pendant|Find the best pendant of all: it guard
 S|te_holypan|after:te_sanct7|item:Holy fry pan|Get your friend the best frying pan.|Somewhere in the land of giants sells it.
 S|te_kings|open:te_sanct7|items:Sword of kings,Bracer of kings,Diadem of kings,Cloak of kings|Gather all four royal treasures for the prince.|Pink Cloud, Lumine Hall, the land of giants, and a rare drop under the stone circle (gone once that base falls).
 C|The final journey|Everything leads to one place.
-M|fi_magicant|text:This is the realm of Magicant||Explore the realm of your own mind.|Its far end is the Sea of Eden.|6016,4512
+M|fi_magicant|after:te_sanct8;text:This is the realm of Magicant||Explore the realm of your own mind.|Its far end is the Sea of Eden.|6016,4512
 S|fi_mbat|open:fi_magicant|item:Magicant bat|Find the bat hidden in the realm of your mind.|At the top of the path. Do not miss it.
 S|fi_goddess|open:fi_magicant|item:Goddess band|Find the band hidden in the realm of your mind.
-M|fi_phase|text:A very special substance is necessary to complete the Phase Distorter|item:Meteorite piece|The scientists need a very special substance for their machine.|Think back to the very first night.|272,7776
+M|fi_phase|text:A very special substance is necessary to complete the Phase Distorter;text:If I only had a piece of a meteorite;text:Have you seen a meteorite anywhere recently|item:Meteorite piece|The scientists need a very special substance for their machine.|Think back to the very first night.|272,7776
 M|fi_end|after:fi_phase||Travel to the past and finish it.|Stock up first: there is no coming back.|272,7776
 T|fi_e_bat||item:Legendary bat|Find the legendary weapon in the Cave of the Past.|Head west from the start.
 T|fi_e_cave||beat:Ultimate Octobot;beat:Final Starman|Fight your way through the Cave of the Past.|Keep everyone healed; the strongest enemies of the game live here.
@@ -513,19 +517,19 @@ bool Guide::unlockHolds(const Objective& o, const GameData& g, const Tracker& t)
   // finishing a mission proves it was given, even if its trigger was missed
   for (auto& c : o.done)
     if ((c.kind == "text" || c.kind == "item" || c.kind == "party" || c.kind == "beat" || c.kind == "met") && holds(c, g, t)) return true;
-  return false;
+  // (one made of steps: all of them done)
+  return !o.side && !o.step() && o.done.empty() && stepsDone(o, t);
+}
+
+bool Guide::stepsDone(const Objective& o, const Tracker& t) const {
+  auto st = steps(o.id);
+  for (auto* s : st) if (!t.done.count(s->id)) return false;
+  return !st.empty();
 }
 
 bool Guide::finishHolds(const Objective& o, const GameData& g, const Tracker& t) const {
   for (auto& c : o.done) if (holds(c, g, t)) return true;
-  if (!o.step() && !o.side && o.done.empty()) {   // a main mission made of steps: all of them done
-    auto st = steps(o.id);
-    if (!st.empty()) {
-      bool all = true;
-      for (auto* s : st) all = all && t.done.count(s->id);
-      if (all) return true;
-    }
-  }
+  if (!o.step() && !o.side && o.done.empty() && stepsDone(o, t)) return true;   // a main mission made of steps
   // a step of a mission the game finished is behind you too (not one ticked by hand: its
   // card shows the steps ticked, and unticking it must not find them all closed)
   return o.step() && t.done.count(o.parent) && !t.ticked.count(o.parent);

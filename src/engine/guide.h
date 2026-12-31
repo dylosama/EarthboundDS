@@ -73,6 +73,7 @@ class Guide {
   void catchUp(const GameData& g, Tracker& t) const;   // a save not watched being played: see evaluate()
   bool unlockHolds(const Objective& o, const GameData& g, const Tracker& t) const;   // as evaluate() opens it
   bool finishHolds(const Objective& o, const GameData& g, const Tracker& t) const;  // as evaluate() closes it
+  bool stepsDone(const Objective& o, const Tracker& t) const;   // it has steps, and every one is done
   std::pair<int, int> count(const Cond& c, const GameData& g, const Tracker& t) const;
   std::vector<Chapter> ch_;
   std::vector<std::string> phrases_;   // every text trigger, normalised
